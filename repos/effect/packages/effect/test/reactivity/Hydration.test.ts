@@ -1,8 +1,170 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Cause, Effect, Layer, Schema } from "effect"
 import { AsyncResult, Atom, AtomRegistry, Hydration } from "effect/reactivity"
 
 describe("Hydration", () => {
+  it.each([false, true])("runs a hydrated waiting seed with skipInitialRun (refresh before mount: %s)", (refresh) => {
+    const options = { key: "count", schema: AsyncResult.Schema({ success: Schema.Number }), skipInitialRun: true }
+    const server = AtomRegistry.make()
+    const client = AtomRegistry.make()
+    try {
+      const seed = Atom.make<AsyncResult.AsyncResult<number>>(AsyncResult.success(10, { waiting: true }))
+      server.mount(seed.pipe(Atom.serializable(options)))
+      Hydration.hydrate(client, Hydration.dehydrate(server))
+      const atom = Atom.make(Effect.succeed(20)).pipe(Atom.serializable(options))
+      if (refresh) client.refresh(atom)
+      client.mount(atom)
+      const result = client.get(atom)
+      assert(AsyncResult.isSuccess(result))
+      assert.strictEqual(result.value, 20)
+      assert.isFalse(result.waiting)
+    } finally {
+      server.dispose()
+      client.dispose()
+    }
+  })
+
+  it("keeps a seeded success while a pre-mount refresh waits for the runtime", async () => {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const runtime = Atom.runtime(Layer.effectDiscard(Effect.promise(() => promise)))
+    const atom = runtime.atom(Effect.succeed(20))
+    const client = AtomRegistry.make({
+      initialValues: [Atom.initialValue(atom, AsyncResult.success(10), { skipInitialRun: true })]
+    })
+    try {
+      client.refresh(atom)
+      client.mount(atom)
+
+      const pending = client.get(atom)
+      assert(AsyncResult.isSuccess(pending))
+      assert.strictEqual(pending.value, 10)
+      assert.isTrue(pending.waiting)
+
+      resolve()
+      assert.strictEqual(await Effect.runPromise(AtomRegistry.getResult(client, atom, { suspendOnWaiting: true })), 20)
+    } finally {
+      client.dispose()
+    }
+  })
+
+  it("publishes runtime acquisition failure over a waiting seed", () => {
+    const runtime = Atom.runtime(Layer.effectDiscard(Effect.fail("offline")))
+    const atom = runtime.atom(Effect.succeed(20))
+    const registry = AtomRegistry.make({
+      initialValues: [Atom.initialValue(atom, AsyncResult.success(10, { waiting: true }), { skipInitialRun: true })]
+    })
+    try {
+      registry.mount(atom)
+      const result = registry.get(atom)
+      assert(AsyncResult.isFailure(result))
+      assert.deepStrictEqual(result.cause, Cause.fail("offline"))
+      assert.isFalse(result.waiting)
+    } finally {
+      registry.dispose()
+    }
+  })
+
+  it("runs a plain hydrated effect atom on mount and tracks factory dependencies", () => {
+    const dependency = Atom.make(1)
+    let runs = 0
+    const atom = Atom.make((get) => {
+      const value = get(dependency)
+      return Effect.sync(() => {
+        runs++
+        return value
+      })
+    }).pipe(
+      Atom.serializable({ key: "count", schema: AsyncResult.Schema({ success: Schema.Number }) })
+    )
+    const server = AtomRegistry.make()
+    const client = AtomRegistry.make()
+    try {
+      const serverAtom = Atom.make<AsyncResult.AsyncResult<number>>(AsyncResult.success(10)).pipe(
+        Atom.serializable({ key: "count", schema: AsyncResult.Schema({ success: Schema.Number }) })
+      )
+      server.mount(serverAtom)
+      Hydration.hydrate(client, Hydration.dehydrate(server))
+      client.mount(atom)
+
+      assert.strictEqual(runs, 1)
+
+      client.set(dependency, 2)
+      const result = client.get(atom)
+      assert(AsyncResult.isSuccess(result))
+      assert.strictEqual(result.value, 2)
+      assert.strictEqual(runs, 2)
+    } finally {
+      server.dispose()
+      client.dispose()
+    }
+  })
+
+  it("skipInitialRun keeps a hydrated effect seed until a factory dependency changes", () => {
+    const dependency = Atom.make(1)
+    let runs = 0
+    const atom = Atom.make((get) => {
+      const value = get(dependency)
+      return Effect.sync(() => {
+        runs++
+        return value
+      })
+    }).pipe(
+      Atom.serializable({
+        key: "count",
+        schema: AsyncResult.Schema({ success: Schema.Number }),
+        skipInitialRun: true
+      })
+    )
+    const server = AtomRegistry.make()
+    const client = AtomRegistry.make()
+    try {
+      const serverAtom = Atom.make<AsyncResult.AsyncResult<number>>(AsyncResult.success(10)).pipe(
+        Atom.serializable({ key: "count", schema: AsyncResult.Schema({ success: Schema.Number }) })
+      )
+      server.mount(serverAtom)
+      Hydration.hydrate(client, Hydration.dehydrate(server))
+      client.mount(atom)
+
+      let result = client.get(atom)
+      assert(AsyncResult.isSuccess(result))
+      assert.strictEqual(result.value, 10)
+      assert.strictEqual(runs, 0)
+
+      client.set(dependency, 2)
+      result = client.get(atom)
+      assert(AsyncResult.isSuccess(result))
+      assert.strictEqual(result.value, 2)
+      assert.strictEqual(runs, 1)
+    } finally {
+      server.dispose()
+      client.dispose()
+    }
+  })
+
+  it("notifies subscribers of an atom the registry already holds", () => {
+    const atom = Atom.make(0).pipe(Atom.serializable({ key: "existing-count", schema: Schema.Number }))
+    const doubled = Atom.map(atom, (n) => n * 2)
+    const registry = AtomRegistry.make()
+    try {
+      registry.mount(doubled)
+      const heard: Array<number> = []
+      registry.subscribe(atom, (n) => heard.push(n))
+
+      const state: Array<Hydration.DehydratedAtomValue> = [{
+        "~effect/reactivity/Hydration/DehydratedAtom": true,
+        key: "existing-count",
+        value: 5,
+        dehydratedAt: 0
+      }]
+      Hydration.hydrate(registry, state)
+
+      assert.deepStrictEqual(heard, [5])
+      assert.strictEqual(registry.get(doubled), 10)
+    } finally {
+      registry.dispose()
+    }
+  })
+
   it("falls back on the first read of invalid immediate hydration", () => {
     const atom = Atom.make(0).pipe(Atom.serializable({ key: "count", schema: Schema.Number }))
     const registry = AtomRegistry.make()
