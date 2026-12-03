@@ -8,7 +8,7 @@ import { type ApiClient, ApiRpcs } from './api'
  * Build the per-call, typed client helper for the api Worker's RPC contract,
  * pointed at `url` (the full RPC endpoint, e.g. `${origin}/rpc`).
  *
- * The returned helper is the shape `apps/web-foldkit/src/lib/rpc.ts` has
+ * The returned helper is the shape `apps/web/src/lib/rpc.ts` has
  * always exposed: it builds a fresh client and closes its scope per call, so
  * one RPC request owns its fetch resources for exactly one request. Both the
  * web app (with its `API_URL` config, plus the browser cookie-jar

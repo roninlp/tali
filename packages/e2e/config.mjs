@@ -1,8 +1,8 @@
 /*
  * The local stack's fixed addresses, stage and state directories.
  *
- * The Playwright gate flows, the two Foldkit smoke scripts and `stack.mjs` all
- * talk to the same two origins: the api Worker on :8787 and the Foldkit SPA on
+ * The Playwright gate flows, the two web smoke scripts and `stack.mjs` all
+ * talk to the same two origins: the api Worker on :8787 and the Effect UI SPA on
  * :3001, which is the only pair the app's CORS allow-list and host-scoped
  * session cookie accept. Pinning them once keeps a changed port from being
  * changed in four places.

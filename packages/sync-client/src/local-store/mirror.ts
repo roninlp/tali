@@ -4,7 +4,7 @@ import type { MirrorRecord } from './types'
  * Pure mirror projections.
  *
  * The store reads rows out of IndexedDB; these helpers decide which rows a
- * view sees. Keeping them free of IndexedDB lets the Foldkit Model hold plain
+ * view sees. Keeping them free of IndexedDB lets the Effect UI Model hold plain
  * snapshots without re-implementing the tombstone and failure rules.
  */
 

@@ -33,7 +33,7 @@ const causeTag = (cause: unknown): string | undefined =>
  * writes. The mirror stays the render source; the server stays the truth.
  *
  * The engine is framework-free and transport-injected so the same code runs
- * inside a Foldkit Command, a unit test, and the conflict lab.
+ * inside a Effect UI Command, a unit test, and the conflict lab.
  */
 
 const PULL_LIMIT = 500
@@ -205,7 +205,7 @@ const request = async <A>(
 export interface HttpSyncTransportOptions {
   readonly baseUrl: string
   /**
-   * The Effect RPC repairs. The Foldkit app supplies them from
+   * The Effect RPC repairs. The Tali web app supplies them from
    * `withRpcClient`; a test transport can omit them.
    */
   readonly rpc?: SyncRpc

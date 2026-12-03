@@ -1,12 +1,4 @@
-import foldkitRecommended from '@foldkit/oxlint-plugin/recommended.json' with { type: 'json' }
 import { defineConfig } from 'vite-plus'
-
-const foldkitRules = foldkitRecommended.rules as Record<string, string>
-const foldkitOverrides = foldkitRecommended.overrides as Array<{
-  files: string[]
-  excludeFiles?: string[]
-  rules: Record<string, string>
-}>
 
 /** Generic anti-slop rules, previously `packages/lint-config/oxlint/strict.json`. */
 const antiSlopRules = {
@@ -53,7 +45,7 @@ export default defineConfig({
     // config directly.
     projects: [
       'apps/api',
-      'apps/web-foldkit',
+      'apps/web',
       'packages/conflict-lab',
       'packages/domain',
       'packages/sync-client',
@@ -90,7 +82,7 @@ export default defineConfig({
     ],
     overrides: [
       {
-        files: ['apps/web-foldkit/**'],
+        files: ['apps/web/**'],
         options: {
           sortImports: {
             ignoreCase: false,
@@ -115,7 +107,7 @@ export default defineConfig({
       // type-aware rules surface findings that predate this migration (mostly
       // `no-misused-spread` on Effect Schema class instances), so keep the
       // existing non-type-aware gate. The typed Effect pass below opts in for
-      // `apps/web-foldkit/src` only.
+      // `apps/web/src` only.
       typeAware: false,
       typeCheck: false,
     },
@@ -162,7 +154,7 @@ export default defineConfig({
       {
         // The old app config ignored `public/` and config files; keep those on
         // the base rules.
-        files: ['apps/web-foldkit/src/**', 'apps/web-foldkit/worker.ts'],
+        files: ['apps/web/src/**', 'apps/web/worker.ts'],
         jsPlugins: [
           {
             name: 'anti-slop',
@@ -172,17 +164,12 @@ export default defineConfig({
             name: 'anti-slop-effect',
             specifier: './packages/lint-config/anti-slop/effect/index.ts',
           },
-          { name: 'foldkit', specifier: '@foldkit/oxlint-plugin' },
         ],
         rules: {
           ...antiSlopRules,
           ...antiSlopEffectRules,
-          ...foldkitRules,
         },
       },
-      // Foldkit's file-specific exceptions (tests, entry, server) stay with
-      // the plugin's recommended config instead of being copied here.
-      ...foldkitOverrides,
     ],
   },
 })

@@ -395,14 +395,14 @@ export default Alchemy.Stack(
      * (:3001), which is what the api Worker's `DEV_ORIGIN` expects.
      *
      * Deployed, the SPA and the api share one origin: `/api/*` is routed
-     * worker-first into `apps/web-foldkit/worker.ts`, which strips the prefix
+     * worker-first into `apps/web/worker.ts`, which strips the prefix
      * and forwards over the `API` service binding. That is what makes the
      * session cookie same-origin and lets the client carry a relative
      * `VITE_API_URL`, so the build does not bake in the deployment's hostname.
      */
     const web = yield* Cloudflare.Website.StaticSite('TaliWeb', {
-      cwd: join(repoRoot, 'apps/web-foldkit'),
-      main: join(repoRoot, 'apps/web-foldkit/worker.ts'),
+      cwd: join(repoRoot, 'apps/web'),
+      main: join(repoRoot, 'apps/web/worker.ts'),
       command: 'pnpm run build',
       outdir: 'dist',
       dev: {

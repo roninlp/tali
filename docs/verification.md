@@ -22,7 +22,7 @@ thing it asserts.
 
 | Layer | What it proves | Where | Command | Runs |
 | --- | --- | --- | --- | --- |
-| **Domain unit** | Pure rules: recurrence, Jalali conversion, streak periods, reminder policy, task buckets, sync merge rules, error mapping, Foldkit model/view updates | `packages/domain`, `packages/sync-client`, `apps/web-foldkit/src/**/*.test.ts` (scene/story/model) | `pnpm test` (whole repo) | every PR |
+| **Domain unit** | Pure rules: recurrence, Jalali conversion, streak periods, reminder policy, task buckets, sync merge rules, error mapping, Effect UI component updates | `packages/domain`, `packages/sync-client`, `apps/web/src/**/*.test.ts` (scene/story/model) | `pnpm test` (whole repo) | every PR |
 | **Service + SQL integration** | Services against real SQL on `fake-d1`: schema, migrations, CAS, one-batch writes, feed/ledger, search index, purge, backup | `apps/api/test/*.test.ts` | `pnpm --filter @tali/api test -- --project service` | every PR |
 | **Boundary** | The real Worker module in workerd through real `fetch`: routing, `requestUrl`, CORS-with-credentials, cookie minting, RPC, sync routes, reminder respond | `apps/api/test/boundary/*.test.ts` (`@cloudflare/vitest-plugin`) | `pnpm --filter @tali/api test -- --project boundary` | every PR |
 | **Convergence lab** | Two real client engines (each on its own IndexedDB) against the real Worker: mirror/server equality including tombstones, ack coverage, exactly-once replay, monotonic versions, cursors | `packages/conflict-lab` | `pnpm --filter @tali/conflict-lab test` (bounded) · `test:nightly` (long) | bounded: PR · long: nightly |
@@ -107,7 +107,7 @@ pnpm test:e2e
 ```
 
 The runner boots `alchemy dev --stage e2e` itself: a fresh local D1 with the
-real migrations, the api Worker on `:8787`, the Foldkit SPA on `:3001`. Two
+real migrations, the api Worker on `:8787`, the Effect UI SPA on `:3001`. Two
 rules:
 
 - **Stop `pnpm dev` first.** Ports are pinned; the preflight fails loudly rather
@@ -141,8 +141,8 @@ Different from the gate flows: these need `pnpm dev` already running and use
 the local `dev_<user>` database.
 
 ```sh
-pnpm test:smoke:foldkit        # register → household → invite → session restore → guards
-pnpm test:smoke:foldkit:sync   # online write → offline write → reload ×2 → reconnect → converge
+pnpm test:smoke:web        # register → household → invite → session restore → guards
+pnpm test:smoke:web:sync   # online write → offline write → reload ×2 → reconnect → converge
 ```
 
 Use them while developing auth or sync. Never as sign-off evidence: they mutate

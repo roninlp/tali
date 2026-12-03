@@ -1,0 +1,89 @@
+import { Context, Effect, Layer, Option } from 'effect'
+
+import type { Email, LoginKey } from '@tali/domain'
+
+import { authApi, type AuthFailure } from '../lib/auth-api'
+import {
+  cacheSession,
+  clearCachedSession,
+  readCachedSession,
+} from '../lib/session-cache'
+import { Session } from '../session'
+
+/**
+ * The session of record for the Effect UI app.
+ *
+ * The cookie is the only credential; this service restores the public profile
+ * the shell already rendered, and mirrors it into the device cache. An
+ * unreachable API falls back to the cache so the shell can boot offline; an
+ * explicit `Unauthorized` clears it.
+ */
+export class SessionStore extends Context.Service<
+  SessionStore,
+  {
+    readonly restore: Effect.Effect<Option.Option<Session>>
+    readonly save: (session: Session) => Effect.Effect<void>
+    readonly clear: Effect.Effect<void>
+    readonly signIn: (input: {
+      readonly email: Email
+      readonly loginKey: LoginKey
+    }) => Effect.Effect<
+      | { readonly ok: true; readonly value: Session }
+      | {
+          readonly ok: false
+          readonly error: AuthFailure
+        }
+    >
+    readonly signOut: Effect.Effect<void>
+  }
+>()('tali/SessionStore') {
+  static readonly layer: Layer.Layer<SessionStore> = Layer.sync(
+    SessionStore,
+    () => {
+      const save = (session: Session) =>
+        Effect.sync(() => {
+          cacheSession(session)
+        })
+
+      return {
+        restore: Effect.gen(function* () {
+          const result = yield* authApi.me()
+
+          if (result.ok) {
+            yield* save(result.value)
+
+            return Option.some(result.value)
+          }
+
+          // A rejected cookie is gone for good. Any other failure is a network
+          // problem, and the cached profile keeps the shell usable offline.
+          if (result.error.code === 'Unauthorized') {
+            yield* Effect.sync(() => clearCachedSession())
+
+            return Option.none()
+          }
+
+          return readCachedSession()
+        }),
+
+        save,
+
+        clear: Effect.sync(() => clearCachedSession()),
+
+        signIn: input =>
+          authApi
+            .login(input)
+            .pipe(
+              Effect.tap(result =>
+                result.ok ? save(result.value) : Effect.void,
+              ),
+            ),
+
+        signOut: authApi.logout().pipe(
+          Effect.catchCause(() => Effect.succeed({ ok: false } as const)),
+          Effect.andThen(Effect.sync(() => clearCachedSession())),
+        ),
+      }
+    },
+  )
+}

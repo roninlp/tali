@@ -10,7 +10,7 @@ database, the api Worker, and the web assets.
 
 ```
 apps/
-  web-foldkit/  Foldkit + Effect SPA (Vite on :3001)
+  web/  Effect UI + Effect SPA (Vite on :3001)
   api/          Effect HTTP/RPC server on Cloudflare Workers + D1
 packages/
   domain/       @effect/schema entities, invariants, typed errors  (only shared dep)
@@ -35,7 +35,7 @@ locally — no Cloudflare account, no credentials, no `wrangler`:
 - **api Worker** — the real Worker bundle running in workerd, bound to that
   database, on <http://localhost:8787> (`/health`, `/auth/*`, `/rpc`, `/sync/*`,
   `/push/*`).
-- **web app** — the Foldkit SPA on <http://localhost:3001>, proxying the api
+- **web app** — the Effect UI SPA on <http://localhost:3001>, proxying the api
   routes to :8787 so cookies stay same-origin.
 
 Open <http://localhost:3001>, register, create a household, and you are in.
@@ -44,13 +44,13 @@ Editing API or web code hot-reloads in place.
 To run only the frontend (without the api stack):
 
 ```sh
-pnpm dev:foldkit      # http://localhost:3001
+pnpm dev:web          # http://localhost:3001
 ```
 
-It has its own AI setup: `apps/web-foldkit/FOLDKIT.md`, the vendored Foldkit
-source at `repos/foldkit`, Foldkit skills in `.agents/skills/`, and the
-DevTools MCP server in `opencode.json`. See `apps/web-foldkit/README.md` for
-the app layout.
+It has its own AI setup: `apps/web/AGENTS.md`, the Effect UI guide
+shipped at `apps/web/node_modules/effect/AGENTS.md`, and the vendored
+reference repositories under `repos/`. See `apps/web/README.md` for the
+app layout and `docs/plans/effect-ui-migration.md` for the migration record.
 
 Local state lives in `infra/.alchemy/`. `rm -rf infra/.alchemy` gives you a
 fresh database (migrations re-apply on the next `pnpm dev`).
@@ -96,11 +96,11 @@ completions and refactors.
 
   ```sh
   pnpm exec effect-tsgo diagnostics --project apps/api/tsconfig.json --format text
-  pnpm exec effect-tsgo diagnostics --file apps/web-foldkit/src/main.ts --format json
+  pnpm exec effect-tsgo diagnostics --file apps/web/src/app/App.ts --format json
   ```
 
 Package-level dev servers still work on their own when you want one process:
-`pnpm --filter @tali/web-foldkit exec vite` (Vite on :3001). Alchemy owns the
+`pnpm --filter @tali/web exec vite` (Vite on :3001). Alchemy owns the
 API Worker — there is no separate `wrangler dev` path.
 
 Web Push shell (service worker, VAPID subscription, permission panel):
@@ -143,7 +143,7 @@ The last two are decided in ADR-0009; restoring a dump is documented in
 4. **`apps/api`** — `ListService` layer → RPC handlers → `RpcServer.layerHttp`
    at `/rpc`; plain-HTTP `/sync/pull`; served as a Cloudflare Worker via
    `HttpRouter.toWebHandler` + `D1Client.layer`.
-5. **`apps/web-foldkit`** — Foldkit shell; the browser calls a derived
+5. **`apps/web`** — Effect UI shell; the browser calls a derived
    `RpcClient` (`effect/rpc` + `FetchHttpClient`) over HTTP directly at `/rpc`.
 
 Migrations are applied by Alchemy (deploy) and by the local D1 provider (dev),

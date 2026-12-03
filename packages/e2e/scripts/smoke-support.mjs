@@ -2,8 +2,8 @@ import { chromium } from '@playwright/test'
 import { WEB_URL } from '../config.mjs'
 
 /**
- * Shared rig for the two Foldkit smoke scripts (`test:smoke:foldkit`,
- * `test:smoke:foldkit:sync`).
+ * Shared rig for the two web smoke scripts (`test:smoke:web`,
+ * `test:smoke:web:sync`).
  *
  * Both drive the same local stack through the Vite proxy with the same browser
  * profile, the same registration form and the same "a console error is a
@@ -38,7 +38,7 @@ export const preflight = async () => {
     response = await fetch(`${BASE}/health`)
   } catch {
     throw new Error(
-      `The Foldkit app is not reachable on ${BASE}. Start the local stack with \`pnpm dev\`.`,
+      `The Effect UI app is not reachable on ${BASE}. Start the local stack with \`pnpm dev\`.`,
     )
   }
 

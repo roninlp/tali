@@ -16,7 +16,7 @@
  *   or a `SyncContended` 409 must not be hammered at the healthy rate, and
  *   two devices that lost the same CAS must not retry in lockstep.
  *
- * The Foldkit runtime owns the timer chain: a Subscription restarts its sleep
+ * The Effect UI runtime owns the timer chain: a Subscription restarts its sleep
  * whenever the Model's cadence dependencies change, and the `tick` counter
  * makes every emitted pass restart the cycle. This module only derives the
  * delay and the failed-scan rule, so both are testable without a clock or a

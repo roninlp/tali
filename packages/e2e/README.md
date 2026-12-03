@@ -12,7 +12,7 @@ pnpm test:e2e                              # from the repo root
 ```
 
 The runner boots `alchemy dev --stage e2e` itself: a fresh local D1 (migrations
-apply on reconcile), the api Worker on `:8787` and the Foldkit SPA on `:3001`.
+apply on reconcile), the api Worker on `:8787` and the Effect UI SPA on `:3001`.
 Stop any `pnpm dev` first — the ports are pinned, and attaching to the developer
 stack would run the flows against real local data. A run deletes the `e2e`
 stage's state (`E2E_KEEP_STATE=1` keeps it for debugging); the `dev_<user>`
@@ -41,13 +41,13 @@ then benefits too — and a `data-` attribute only as a last resort.
 
 ## Auth and sync smoke checks
 
-Two focused smoke checks run against the Foldkit app on `:3001`. Start the
-local stack with `pnpm dev` (api Worker on `:8787`, Foldkit app on `:3001`),
+Two focused smoke checks run against the Effect UI app on `:3001`. Start the
+local stack with `pnpm dev` (api Worker on `:8787`, Effect UI app on `:3001`),
 then run:
 
 ```sh
-pnpm test:smoke:foldkit
-pnpm test:smoke:foldkit:sync
+pnpm test:smoke:web
+pnpm test:smoke:web:sync
 ```
 
 The auth check registers a fresh account through the Vite proxy, creates a

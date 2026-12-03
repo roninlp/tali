@@ -8,8 +8,8 @@
     "test:e2e:ui": "playwright test --ui",
     "typecheck": "tsc --noEmit",
     "install:browsers": "playwright install chromium",
-    "test:smoke:foldkit": "node scripts/smoke-foldkit-auth.mjs",
-    "test:smoke:foldkit:sync": "node scripts/smoke-foldkit-sync.mjs"
+    "test:smoke:web": "node scripts/smoke-web-auth.mjs",
+    "test:smoke:web:sync": "node scripts/smoke-web-sync.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",

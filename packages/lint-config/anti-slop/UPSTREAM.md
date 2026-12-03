@@ -14,7 +14,7 @@ Source repository and commit: **unknown**. The skill bundle carries no repositor
 
 None to the bundled rule source. Configuration lives in the root `vite.config.ts`:
 
-- The `lint` block owns the base rules, ignores, and the `apps/web-foldkit`
+- The `lint` block owns the base rules, ignores, and the `apps/web`
   override that registers both plugins and enables every generic and Effect
   anti-slop rule for that package.
 - `packages/lint-config/oxlint/effect-typed.ts` is the separate type-aware

@@ -96,7 +96,7 @@ Open <http://localhost:3001>, sign in, create or join the household, then go to
 **تنظیمات** (`/settings`) or **یادآورها** (`/reminders`).
 
 The origin is a secure context (localhost). The service worker lives in
-`apps/web-foldkit/public/sw.js` and registers at `/sw.js` with scope `/` on
+`apps/web/public/sw.js` and registers at `/sw.js` with scope `/` on
 `:3001`. In dev the worker is given the page origin as its API base, so queued
 Done/Snooze answers flush through the Vite proxy (`/reminders`). In production
 it receives the `/api` origin and uses the service-binding hop.

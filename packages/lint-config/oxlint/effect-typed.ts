@@ -1,6 +1,6 @@
 // The typed Effect pass. Oxlint's `typeAware` option is root-level, so this
 // config stays separate from the workspace `vite.config.ts` lint block: only
-// `apps/web-foldkit/src` needs the type-aware `effecttsgo` plugin that
+// `apps/web/src` needs the type-aware `effecttsgo` plugin that
 // `effect-tsgo patch --oxlint` installs. Run it with `pnpm lint:effect`.
 import correctness from '@effect/tsgo/oxlint-presets/correctness.json' with { type: 'json' }
 
@@ -26,6 +26,11 @@ export default {
       'effecttsgo/scope-in-layer-effect': 'warn',
       'effecttsgo/try-catch-in-effect-gen': 'warn',
       'effecttsgo/unstable-api-usage': 'off',
+      // Effect UI is a public preview: every export is marked experimental,
+      // so the app's `src/app/**` tree would report hundreds of warnings that
+      // say nothing the preview status doesn't. `unstableApiUsage` is off for
+      // the same reason in `packages/tsconfig`.
+      'effecttsgo/experimental-api-usage': 'off',
       'effecttsgo/unknown-in-effect-catch': 'warn',
     },
   },

@@ -28,7 +28,7 @@ import { publicKeyOf } from './lib/vapid.mjs'
 const env = {
   ...loadEnvFiles([
     resolve(repoRoot, 'apps/api/.dev.vars'),
-    resolve(repoRoot, 'apps/web-foldkit/.env.local'),
+    resolve(repoRoot, 'apps/web/.env.local'),
   ]),
   ...process.env,
 }

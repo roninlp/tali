@@ -1,0 +1,911 @@
+import { Clock, Effect, Option, Predicate, Schema } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import {
+  Command,
+  Component,
+  Head,
+  Router,
+  UiSchema,
+  type View,
+} from 'effect/ui'
+import { Html, HtmlHead } from 'effect/ui/html'
+import { Toggle, Toaster } from 'effect/ui/kit'
+
+import { resolveTimeZone } from '@tali/domain'
+
+import { todayInZone } from '../lib/task-writes'
+import {
+  Digits,
+  type Preferences,
+  WeekStart,
+  defaultPreferences,
+} from '../preferences-model'
+import { Session } from '../session'
+import { AccountMenu, type AccountItem } from './components/account-menu'
+import { MoreMenu } from './components/more-menu'
+import { sectionForRoute } from './components/nav'
+import { Shell, Standalone } from './components/shell'
+import { SyncStatus } from './components/sync-status'
+import { Toasts } from './components/toasts'
+import { PreferencesQuery } from './data/preferences'
+import { Sync } from './data/sync'
+import { AppNavigation, AppRoute, routeTitle } from './routes'
+import { SessionStore } from './session'
+import {
+  HOUSE_DARK,
+  HOUSE_LIGHT,
+  ThemeChoice,
+  ThemeMode,
+  readStoredMode,
+  readStoredThemeChoice,
+  resolvedThemeId,
+  storeMode,
+  storeThemeChoice,
+} from './theme'
+import { moonIcon, sunIcon } from './ui/icons'
+import { NotFoundPage } from './ui/not-found'
+
+/**
+ * The application root.
+ *
+ * It holds the route, the session, the chrome state and the theme; renders the
+ * guest screens standalone and every signed-in screen inside `Shell`; and
+ * applies the same access rules as the legacy app. Pages are child components
+ * that emit events, and the root maps those events to its own messages.
+ *
+ * Every route page is a `Component.lazy` import so its module, its page-local
+ * Commands and its Layers live in their own chunk. The shell, the session
+ * guard, the theme and the preferences read stay eager: they paint before the
+ * first page chunk arrives.
+ */
+
+const CalendarPage = Component.lazy('CalendarPage', () =>
+  import('./pages/calendar').then(module => module.CalendarPage),
+)
+
+const CapturePage = Component.lazy('CapturePage', () =>
+  import('./pages/capture').then(module => module.CapturePage),
+)
+
+const HabitsPage = Component.lazy('HabitsPage', () =>
+  import('./pages/habits').then(module => module.HabitsPage),
+)
+
+const HouseholdPage = Component.lazy('HouseholdPage', () =>
+  import('./pages/household').then(module => module.HouseholdPage),
+)
+
+const ListPage = Component.lazy('ListPage', () =>
+  import('./pages/lists').then(module => module.ListPage),
+)
+
+const ListsPage = Component.lazy('ListsPage', () =>
+  import('./pages/lists').then(module => module.ListsPage),
+)
+
+const LoginPage = Component.lazy('LoginPage', () =>
+  import('./pages/login').then(module => module.LoginPage),
+)
+
+const NotePage = Component.lazy('NotePage', () =>
+  import('./pages/notes').then(module => module.NotePage),
+)
+
+const NotesPage = Component.lazy('NotesPage', () =>
+  import('./pages/notes').then(module => module.NotesPage),
+)
+
+const NotesTrashPage = Component.lazy('NotesTrashPage', () =>
+  import('./pages/notes').then(module => module.NotesTrashPage),
+)
+
+const PushHealthPage = Component.lazy('PushHealthPage', () =>
+  import('./pages/push-health').then(module => module.PushHealthPage),
+)
+
+const RegisterPage = Component.lazy('RegisterPage', () =>
+  import('./pages/register').then(module => module.RegisterPage),
+)
+
+const RemindersPage = Component.lazy('RemindersPage', () =>
+  import('./pages/reminders').then(module => module.RemindersPage),
+)
+
+const SettingsPage = Component.lazy('SettingsPage', () =>
+  import('./pages/settings').then(module => module.SettingsPage),
+)
+
+const TasksPage = Component.lazy('TasksPage', () =>
+  import('./pages/tasks').then(module => module.TasksPage),
+)
+
+const TodayPage = Component.lazy('TodayPage', () =>
+  import('./pages/today').then(module => module.TodayPage),
+)
+
+/** Shown while a route page's chunk loads, and if the load fails. */
+const pageFallback = <M>(h: Html.H<M>, result: { readonly _tag: string }) =>
+  h.div
+    .class('grid gap-3 text-center')
+    .children(
+      h.span.class('mx-auto spinner spinner-lg'),
+      h.p
+        .class('m-0 text-sm leading-7 text-base-content/70')
+        .children(
+          Predicate.isTagged(result, 'Failure')
+            ? 'بارگذاری صفحه ناموفق بود؛ دوباره تلاش کنید.'
+            : 'در حال آماده‌سازی…',
+        ),
+    )
+
+const AppProps = Schema.Struct({
+  route: AppRoute,
+  session: Schema.Option(Session),
+  today: Schema.String,
+})
+
+export type AppProps = typeof AppProps.Type
+
+const AppModel = Schema.Struct({
+  route: AppRoute,
+  session: Schema.Option(Session),
+  today: Schema.String,
+  isSidebarCollapsed: Schema.Boolean,
+  isMoreOpen: Schema.Boolean,
+  isAccountOpen: Schema.Boolean,
+  isSigningOut: Schema.Boolean,
+  themeChoice: ThemeChoice,
+  mode: ThemeMode,
+  isSystemDark: Schema.Boolean,
+})
+
+export type AppModel = typeof AppModel.Type
+
+export const AppMessage = UiSchema.TaggedEnum({
+  ChangedRoute: { route: AppRoute },
+  ToggledSidebar: {},
+  RequestedOpenMore: {},
+  RequestedCloseMore: {},
+  RequestedOpenAccount: {},
+  RequestedCloseAccount: {},
+  RequestedOpenSettings: {},
+  PickedThemeChoice: { choice: ThemeChoice },
+  PickedThemeMode: { mode: ThemeMode },
+  OpenedList: { listId: Schema.String },
+  OpenedNote: { noteId: Schema.String },
+  ReturnedToNotes: {},
+  CompletedNoteRestore: {},
+  CompletedListDeletion: {},
+  CompletedPasswordChange: {},
+  FailedPasswordChange: { message: Schema.String },
+  SignedIn: { session: Session },
+  CompletedHousehold: { householdId: Schema.String },
+  CompletedSignOut: {},
+  RequestedSignOut: {},
+  ToggledTheme: {},
+})
+
+export type AppMessage = typeof AppMessage.Type
+
+/** Persists a session the page already produced. */
+export class SaveSession extends Command.Service<SaveSession>()(
+  'auth/SaveSession',
+  { args: { session: Session } },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const store = yield* SessionStore
+
+      return ({ session }: { readonly session: Session }) => store.save(session)
+    }),
+  )
+}
+
+/** Clears the cookie and the cached profile, then reports completion. */
+export class SignOut extends Command.Service<SignOut>()('auth/SignOut', {
+  success: AppMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const store = yield* SessionStore
+
+      return () => store.signOut.pipe(Effect.as(AppMessage.CompletedSignOut()))
+    }),
+  )
+}
+
+/** Opens the local mirror for the signed-in user and starts the engine. */
+export class StartSync extends Command.Service<StartSync>()('sync/StartSync', {
+  args: { userId: Schema.String, hasHousehold: Schema.Boolean },
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const sync = yield* Sync
+
+      return (options: {
+        readonly userId: string
+        readonly hasHousehold: boolean
+      }) => sync.start(options)
+    }),
+  )
+}
+
+/** Releases the mirror on sign-out. */
+export class StopSync extends Command.Service<StopSync>()('sync/StopSync') {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const sync = yield* Sync
+
+      return () => sync.stop
+    }),
+  )
+}
+
+/** Posts a toast through the app-level `Toaster` relay. */
+export class Notify extends Command.Service<Notify>()('app/Notify', {
+  args: {
+    id: Schema.String,
+    title: Schema.String,
+    description: Schema.Option(Schema.String),
+    tone: Schema.Literals(['Success', 'Warning', 'Error', 'Info']),
+  },
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const toaster = yield* Toaster
+
+      return (toast: {
+        readonly id: string
+        readonly title: string
+        readonly description: Option.Option<string>
+        readonly tone: 'Success' | 'Warning' | 'Error' | 'Info'
+      }) => {
+        const base = {
+          id: toast.id,
+          title: toast.title,
+          type: toast.tone,
+        }
+
+        return toaster.add(
+          Option.isSome(toast.description)
+            ? { ...base, description: toast.description.value }
+            : base,
+        )
+      }
+    }),
+  )
+}
+
+/** Writes the device-local theme choice. */
+export class SaveTheme extends Command.Service<SaveTheme>()('theme/SaveTheme', {
+  args: { choice: ThemeChoice, mode: ThemeMode },
+}) {
+  static readonly layer = this.toLayer(
+    ({
+      choice,
+      mode,
+    }: {
+      readonly choice: ThemeChoice
+      readonly mode: ThemeMode
+    }) =>
+      Effect.sync(() => {
+        storeThemeChoice(choice)
+        storeMode(mode)
+      }),
+  )
+}
+
+const hasHousehold = (session: Session): boolean => session.householdId !== null
+
+const landingRoute = (session: Session): AppRoute =>
+  hasHousehold(session) ? AppRoute.Today() : AppRoute.Household()
+
+const isGuestRoute = AppRoute.isAnyOf(['Login', 'Register'])
+const isHomeRoute = AppRoute.isAnyOf(['Home'])
+const isNotFoundRoute = AppRoute.isAnyOf(['NotFound'])
+
+const isHouseholdRoute = AppRoute.isAnyOf([
+  'Today',
+  'Tasks',
+  'Lists',
+  'List',
+  'Notes',
+  'Note',
+  'NotesTrash',
+  'Habits',
+  'Calendar',
+  'Reminders',
+  'Capture',
+  'PushHealth',
+])
+
+/**
+ * The screen a URL may show for the current session. Returning the route it
+ * was given means "allowed"; anything else is the redirect target.
+ */
+const guardRoute = (
+  route: AppRoute,
+  session: Option.Option<Session>,
+): AppRoute =>
+  Option.match(session, {
+    onNone: () =>
+      isGuestRoute(route) || isNotFoundRoute(route) ? route : AppRoute.Login(),
+    onSome: current => {
+      if (isGuestRoute(route) || isHomeRoute(route)) {
+        return landingRoute(current)
+      }
+
+      if (AppRoute.isAnyOf(['Household'])(route) && hasHousehold(current)) {
+        return landingRoute(current)
+      }
+
+      if (isHouseholdRoute(route) && !hasHousehold(current)) {
+        return AppRoute.Household()
+      }
+
+      return route
+    },
+  })
+
+const navigate = (route: AppRoute) =>
+  Router.replace(AppRoute, route).pipe(Command.asNoop)
+
+const systemsPreferDark = (): boolean =>
+  typeof window !== 'undefined' &&
+  window.matchMedia('(prefers-color-scheme: dark)').matches
+
+const decodeWeekStart = Schema.decodeUnknownOption(WeekStart)
+const decodeDigits = Schema.decodeUnknownOption(Digits)
+
+/** The profile values, validated, for a user who never saved preferences. */
+const profilePreferences = (session: Session): Preferences => {
+  const fallback = defaultPreferences(session.user.id)
+
+  return defaultPreferences(session.user.id, {
+    timeZone: resolveTimeZone(session.user.timeZone),
+    weekStart: Option.getOrElse(
+      decodeWeekStart(session.user.weekStart),
+      () => fallback.weekStart,
+    ),
+    digits: Option.getOrElse(
+      decodeDigits(session.user.digits),
+      () => fallback.digits,
+    ),
+  })
+}
+
+/**
+ * The preferences a signed-in page renders with. The query is the source when
+ * it has answered; until then the profile defaults paint immediately, so a
+ * slow read never swaps a page from a different zone or digit style.
+ */
+const preferencesFor = (
+  session: Session,
+  result: AsyncResult.AsyncResult<Preferences, string>,
+): Preferences =>
+  AsyncResult.match(result, {
+    onInitial: () => profilePreferences(session),
+    onFailure: () => profilePreferences(session),
+    onSuccess: ({ value }) => value,
+  })
+
+const Splash = <M>(h: Html.H<M>) =>
+  h.div
+    .class('grid gap-3 text-center')
+    .children(
+      h.span.class('mx-auto spinner spinner-lg'),
+      h.p
+        .class('m-0 text-sm leading-7 text-base-content/70')
+        .children('در حال آماده‌سازی…'),
+    )
+
+const ThemeToggle = <M>(h: Html.H<M>, isDark: boolean, onToggle: M) =>
+  Toggle(h, {
+    props: { pressed: isDark },
+    onToggle: () => onToggle,
+  })
+    .attr('aria-label', isDark ? 'روشن کردن پوسته' : 'تیره کردن پوسته')
+    .attr('title', isDark ? 'روشن کردن پوسته' : 'تیره کردن پوسته')
+    .class('btn btn-ghost btn-sm btn-circle')
+    .children(isDark ? sunIcon(h, 'size-5') : moonIcon(h, 'size-5'))
+
+const appHead = (model: AppModel) => {
+  const theme = resolvedThemeId(
+    model.themeChoice,
+    model.mode,
+    model.isSystemDark,
+  )
+
+  return [
+    Head.title(`${routeTitle(model.route)} | تالی`),
+    HtmlHead.lang('fa'),
+    HtmlHead.dir('rtl'),
+    HtmlHead.htmlData('data-theme', theme),
+  ]
+}
+
+const guestPage = <M>(
+  h: Html.H<M>,
+  route: AppRoute,
+  onSignedIn: (session: Session) => M,
+) =>
+  AppRoute.match(route, {
+    Login: () =>
+      LoginPage(h, {
+        onEmit: { SignedIn: ({ session }) => onSignedIn(session) },
+        fallback: result => pageFallback(h, result),
+      }),
+    Register: () =>
+      RegisterPage(h, {
+        onEmit: { Registered: ({ session }) => onSignedIn(session) },
+        fallback: result => pageFallback(h, result),
+      }),
+    NotFound: route => NotFoundPage(h, route.params['*']),
+    Home: () => Splash(h),
+    Household: () => Splash(h),
+    Today: () => Splash(h),
+    Tasks: () => Splash(h),
+    Lists: () => Splash(h),
+    List: () => Splash(h),
+    Notes: () => Splash(h),
+    NotesTrash: () => Splash(h),
+    Note: () => Splash(h),
+    Habits: () => Splash(h),
+    Calendar: () => Splash(h),
+    Reminders: () => Splash(h),
+    Capture: () => Splash(h),
+    Settings: () => Splash(h),
+    PushHealth: () => Splash(h),
+  })
+
+const signedInPage = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  session: Session,
+  preferences: Preferences,
+  route: AppRoute,
+  onCompletedHousehold: (householdId: string) => AppMessage,
+) =>
+  AppRoute.match(route, {
+    Household: () =>
+      HouseholdPage(h, {
+        onEmit: {
+          Completed: ({ householdId }) => onCompletedHousehold(householdId),
+        },
+        fallback: result => pageFallback(h, result),
+      }),
+    Today: () =>
+      TodayPage(h, {
+        props: { preferences },
+        fallback: result => pageFallback(h, result),
+      }),
+    Tasks: () =>
+      TasksPage(h, {
+        // Tasks keeps its display fields in the Model, so a preference change
+        // starts a fresh instance with the new props.
+        key: `${preferences.updatedAt}:${preferences.timeZone}:${preferences.digits}`,
+        props: { userId: session.user.id, preferences },
+        fallback: result => pageFallback(h, result),
+      }),
+    Lists: () =>
+      ListsPage(h, {
+        onEmit: {
+          CreatedList: ({ listId }) => AppMessage.OpenedList({ listId }),
+          DeletedList: () => AppMessage.CompletedListDeletion(),
+        },
+        fallback: result => pageFallback(h, result),
+      }),
+    List: listRoute =>
+      ListPage(h, {
+        key: listRoute.params.listId,
+        props: { listId: listRoute.params.listId },
+        onEmit: {
+          DeletedList: () => AppMessage.CompletedListDeletion(),
+        },
+        fallback: result => pageFallback(h, result),
+      }),
+    Notes: () =>
+      NotesPage(h, {
+        onEmit: {
+          CreatedNote: ({ noteId }) => AppMessage.OpenedNote({ noteId }),
+        },
+        fallback: result => pageFallback(h, result),
+      }),
+    NotesTrash: () =>
+      NotesTrashPage(h, {
+        onEmit: {
+          Restored: () => AppMessage.CompletedNoteRestore(),
+        },
+        fallback: result => pageFallback(h, result),
+      }),
+    Note: noteRoute =>
+      NotePage(h, {
+        key: noteRoute.params.noteId,
+        props: { noteId: noteRoute.params.noteId },
+        onEmit: {
+          Archived: () => AppMessage.ReturnedToNotes(),
+          Trashed: () => AppMessage.ReturnedToNotes(),
+        },
+        fallback: result => pageFallback(h, result),
+      }),
+    Habits: () =>
+      HabitsPage(h, {
+        // The Model carries the display fields, so a preference change
+        // re-keys the page and re-initializes them.
+        key: `${preferences.updatedAt}:${preferences.timeZone}:${preferences.weekStart}:${preferences.digits}`,
+        props: { preferences },
+        fallback: result => pageFallback(h, result),
+      }),
+    Calendar: () =>
+      CalendarPage(h, {
+        props: { preferences },
+        fallback: result => pageFallback(h, result),
+      }),
+    Reminders: () =>
+      RemindersPage(h, {
+        fallback: result => pageFallback(h, result),
+      }),
+    Capture: () =>
+      CapturePage(h, {
+        props: {
+          userId: session.user.id,
+          timeZone: session.user.timeZone,
+          digits: session.user.digits,
+          today: model.today,
+        },
+        fallback: result => pageFallback(h, result),
+      }),
+    Settings: () =>
+      SettingsPage(h, {
+        props: {
+          themeChoice: model.themeChoice,
+          mode: model.mode,
+        },
+        onEmit: {
+          PickedTheme: ({ choice }) => AppMessage.PickedThemeChoice({ choice }),
+          PickedMode: ({ mode: picked }) =>
+            AppMessage.PickedThemeMode({ mode: picked }),
+          RequestedSignOut: () => AppMessage.RequestedSignOut(),
+          SavedPassword: () => AppMessage.CompletedPasswordChange(),
+          FailedPassword: ({ message }) =>
+            AppMessage.FailedPasswordChange({ message }),
+        },
+        fallback: result => pageFallback(h, result),
+      }),
+    PushHealth: () =>
+      PushHealthPage(h, {
+        fallback: result => pageFallback(h, result),
+      }),
+    NotFound: route => NotFoundPage(h, route.params['*']),
+    Home: () => Splash(h),
+    Login: () => Splash(h),
+    Register: () => Splash(h),
+  })
+
+const AppDefinition = Html.component({
+  name: 'App',
+  props: AppProps,
+  model: AppModel,
+  message: AppMessage,
+  queries: {
+    // One fetch for every display page. Signed-out routes disable it, and a
+    // sign-in re-arms it through the Model's session.
+    preferences: {
+      query: PreferencesQuery,
+      args: ({ model }) => (Option.isSome(model.session) ? {} : undefined),
+    },
+  },
+}).make({
+  init: $ => {
+    const model: AppModel = {
+      route: $.props.route,
+      session: $.props.session,
+      today: $.props.today,
+      isSidebarCollapsed: false,
+      isMoreOpen: false,
+      isAccountOpen: false,
+      isSigningOut: false,
+      themeChoice: readStoredThemeChoice(),
+      mode: readStoredMode(),
+      isSystemDark: systemsPreferDark(),
+    }
+
+    const target = guardRoute(model.route, model.session)
+
+    const next =
+      target._tag === model.route._tag ? model : { ...model, route: target }
+
+    const started = Option.match(model.session, {
+      onNone: () => $.set(next),
+      onSome: session =>
+        $.set(next).run(
+          StartSync.make({
+            userId: session.user.id,
+            hasHousehold: hasHousehold(session),
+          }),
+        ),
+    })
+
+    return target._tag === model.route._tag
+      ? started
+      : started.run(navigate(target))
+  },
+
+  update: {
+    ChangedRoute: ($, { route }) => {
+      const target = guardRoute(route, $.model.session)
+
+      if (target._tag !== route._tag) {
+        return $.set({ ...$.model, route: target }).run(navigate(target))
+      }
+
+      return $.evolve({ route })
+    },
+
+    ToggledSidebar: $ =>
+      $.evolve({ isSidebarCollapsed: !$.model.isSidebarCollapsed }),
+
+    RequestedOpenMore: $ => $.evolve({ isMoreOpen: true }),
+    RequestedCloseMore: $ => $.evolve({ isMoreOpen: false }),
+    RequestedOpenAccount: $ => $.evolve({ isAccountOpen: true }),
+    RequestedCloseAccount: $ => $.evolve({ isAccountOpen: false }),
+
+    RequestedOpenSettings: $ =>
+      $.evolve({ isAccountOpen: false }).run(
+        AppNavigation.Settings.push().pipe(Command.asNoop),
+      ),
+
+    PickedThemeChoice: ($, { choice }) =>
+      $.evolve({ themeChoice: choice }).run(
+        SaveTheme.make({ choice, mode: $.model.mode }),
+      ),
+
+    PickedThemeMode: ($, { mode }) =>
+      $.evolve({ themeChoice: 'auto', mode }).run(
+        SaveTheme.make({ choice: 'auto', mode }),
+      ),
+
+    OpenedList: ($, { listId }) =>
+      $.run(
+        AppNavigation.List.push({ params: { listId } }).pipe(Command.asNoop),
+      ),
+
+    OpenedNote: ($, { noteId }) =>
+      $.run(
+        AppNavigation.Note.push({ params: { noteId } }).pipe(Command.asNoop),
+      ),
+
+    ReturnedToNotes: $ =>
+      $.run(AppNavigation.Notes.push().pipe(Command.asNoop)),
+
+    CompletedNoteRestore: $ =>
+      $.run(
+        Notify.make({
+          id: 'note-restored',
+          title: 'یادداشت بازگردانده شد',
+          description: Option.none(),
+          tone: 'Success',
+        }),
+      ),
+
+    CompletedListDeletion: $ =>
+      $.run(navigate(AppRoute.Lists())).run(
+        Notify.make({
+          id: 'list-deleted',
+          title: 'فهرست حذف شد',
+          description: Option.none(),
+          tone: 'Success',
+        }),
+      ),
+
+    CompletedPasswordChange: $ =>
+      $.run(
+        Notify.make({
+          id: 'password-changed',
+          title: 'گذرواژه تغییر کرد',
+          description: Option.none(),
+          tone: 'Success',
+        }),
+      ),
+
+    FailedPasswordChange: ($, { message }) =>
+      $.run(
+        Notify.make({
+          id: 'password-failed',
+          title: 'تغییر گذرواژه ناموفق بود',
+          description: Option.some(message),
+          tone: 'Error',
+        }),
+      ),
+
+    SignedIn: ($, { session }) =>
+      $.set({
+        ...$.model,
+        session: Option.some(session),
+        route: landingRoute(session),
+      })
+        .run(SaveSession.make({ session }))
+        .run(navigate(landingRoute(session))),
+
+    CompletedHousehold: ($, { householdId }) => {
+      const session = Option.match($.model.session, {
+        onNone: () => Option.none<Session>(),
+        onSome: current => Option.some({ ...current, householdId }),
+      })
+
+      const next = {
+        ...$.model,
+        session,
+        route: AppRoute.Today(),
+      }
+
+      return $.set(next)
+        .run(
+          ...Option.match(session, {
+            onNone: () => [] as const,
+            onSome: current =>
+              [
+                SaveSession.make({ session: current }),
+                StartSync.make({
+                  userId: current.user.id,
+                  hasHousehold: hasHousehold(current),
+                }),
+              ] as const,
+          }),
+        )
+        .run(navigate(AppRoute.Today()))
+    },
+
+    RequestedSignOut: $ =>
+      $.evolve({ isSigningOut: true, isAccountOpen: false }).run(
+        SignOut.make(),
+      ),
+
+    CompletedSignOut: $ =>
+      $.set({
+        ...$.model,
+        session: Option.none(),
+        isSigningOut: false,
+        route: AppRoute.Login(),
+      })
+        .run(StopSync.make())
+        .run(navigate(AppRoute.Login())),
+
+    ToggledTheme: $ => {
+      const current = resolvedThemeId(
+        $.model.themeChoice,
+        $.model.mode,
+        $.model.isSystemDark,
+      )
+
+      const choice = current === HOUSE_DARK ? HOUSE_LIGHT : HOUSE_DARK
+      const mode = choice === HOUSE_DARK ? 'dark' : 'light'
+
+      return $.evolve({ themeChoice: choice, mode }).run(
+        SaveTheme.make({ choice, mode }),
+      )
+    },
+  },
+
+  subscriptions: ({ model }) => [
+    Router.subscription(AppRoute, model.route, route =>
+      AppMessage.ChangedRoute({ route }),
+    ),
+  ],
+
+  head: ({ model }) => appHead(model),
+
+  view: (h, model) => {
+    const theme = resolvedThemeId(
+      model.themeChoice,
+      model.mode,
+      model.isSystemDark,
+    )
+
+    const isDark = theme === HOUSE_DARK
+    const themeToggle = ThemeToggle(h, isDark, AppMessage.ToggledTheme())
+    const target = guardRoute(model.route, model.session)
+
+    if (target._tag !== model.route._tag) {
+      return Toasts(h, {
+        children: Standalone(h, {
+          actions: themeToggle,
+          children: Splash(h),
+        }),
+      })
+    }
+
+    return Option.match(model.session, {
+      onNone: () =>
+        Toasts(h, {
+          children: Standalone(h, {
+            actions: themeToggle,
+            children: guestPage(h, model.route, session =>
+              AppMessage.SignedIn({ session }),
+            ),
+          }),
+        }),
+
+      onSome: session => {
+        const preferences = preferencesFor(session, h.queries.preferences)
+
+        const actions = h.div.class('flex items-center gap-1').children(
+          SyncStatus(h),
+          themeToggle,
+          AccountMenu(h, {
+            open: model.isAccountOpen,
+            displayName: session.user.displayName,
+            isSigningOut: model.isSigningOut,
+            onOpen: AppMessage.RequestedOpenAccount(),
+            onClose: AppMessage.RequestedCloseAccount(),
+            onPick: (item: AccountItem) =>
+              item === 'settings'
+                ? AppMessage.RequestedOpenSettings()
+                : AppMessage.RequestedSignOut(),
+          }),
+        )
+
+        // SAFETY: every service the page tree names (Sync, PushService,
+        // SessionStore, CredentialDeriver, Router Commands) is provided by the
+        // mount layers in main.ts; the cast only erases the requirement from
+        // the Shell config type, which cannot carry a union per field.
+        const content = signedInPage(
+          h,
+          model,
+          session,
+          preferences,
+          model.route,
+          householdId => AppMessage.CompletedHousehold({ householdId }),
+        ) as View.Content<AppMessage>
+
+        return Toasts(h, {
+          children: Shell(h, {
+            actions,
+            content,
+            isSidebarCollapsed: model.isSidebarCollapsed,
+            activeSection: sectionForRoute(model.route),
+            maybeDisplayName: session.user.displayName,
+            moreMenu: MoreMenu(h, {
+              open: model.isMoreOpen,
+              activeSection: sectionForRoute(model.route),
+              onOpen: AppMessage.RequestedOpenMore(),
+              onClose: AppMessage.RequestedCloseMore(),
+            }),
+            onToggleSidebar: AppMessage.ToggledSidebar(),
+          }),
+        })
+      },
+    })
+  },
+})
+
+export const App = AppDefinition.pipe(
+  Component.provide([
+    SaveSession.layer,
+    SignOut.layer,
+    SaveTheme.layer,
+    StartSync.layer,
+    StopSync.layer,
+    Notify.layer,
+    PreferencesQuery.layer,
+  ]),
+)
+
+/** Props read before the first render, so the guard never flashes. */
+export const appProps: Effect.Effect<
+  AppProps,
+  never,
+  Router.Router | SessionStore
+> = Effect.gen(function* () {
+  const route = yield* Router.currentRoute(AppRoute)
+  const store = yield* SessionStore
+  const session = yield* store.restore
+  const now = yield* Clock.currentTimeMillis
+
+  const timeZone = Option.match(session, {
+    onNone: () => 'Asia/Tehran',
+    onSome: current => current.user.timeZone,
+  })
+
+  return { route, session, today: todayInZone(new Date(now), timeZone) }
+})

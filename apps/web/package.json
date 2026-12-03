@@ -1,0 +1,33 @@
+{
+  "name": "@tali/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev",
+    "build": "vp build",
+    "preview": "vp preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vp test run"
+  },
+  "dependencies": {
+    "@effect/platform-browser": "catalog:",
+    "@noble/hashes": "catalog:",
+    "@tali/domain": "workspace:*",
+    "@tali/rpc": "workspace:*",
+    "@tali/sync-client": "workspace:*",
+    "@tali/telemetry": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@tailwindcss/vite": "catalog:",
+    "fake-indexeddb": "catalog:",
+    "happy-dom": "^20.14.5",
+    "tailwindcss": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "@tali/tsconfig": "workspace:*",
+    "vite-plus": "catalog:"
+  }
+}

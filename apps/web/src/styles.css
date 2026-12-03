@@ -1,0 +1,930 @@
+/*
+ * Tali design tokens and the small set of primitives that the Effect UI kit
+ * components need.
+ *
+ * Tailwind v4 does the work: page layout and look live as utilities at the
+ * call site. This file owns only the token palette, the document base rules,
+ * and the component shells the `effect/ui/kit` wrappers draw (buttons, fields,
+ * floating panels, toasts, dialogs). Tokens are
+ * declared in `@theme` so utilities compile to `var()` references and the
+ * `[data-theme='talidark']` override recolours them at cascade time.
+ *
+ * The app is RTL and Persian; every rule uses logical properties (`ms`/`me`,
+ * `ps`/`pe`, `start`/`end`).
+ */
+
+@import 'tailwindcss';
+
+/* ── House tokens (light) ──────────────────────────────────────────────── */
+@theme {
+  --font-sans:
+    'Vazirmatn', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  /* Surfaces */
+  --color-base-100: #ffffff;
+  --color-base-200: #f6f6f7;
+  --color-base-300: #e6e6ea;
+  --color-base-content: #191a1f;
+
+  /* Accents */
+  --color-primary: #4f46e5;
+  --color-primary-content: #ffffff;
+  --color-secondary: #0f766e;
+  --color-secondary-content: #ffffff;
+  --color-accent: #0f766e;
+  --color-accent-content: #ffffff;
+  --color-neutral: #24252b;
+  --color-neutral-content: #f7f7f8;
+  --color-info: #1d4ed8;
+  --color-info-content: #ffffff;
+  --color-success: #166534;
+  --color-success-content: #ffffff;
+  --color-warning: #92400e;
+  --color-warning-content: #ffffff;
+  --color-error: #be123c;
+  --color-error-content: #ffffff;
+
+  --radius-selector: 0.5rem;
+  --radius-field: 0.75rem;
+  --radius-box: 1rem;
+
+  --shadow-panel: 0 1px 2px oklch(0.2 0.02 265 / 0.05);
+  --shadow-float: 0 18px 48px -20px oklch(0.2 0.02 265 / 0.35);
+}
+
+/* ── House tokens (dark) ───────────────────────────────────────────────── */
+[data-theme='talidark'] {
+  color-scheme: dark;
+
+  --color-base-100: #191b21;
+  --color-base-200: #101116;
+  --color-base-300: #2b2e37;
+  --color-base-content: #e8e9ee;
+
+  --color-primary: #a5b4fc;
+  --color-primary-content: #1e1b4b;
+  --color-secondary: #5eead4;
+  --color-secondary-content: #0b2b27;
+  --color-accent: #5eead4;
+  --color-accent-content: #0b2b27;
+  --color-neutral: #2b2e37;
+  --color-neutral-content: #e8e9ee;
+  --color-info: #93c5fd;
+  --color-info-content: #0b1c33;
+  --color-success: #6ee7b7;
+  --color-success-content: #052416;
+  --color-warning: #fcd34d;
+  --color-warning-content: #2a1c02;
+  --color-error: #fda4af;
+  --color-error-content: #2c0710;
+
+  --shadow-panel: 0 1px 2px oklch(0% 0 0 / 0.3);
+  --shadow-float: 0 18px 48px -20px oklch(0% 0 0 / 0.65);
+}
+
+/* Self-hosted Persian font; the OFL licence sits next to it in `fonts/`. */
+@font-face {
+  font-family: 'Vazirmatn';
+  src: url('./fonts/vazirmatn-variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ── Document base ─────────────────────────────────────────────────────── */
+@layer base {
+  :root {
+    font-variant-numeric: proportional-nums;
+  }
+
+  html {
+    background-color: var(--color-base-200);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    scrollbar-gutter: stable;
+  }
+
+  /* A scroll lock that compensates for a right-side scrollbar with a
+     physical `padding-right`. The house UI is RTL, where the root scrollbar
+     sits on the left, and `scrollbar-gutter: stable` already reserves the
+     gutter. Dropping the injected padding keeps the page from shifting when
+     a dialog opens or closes. */
+  html[style*='overflow: hidden'] {
+    padding-right: 0 !important;
+  }
+
+  body {
+    margin: 0;
+    min-block-size: 100dvh;
+    background-color: var(--color-base-200);
+    color: var(--color-base-content);
+    font-family: var(--font-sans);
+    font-size: 0.95rem;
+    line-height: 1.75;
+    overflow-wrap: break-word;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  :where(a) {
+    color: inherit;
+  }
+
+  :where(input, select, textarea, button) {
+    font-family: inherit;
+  }
+
+  :where(button, [role='button']):disabled {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  kbd {
+    font-family: var(--font-sans);
+  }
+
+  input[type='search']::-webkit-search-cancel-button {
+    appearance: none;
+  }
+
+  ::selection {
+    background: color-mix(in oklch, var(--color-primary) 22%, transparent);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* ── App-level patterns ────────────────────────────────────────────────── */
+
+/* Page container used by every signed-in screen. */
+@utility page-wrap {
+  margin-inline: auto;
+  inline-size: 100%;
+  padding-inline: 1rem;
+  padding-block-start: 1.5rem;
+  padding-block-end: 7rem;
+
+  @media (width >= 40rem) {
+    padding-inline: 1.5rem;
+  }
+
+  /* Clear the fixed mobile tab bar, which hides at the `lg` breakpoint. */
+  @media (width >= 64rem) {
+    padding-block-end: 2.5rem;
+  }
+}
+
+/* The standard card surface. */
+@utility panel {
+  border: 1px solid var(--color-base-300);
+  border-radius: var(--radius-box);
+  background: var(--color-base-100);
+  box-shadow: var(--shadow-panel);
+}
+
+/* Quiet inline note (offline hints, helper copy). */
+@utility soft-note {
+  border: 1px solid var(--color-base-300);
+  border-radius: var(--radius-field);
+  background: color-mix(
+    in oklch,
+    var(--color-base-200) 60%,
+    var(--color-base-100)
+  );
+  color: color-mix(in oklch, var(--color-base-content) 70%, transparent);
+  font-size: 0.82rem;
+  line-height: 1.9;
+  padding: 0.6rem 0.85rem;
+}
+
+/* Section heading with an optional inline action. */
+@utility section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+/* ── Owned component shells ────────────────────────────────────────────── */
+/*
+ * Only the classes that the Effect UI kit wrappers need. They sit in the
+ * `components` layer so utilities at the call site can still override them.
+ */
+@layer components {
+  .btn {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    min-block-size: 2.25rem;
+    padding-inline: 0.9rem;
+    border: 1px solid transparent;
+    border-radius: var(--radius-field);
+    background: transparent;
+    color: var(--color-base-content);
+    font-size: 0.82rem;
+    font-weight: 600;
+    line-height: 1;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    transition:
+      background-color 140ms ease-out,
+      border-color 140ms ease-out,
+      color 140ms ease-out,
+      opacity 140ms ease-out,
+      transform 100ms ease-out;
+  }
+
+  .btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .btn:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  .btn-primary {
+    background: var(--color-primary);
+    color: var(--color-primary-content);
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    background: color-mix(
+      in oklch,
+      var(--color-primary) 88%,
+      var(--color-base-content)
+    );
+  }
+
+  .btn-secondary {
+    background: var(--color-secondary);
+    color: var(--color-secondary-content);
+  }
+
+  .btn-secondary:hover:not(:disabled) {
+    background: color-mix(
+      in oklch,
+      var(--color-secondary) 88%,
+      var(--color-base-content)
+    );
+  }
+
+  .btn-accent {
+    background: var(--color-accent);
+    color: var(--color-accent-content);
+  }
+
+  .btn-accent:hover:not(:disabled) {
+    background: color-mix(
+      in oklch,
+      var(--color-accent) 88%,
+      var(--color-base-content)
+    );
+  }
+
+  .btn-neutral {
+    background: var(--color-neutral);
+    color: var(--color-neutral-content);
+  }
+
+  .btn-neutral:hover:not(:disabled) {
+    background: color-mix(
+      in oklch,
+      var(--color-neutral) 88%,
+      var(--color-base-content)
+    );
+  }
+
+  .btn-error {
+    background: var(--color-error);
+    color: var(--color-error-content);
+  }
+
+  .btn-error:hover:not(:disabled) {
+    background: color-mix(
+      in oklch,
+      var(--color-error) 88%,
+      var(--color-base-content)
+    );
+  }
+
+  .btn-success {
+    background: var(--color-success);
+    color: var(--color-success-content);
+  }
+
+  .btn-success:hover:not(:disabled) {
+    background: color-mix(
+      in oklch,
+      var(--color-success) 88%,
+      var(--color-base-content)
+    );
+  }
+
+  .btn-ghost {
+    color: color-mix(in oklch, var(--color-base-content) 70%, transparent);
+  }
+
+  .btn-ghost:hover:not(:disabled) {
+    background: color-mix(in oklch, var(--color-base-content) 6%, transparent);
+    color: var(--color-base-content);
+  }
+
+  .btn-outline {
+    border-color: var(--color-base-300);
+    background: var(--color-base-100);
+    color: var(--color-base-content);
+  }
+
+  .btn-outline:hover:not(:disabled) {
+    border-color: color-mix(
+      in oklch,
+      var(--color-base-content) 22%,
+      transparent
+    );
+    background: color-mix(
+      in oklch,
+      var(--color-base-content) 3%,
+      var(--color-base-100)
+    );
+  }
+
+  .btn-soft {
+    background: color-mix(in oklch, var(--color-primary) 11%, transparent);
+    color: var(--color-primary);
+  }
+
+  .btn-soft:hover:not(:disabled) {
+    background: color-mix(in oklch, var(--color-primary) 17%, transparent);
+  }
+
+  .btn-lg {
+    min-block-size: 2.75rem;
+    padding-inline: 1.2rem;
+    font-size: 0.92rem;
+  }
+
+  .btn-sm {
+    min-block-size: 2rem;
+    padding-inline: 0.7rem;
+    font-size: 0.78rem;
+  }
+
+  .btn-xs {
+    min-block-size: 1.6rem;
+    padding-inline: 0.55rem;
+    font-size: 0.72rem;
+    gap: 0.25rem;
+  }
+
+  .btn-square {
+    padding-inline: 0;
+    inline-size: 2.25rem;
+  }
+
+  .btn-sm.btn-square {
+    inline-size: 2rem;
+  }
+
+  .btn-xs.btn-square {
+    inline-size: 1.6rem;
+  }
+
+  .btn-circle {
+    padding-inline: 0;
+    border-radius: 999px;
+    inline-size: 2.25rem;
+  }
+
+  .btn-sm.btn-circle {
+    inline-size: 2rem;
+  }
+
+  .spinner {
+    display: inline-block;
+    flex: none;
+    inline-size: 1rem;
+    block-size: 1rem;
+    border: 2px solid color-mix(in oklch, currentColor 22%, transparent);
+    border-top-color: currentColor;
+    border-radius: 999px;
+    animation: spinner-rotate 700ms linear infinite;
+  }
+
+  .spinner-xs {
+    inline-size: 0.7rem;
+    block-size: 0.7rem;
+    border-width: 1.5px;
+  }
+
+  .spinner-sm {
+    inline-size: 0.9rem;
+    block-size: 0.9rem;
+  }
+
+  .spinner-lg {
+    inline-size: 1.6rem;
+    block-size: 1.6rem;
+    border-width: 2.5px;
+  }
+
+  @keyframes spinner-rotate {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .badge {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 0.25rem;
+    min-block-size: 1.5rem;
+    padding-inline: 0.6rem;
+    border-radius: 999px;
+    background: color-mix(in oklch, var(--color-base-content) 6%, transparent);
+    color: color-mix(in oklch, var(--color-base-content) 70%, transparent);
+    font-size: 0.72rem;
+    font-weight: 500;
+    line-height: 1.9;
+    white-space: nowrap;
+  }
+
+  .badge-sm {
+    min-block-size: 1.25rem;
+    padding-inline: 0.45rem;
+    font-size: 0.68rem;
+  }
+
+  .badge-lg {
+    min-block-size: 1.75rem;
+    padding-inline: 0.75rem;
+    font-size: 0.78rem;
+  }
+
+  .badge-primary {
+    background: color-mix(in oklch, var(--color-primary) 12%, transparent);
+    color: var(--color-primary);
+  }
+
+  .badge-secondary {
+    background: color-mix(in oklch, var(--color-secondary) 12%, transparent);
+    color: var(--color-secondary);
+  }
+
+  .badge-success {
+    background: color-mix(in oklch, var(--color-success) 12%, transparent);
+    color: var(--color-success);
+  }
+
+  .badge-warning {
+    background: color-mix(in oklch, var(--color-warning) 12%, transparent);
+    color: var(--color-warning);
+  }
+
+  .badge-error {
+    background: color-mix(in oklch, var(--color-error) 11%, transparent);
+    color: var(--color-error);
+  }
+
+  .badge-ghost {
+    background: transparent;
+    border: 1px solid var(--color-base-300);
+    color: color-mix(in oklch, var(--color-base-content) 70%, transparent);
+  }
+
+  .notice {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    border: 1px solid var(--color-base-300);
+    border-radius: var(--radius-field);
+    padding: 0.5rem 0.8rem;
+    color: var(--color-base-content);
+    font-size: 0.82rem;
+    line-height: 1.9;
+  }
+
+  .notice-error {
+    border-color: color-mix(in oklch, var(--color-error) 30%, transparent);
+    background: color-mix(in oklch, var(--color-error) 7%, transparent);
+    color: var(--color-error);
+  }
+
+  .notice-success {
+    border-color: color-mix(in oklch, var(--color-success) 30%, transparent);
+    background: color-mix(in oklch, var(--color-success) 7%, transparent);
+    color: var(--color-success);
+  }
+
+  .notice-warning {
+    border-color: color-mix(in oklch, var(--color-warning) 30%, transparent);
+    background: color-mix(in oklch, var(--color-warning) 7%, transparent);
+    color: var(--color-warning);
+  }
+
+  /* Floating panel shell shared by Listbox, Menu, and Popover panels. */
+  .float-card {
+    border: 1px solid var(--color-base-300);
+    border-radius: var(--radius-box);
+    background: var(--color-base-100);
+    box-shadow: var(--shadow-float);
+    overflow: clip;
+    z-index: 50;
+    outline: none;
+  }
+
+  .float-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+  }
+
+  .menu-option {
+    display: flex;
+    inline-size: 100%;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.45rem 0.6rem;
+    border: 0;
+    border-radius: var(--radius-selector);
+    background: transparent;
+    color: var(--color-base-content);
+    font-family: inherit;
+    font-size: 0.84rem;
+    line-height: 1.7;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .menu-option[data-active='true'] {
+    background: color-mix(in oklch, var(--color-base-content) 6%, transparent);
+  }
+
+  .menu-option:disabled,
+  .menu-option[data-disabled='true'] {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .menu-heading {
+    padding: 0.45rem 0.6rem 0.25rem;
+    color: color-mix(in oklch, var(--color-base-content) 70%, transparent);
+    font-size: 0.68rem;
+    font-weight: 600;
+  }
+
+  .menu-separator {
+    border: 0;
+    border-top: 1px solid var(--color-base-300);
+    margin: 0.25rem 0.4rem;
+  }
+
+  .listbox-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-block-size: 2.4rem;
+    padding: 0.25rem 0.7rem;
+    border: 1px solid var(--color-base-300);
+    border-radius: var(--radius-field);
+    background: var(--color-base-100);
+    color: var(--color-base-content);
+    font-family: inherit;
+    font-size: 0.84rem;
+    cursor: pointer;
+    overflow: hidden;
+    transition:
+      border-color 140ms ease-out,
+      box-shadow 140ms ease-out;
+  }
+
+  .listbox-trigger:hover:not(:disabled) {
+    border-color: color-mix(
+      in oklch,
+      var(--color-base-content) 20%,
+      transparent
+    );
+  }
+
+  .listbox-trigger:focus-visible {
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 3px
+      color-mix(in oklch, var(--color-primary) 14%, transparent);
+  }
+
+  .listbox-trigger:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .listbox-item {
+    display: flex;
+    inline-size: 100%;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.4rem 0.6rem;
+    border: 0;
+    border-radius: var(--radius-selector);
+    background: transparent;
+    color: var(--color-base-content);
+    font-family: inherit;
+    font-size: 0.84rem;
+    line-height: 1.7;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .listbox-item[data-active='true'] {
+    background: color-mix(in oklch, var(--color-base-content) 6%, transparent);
+  }
+
+  .listbox-item[data-selected='true'] {
+    color: var(--color-primary);
+    font-weight: 600;
+  }
+
+  .listbox-heading {
+    padding: 0.45rem 0.6rem 0.25rem;
+    color: color-mix(in oklch, var(--color-base-content) 70%, transparent);
+    font-size: 0.68rem;
+    font-weight: 600;
+  }
+
+  .listbox-empty {
+    padding: 0.7rem 0.6rem;
+    color: color-mix(in oklch, var(--color-base-content) 70%, transparent);
+    font-size: 0.8rem;
+  }
+
+  .app-modal {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    inline-size: 100%;
+    block-size: 100%;
+    max-inline-size: none;
+    max-block-size: none;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    overflow: visible;
+  }
+
+  .app-modal:not([open]) {
+    display: none;
+  }
+
+  .app-modal[open] {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+  }
+
+  .app-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: oklch(0% 0 0 / 0.4);
+    backdrop-filter: blur(2px);
+    touch-action: none;
+  }
+
+  .app-confirm {
+    inline-size: 22rem;
+    max-inline-size: calc(100vw - 2rem);
+    padding: 1.25rem;
+    display: grid;
+    gap: 0.75rem;
+  }
+
+  .app-confirm-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+  }
+
+  .app-confirm-body {
+    margin: 0;
+    color: color-mix(in oklch, var(--color-base-content) 70%, transparent);
+    font-size: 0.84rem;
+    line-height: 1.9;
+    overflow-wrap: anywhere;
+  }
+
+  .app-confirm-actions {
+    display: flex;
+    justify-content: flex-start;
+    gap: 0.5rem;
+    margin-block-start: 0.25rem;
+  }
+
+  .toast-entry {
+    position: relative;
+    inline-size: 20rem;
+    max-inline-size: calc(100vw - 2rem);
+    padding: 0.7rem 0.85rem;
+    padding-inline-end: 2.25rem;
+    border: 1px solid var(--color-base-300);
+    border-radius: var(--radius-box);
+    background: var(--color-base-100);
+    color: var(--color-base-content);
+    font-size: 0.84rem;
+    line-height: 1.7;
+    box-shadow: var(--shadow-float);
+    overflow-wrap: anywhere;
+  }
+
+  .toast-entry[data-variant='Success'] {
+    border-color: color-mix(in oklch, var(--color-success) 40%, transparent);
+  }
+
+  .toast-entry[data-variant='Warning'] {
+    border-color: color-mix(in oklch, var(--color-warning) 40%, transparent);
+  }
+
+  .toast-entry[data-variant='Error'] {
+    border-color: color-mix(in oklch, var(--color-error) 40%, transparent);
+  }
+
+  .toast-dismiss {
+    position: absolute;
+    inset-inline-end: 0.4rem;
+    top: 0.4rem;
+    display: grid;
+    place-items: center;
+    inline-size: 1.5rem;
+    block-size: 1.5rem;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-selector);
+    background: transparent;
+    color: color-mix(in oklch, var(--color-base-content) 70%, transparent);
+    font-size: 0.9rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .toast-dismiss:hover {
+    background: color-mix(in oklch, var(--color-base-content) 6%, transparent);
+    color: var(--color-base-content);
+  }
+
+  .toast-undo {
+    min-block-size: 2rem;
+    padding-inline: 0.8rem;
+    border-radius: 999px;
+    border: 1px solid var(--color-base-300);
+    background: transparent;
+    color: var(--color-base-content);
+    font: inherit;
+    font-size: 0.78rem;
+    line-height: 1;
+    cursor: pointer;
+    flex: none;
+    align-self: center;
+  }
+
+  .toast-undo:hover {
+    background: color-mix(in oklch, var(--color-base-content) 6%, transparent);
+  }
+
+  /* The Checkbox helper renders a `role=checkbox` button; this class draws its
+     box so form rows keep the native checkbox silhouette. */
+  .form-check {
+    display: inline-grid;
+    place-items: center;
+    inline-size: 1.1rem;
+    block-size: 1.1rem;
+    flex: none;
+    padding: 0;
+    border: 1.5px solid
+      color-mix(in oklch, var(--color-base-content) 22%, transparent);
+    border-radius: 0.35rem;
+    background: var(--color-base-100);
+    color: transparent;
+    font-size: 0.7rem;
+    line-height: 1;
+    cursor: pointer;
+    transition:
+      background-color 140ms ease-out,
+      border-color 140ms ease-out,
+      color 140ms ease-out;
+  }
+
+  .form-check[data-checked] {
+    background: var(--color-primary);
+    border-color: var(--color-primary);
+    color: var(--color-primary-content);
+  }
+
+  .form-check[data-checked]::before {
+    content: '✓';
+    color: inherit;
+  }
+
+  .segmented {
+    display: inline-grid;
+    grid-auto-flow: column;
+    gap: 0.15rem;
+    padding: 0.2rem;
+    border: 1px solid var(--color-base-300);
+    border-radius: 999px;
+    background: color-mix(
+      in oklch,
+      var(--color-base-200) 60%,
+      var(--color-base-100)
+    );
+  }
+
+  .segmented-option {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.3rem;
+    min-block-size: 2rem;
+    padding-inline: 0.85rem;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: color-mix(in oklch, var(--color-base-content) 70%, transparent);
+    font-family: inherit;
+    font-size: 0.8rem;
+    cursor: pointer;
+    transition:
+      background-color 140ms ease-out,
+      color 140ms ease-out;
+  }
+
+  .segmented-option[data-checked='true'] {
+    background: var(--color-base-100);
+    color: var(--color-base-content);
+    font-weight: 600;
+    box-shadow: var(--shadow-panel);
+  }
+
+  .field-input {
+    display: block;
+    min-inline-size: 0;
+    inline-size: 100%;
+    min-block-size: 2.5rem;
+    padding: 0.25rem 0.75rem;
+    border: 1px solid var(--color-base-300);
+    border-radius: var(--radius-field);
+    background: var(--color-base-100);
+    color: var(--color-base-content);
+    font-family: inherit;
+    font-size: 1rem;
+    line-height: 1.9;
+    transition:
+      border-color 140ms ease-out,
+      box-shadow 140ms ease-out;
+  }
+
+  .field-input::placeholder {
+    color: color-mix(in oklch, var(--color-base-content) 70%, transparent);
+  }
+
+  .field-input:focus-visible {
+    border-color: var(--color-primary);
+    outline: none;
+    box-shadow: 0 0 0 3px
+      color-mix(in oklch, var(--color-primary) 14%, transparent);
+  }
+
+  .field-input:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .field-input[data-invalid='true'] {
+    border-color: var(--color-error);
+  }
+
+  textarea.field-input {
+    min-block-size: 5.5rem;
+    padding-block: 0.55rem;
+    line-height: 1.85;
+    resize: vertical;
+  }
+}

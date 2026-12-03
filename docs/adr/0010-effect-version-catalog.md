@@ -1,8 +1,9 @@
 # ADR-0010: One Effect version, pinned through a pnpm catalog
 
-- **Status:** Accepted (2026-10-30)
+- **Status:** Accepted (2026-10-30); the Foldkit specifics are historical — the
+  Effect UI migration raised the catalog to `~4.2.0`.
 - **Deciders:** Tali developer (Foldkit migration)
-- **Related:** `docs/plans/foldkit-migration.md`, `apps/web-foldkit/README.md`
+- **Related:** `docs/plans/foldkit-migration.md`, `apps/web/README.md`
 
 ## Context
 

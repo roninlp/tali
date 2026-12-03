@@ -2,7 +2,7 @@
 
 > **Prepared:** Wed Nov 18 2026.
 > **Questions:** (1) Is the hand-built pull/push sync engine a good fit for the **Cloudflare free plan** the app currently runs on? (2) Are there better ways to get the same functionality — across tech stacks, platforms, and tools?
-> **Reviewed:** `docs/sync-protocol-draft.md`, `apps/api/src/sync-service.ts`, `apps/api/src/sync-write.ts`, `apps/api/src/sync.ts`, `packages/sql/src/sync-repo.ts`, `packages/sql/migrations/0003_sync_engine.sql`, `packages/sync-client/src/sync-engine.ts`, `packages/sync-client/src/local-store/*`, `packages/sync-client/src/sync-cadence.ts`, `apps/web-foldkit/src/sync.ts`, `infra/alchemy.run.ts`, `infra/README.md`.
+> **Reviewed:** `docs/sync-protocol-draft.md`, `apps/api/src/sync-service.ts`, `apps/api/src/sync-write.ts`, `apps/api/src/sync.ts`, `packages/sql/src/sync-repo.ts`, `packages/sql/migrations/0003_sync_engine.sql`, `packages/sync-client/src/sync-engine.ts`, `packages/sync-client/src/local-store/*`, `packages/sync-client/src/sync-cadence.ts`, `apps/web/src/sync.ts`, `infra/alchemy.run.ts`, `infra/README.md`.
 > **Method:** code review against current (Nov 2026) Cloudflare platform limits and the 2026 sync-tooling landscape, verified against primary sources (official docs, pricing pages, GitHub). Every external fact carries a URL.
 
 ---

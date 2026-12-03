@@ -1,0 +1,189 @@
+import { Effect, Option } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Menu, MenuEvents } from 'effect/ui/kit'
+import { Story } from 'effect/ui/testing'
+
+import { assert, it } from '@effect/vitest'
+
+import {
+  mirrorHabit,
+  mirrorList,
+  mirrorNote,
+  mirrorSnapshot,
+  mirrorTask,
+} from '../../mirror-fixtures'
+import { defaultPreferences } from '../../preferences-model'
+import { USER_ID } from '../../test-fixtures'
+import type { SyncSnapshot } from '../data/sync'
+import { CreateTask, TapHabit, TodayMessage, TodayPageNoDeps } from './today'
+
+/**
+ * Story tests for the Today dashboard and its floating create overlay.
+ *
+ * The fixed instant is a Friday morning in Tehran, matching the shared page
+ * fixtures, so the mirror rows bucket into today without a machine clock.
+ */
+
+const TODAY = Date.parse('2026-10-30T09:30:00.000Z')
+
+const snapshot: SyncSnapshot = {
+  status: 'ready',
+  maybeUserId: Option.some(USER_ID),
+  hasHousehold: true,
+  isOnline: true,
+  isVisible: true,
+  isSyncing: false,
+  isHalted: false,
+  hasSyncedOnce: true,
+  pending: 0,
+  failed: 0,
+  pendingKeys: [],
+  mirror: mirrorSnapshot({
+    tasks: [
+      mirrorTask({
+        id: 'task-1',
+        title: 'خرید نان',
+        dueDate: '2026-10-30',
+      }),
+    ],
+    habits: [mirrorHabit({ id: 'habit-1', title: 'آب خوردن' })],
+    habitEntries: [],
+    notes: [
+      mirrorNote({
+        id: 'note-1',
+        title: 'ایده‌های هفته',
+        isPinned: true,
+      }),
+    ],
+    lists: [mirrorList({ id: 'list-1', title: 'خرید هفتگی' })],
+    listItems: [],
+    occasions: [],
+  }),
+  maybeError: Option.none(),
+}
+
+const preferences = defaultPreferences(USER_ID, {
+  timeZone: 'Asia/Tehran',
+  weekStart: 'saturday',
+  digits: 'persian',
+})
+
+const loadedStory = Effect.gen(function* () {
+  const story = yield* Story.make(TodayPageNoDeps, { preferences })
+
+  story.loaded('mirror', snapshot).loaded('server', Option.none())
+
+  return story
+})
+
+it.effect('loads the dashboard from a mirror snapshot', () =>
+  Effect.gen(function* () {
+    const story = yield* loadedStory
+
+    const mirror = story.queries.mirror
+
+    assert.isTrue(AsyncResult.isSuccess(mirror))
+
+    if (AsyncResult.isSuccess(mirror)) {
+      assert.strictEqual(mirror.value.mirror.tasks.length, 1)
+      assert.strictEqual(mirror.value.mirror.habits.length, 1)
+    }
+
+    assert.strictEqual(story.model.habitWindow, 7)
+    assert.deepStrictEqual(story.model.maybeKind, Option.none())
+  }),
+)
+
+it.effect('logs one habit tap for the household day', () =>
+  Effect.gen(function* () {
+    const story = yield* loadedStory
+
+    story.send(TodayMessage.TickedClock({ now: TODAY }))
+
+    story
+      .send(
+        TodayMessage.ClickedHabit({
+          habitId: 'habit-1',
+          title: 'آب خوردن',
+        }),
+      )
+      .expectExact(
+        TapHabit.make({
+          habitId: 'habit-1',
+          title: 'آب خوردن',
+          localDate: '2026-10-30',
+          timeZone: 'Asia/Tehran',
+        }),
+      )
+
+    assert.deepStrictEqual(story.model.maybeBusyHabitId, Option.some('habit-1'))
+
+    story.resolve(
+      TapHabit,
+      TodayMessage.CompletedTapHabit({
+        habitId: 'habit-1',
+        title: 'آب خوردن',
+        status: 'done',
+      }),
+    )
+
+    assert.deepStrictEqual(story.model.maybeBusyHabitId, Option.none())
+    assert.strictEqual(story.model.announcement, 'آب خوردن: انجام شد')
+  }),
+)
+
+it.effect('creates a task from the floating create dialog', () =>
+  Effect.gen(function* () {
+    const story = yield* loadedStory
+
+    story.send(TodayMessage.RequestedOpenMenu())
+    story.send(TodayMessage.PickedCreateKind({ kind: 'task' }))
+    story.send(TodayMessage.UpdatedTaskTitle({ value: 'خرید نان' }))
+
+    story.send(TodayMessage.SubmittedCreate()).expectExact(
+      CreateTask.make({
+        title: 'خرید نان',
+        dueDate: Option.none(),
+        priority: 'medium',
+        projectId: Option.none(),
+        timeZone: 'Asia/Tehran',
+      }),
+    )
+
+    assert.strictEqual(story.model.isSaving, true)
+
+    story.resolve(
+      CreateTask,
+      TodayMessage.CompletedCreate({
+        kind: 'task',
+        label: 'خرید نان',
+      }),
+    )
+
+    assert.deepStrictEqual(story.model.maybeKind, Option.none())
+    assert.strictEqual(story.model.isSaving, false)
+    assert.strictEqual(story.model.task.title, '')
+  }),
+)
+
+it.effect('renders the dashboard and opens the create menu', () =>
+  Effect.gen(function* () {
+    const scene = yield* HtmlScene.make(TodayPageNoDeps, { preferences })
+
+    scene.loaded('mirror', snapshot)
+    scene.loaded('server', Option.none())
+
+    scene.expect(HtmlLocator.role('heading', { name: 'امروز' }))
+    scene.expect(HtmlLocator.role('heading', { name: 'کارهای امروز' }))
+    scene.expect(HtmlLocator.role('heading', { name: 'عادت‌ها' }))
+
+    scene
+      .childEmit(
+        Menu,
+        'today-create-menu',
+        MenuEvents.Picked({ value: 'task' }),
+      )
+      .expect(HtmlLocator.role('heading', { name: 'کار تازه' }))
+  }),
+)

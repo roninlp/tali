@@ -1,5 +1,11 @@
 # Foldkit migration — Phase 2 plan
 
+> **Historical record.** This plan describes the Foldkit era. Paths such as
+> `apps/web-foldkit` and `repos/foldkit` are the names of that era; the app now
+> lives at `apps/web` on Effect UI, and the vendored Foldkit source is gone. The
+> current architecture and gaps are in
+> [`effect-ui-migration.md`](./effect-ui-migration.md).
+
 **Status:** complete. Phase 1 (scaffold), the Phase 2 prerequisites
 (workspace-wide Effect 4.1, api proxy, typed RPC entry point), P2.1 (shell,
 theming, RTL document), P2.2 (route union and navigation), P2.3 (auth and

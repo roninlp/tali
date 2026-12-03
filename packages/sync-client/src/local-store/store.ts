@@ -30,7 +30,7 @@ import type {
  * keeps a signed-out user's mirror intact for an offline reload.
  *
  * The pure write rules live in `coalescing.ts`; this module is only the
- * IndexedDB adapter, so a Foldkit Command can open it as a managed resource
+ * IndexedDB adapter, so a Effect UI Command can open it as a managed resource
  * without importing any framework code.
  */
 

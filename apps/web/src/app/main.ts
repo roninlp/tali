@@ -1,0 +1,51 @@
+import { Effect, Layer } from 'effect'
+import { FetchHttpClient } from 'effect/http'
+import { BrowserHost, BrowserRouter } from 'effect/ui/html'
+import { Toaster } from 'effect/ui/kit'
+
+import { App, appProps } from './App'
+import { CredentialDeriver } from './credentials'
+import { PushService } from './data/push'
+import { Sync } from './data/sync'
+import { AppRoute } from './routes'
+import { SessionStore } from './session'
+
+/**
+ * The Effect UI browser entry.
+ *
+ * It provides only platform Layers: the Router over `window.history`, the
+ * HTTP client, and the session store the root reads before its first render.
+ * Feature Layers are provided by the components that own them. The Effect
+ * DevTools tracer is a development-only Layer. The `import.meta.env.DEV`
+ * branch is static, so a production build drops the module and its chunk.
+ */
+const devTools = import.meta.env.DEV
+  ? Layer.unwrap(
+      Effect.promise(() =>
+        import('./devtools').then(module => module.devToolsLayer(true)),
+      ),
+    )
+  : Layer.empty
+
+const Main = BrowserHost.mount(
+  App,
+  appProps,
+  document.getElementById('root')!,
+).pipe(
+  Layer.provide([
+    BrowserRouter.layer({ routes: AppRoute }),
+    FetchHttpClient.layer,
+    SessionStore.layer,
+    Sync.layer,
+    PushService.layer,
+    Toaster.layer,
+    CredentialDeriver.layer,
+    devTools,
+  ]),
+)
+
+// A route page is a lazy chunk. If the browser cached a failed chunk request,
+// Vite reports it here and a reload is the only recovery.
+window.addEventListener('vite:preloadError', () => location.reload())
+
+Layer.launch(Main).pipe(Effect.runFork)

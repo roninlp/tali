@@ -9,7 +9,7 @@ owner of how the app runs:
 | `TaliDatabase` | `Cloudflare.D1.Database`        | local simulator; `packages/sql/migrations` applied on every reconcile | real D1; migrations applied on deploy                                                                           |
 | `TaliBackups`  | `Cloudflare.R2.Bucket`          | local R2 simulator                                                    | private R2 bucket; nightly D1 dumps, 30-day lifecycle safety net                                                |
 | `TaliApi`      | `Cloudflare.Worker`             | `apps/api/src/index.ts` in workerd on :8787                           | uploaded Worker with the `DB` + `BACKUP_BUCKET` bindings                                                        |
-| `TaliWeb`      | `Cloudflare.Website.StaticSite` | `pnpm run dev` (Vite) on :3001                                        | `pnpm run build` → `apps/web-foldkit/dist` as static assets, with `apps/web-foldkit/worker.ts` in front of them |
+| `TaliWeb`      | `Cloudflare.Website.StaticSite` | `pnpm run dev` (Vite) on :3001                                        | `pnpm run build` → `apps/web/dist` as static assets, with `apps/web/worker.ts` in front of them |
 
 The api Worker declares **three** cron triggers:
 
@@ -164,7 +164,7 @@ The push-triggered `CI` workflow still runs typecheck/build/test; the deploy
 workflow is separate so a red test run never ships.
 
 The deploy puts the SPA and the api Worker on **one origin**: `/api/*` is
-routed worker-first into `apps/web-foldkit/worker.ts`, which strips the prefix
+routed worker-first into `apps/web/worker.ts`, which strips the prefix
 and forwards over the `API` service binding. The session cookie stays
 same-origin, and the client is built with `VITE_API_URL=/api`, resolved against
 the page origin at runtime — the same build works on any stage URL or custom
@@ -213,8 +213,8 @@ What a sampled request shows in the Workers Observability waterfall:
 
 User text, titles, bodies, quotes, questions, prompts, and draft payloads are
 never span names or attributes. The api drops every attribute outside the
-allowlisted namespaces and vetoes sensitive key tokens; the Foldkit app wraps
-`OtlpTracer` in the same redactor because Foldkit attaches `command.args` to
+allowlisted namespaces and vetoes sensitive key tokens; the Tali web app wraps
+`OtlpTracer` in the same redactor because the app attaches `command.args` to
 Command spans. `TALI_TRACE_PROPAGATION=accept` merges the browser trace with the
 api trace (it requires trace propagation on the Cloudflare account); otherwise
 the two share only the `traceparent` ids Effect propagates.
@@ -246,7 +246,7 @@ export VITE_OTLP_TRACES_HEADERS='{"authorization":"Bearer <browser-scoped-key>"}
 ```
 
 The value ends up in the bundle, so use a browser-scoped ingest key, never a
-server token, and allow the collector's CORS preflight. Unset keeps Foldkit
+server token, and allow the collector's CORS preflight. Unset keeps the app
 Command spans in memory; the browser still propagates `traceparent`.
 
 ## Notes

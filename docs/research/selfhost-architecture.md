@@ -27,7 +27,7 @@
 | Realtime wake | needs a Durable Object (free but new infra) | **in-process SSE pub-sub** — a `Map<householdId, Set<controller>>`; the draft §5 wake design (nudge-only `{ _tag: "wake", seq }`) needs no DO at all |
 | Scheduling | 3 cron triggers (5 max/account), count against request cap | **in-process timers** — `ReminderSweepLive` already runs *inside* the app layer; purge/backup are two more intervals |
 | Limits to watch | 100k req/day, 10 ms CPU, 100 bound params, 50 queries/invocation, 500 MB DB, 7-day Time Travel, Dec 2026 logs-pricing change | none that matter at this scale; 40 GB disk |
-| SPA hosting | static assets free & unlimited | Caddy serves `apps/web-foldkit/dist` from the same box (same-origin `/api/*` reverse proxy preserves the session-cookie story) |
+| SPA hosting | static assets free & unlimited | Caddy serves `apps/web/dist` from the same box (same-origin `/api/*` reverse proxy preserves the session-cookie story) |
 | Backups | nightly D1→R2 dump; 7-day Time Travel | **Litestream** — continuous WAL streaming, PITR to any point (strictly better than nightly) |
 | Edge/CDN | global anycast, DDoS shield, free TLS | one region near the users; you own TLS (Caddy auto), shielding (§5), uptime |
 | Ops | zero | you: patching, monitoring, restore drills |
@@ -56,7 +56,7 @@ What makes the VPS port unusually cheap is that the app was already structured p
 ┌────────────────────── one VPS (2 vCPU / 4 GB, ~€4–7/mo) ──────────────────────┐
 │                                                                               │
 │  Caddy (TLS auto, HTTP/3)                                                     │
-│   ├── serves apps/web-foldkit/dist as static SPA          (same origin)       │
+│   ├── serves apps/web/dist as static SPA          (same origin)       │
 │   └── reverse_proxy /api/* → 127.0.0.1:8787                                   │
 │                                                                               │
 │  Node ≥ 24 (systemd service or Docker)                                        │

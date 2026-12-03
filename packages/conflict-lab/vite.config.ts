@@ -8,7 +8,7 @@ import { defineConfig } from 'vite-plus'
  * A private, throwaway package: nothing in production depends on it, and it
  * exists only to prove convergence. Tests run the **real** client engine
  * (`@tali/sync-client`'s `LocalStore` + `createSyncEngine`, shared with the
- * Foldkit app) in workerd next to the **real** api Worker, so pushes, pulls,
+ * Tali web app) in workerd next to the **real** api Worker, so pushes, pulls,
  * CAS, dedupe and tombstones are the production code on both sides of the
  * wire — not a fake transport.
  *

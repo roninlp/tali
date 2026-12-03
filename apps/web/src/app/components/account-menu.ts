@@ -1,0 +1,90 @@
+import type { Html } from 'effect/ui/html'
+import { Menu } from 'effect/ui/kit'
+
+import { logoutIcon, settingsIcon, userIcon } from '../ui/icons'
+
+/**
+ * The header account menu, on `effect/ui/kit`'s `Menu`.
+ *
+ * The menu owns keyboard navigation, typeahead, focus and placement; the App
+ * root owns whether it is open and turns `Picked` into navigation or a
+ * sign-out Command.
+ */
+export type AccountItem = 'settings' | 'signout'
+
+const isAccountItem = (value: string): value is AccountItem =>
+  value === 'settings' || value === 'signout'
+
+const ITEMS = [
+  { value: 'settings', label: 'تنظیمات' },
+  { value: 'signout', label: 'خروج' },
+]
+
+export const AccountMenu = <M>(
+  h: Html.H<M>,
+  options: {
+    readonly open: boolean
+    readonly displayName: string
+    readonly isSigningOut: boolean
+    readonly onOpen: M
+    readonly onClose: M
+    readonly onPick: (item: AccountItem) => M
+  },
+) =>
+  Menu(h, {
+    key: 'account-menu',
+    props: {
+      open: options.open,
+      items: ITEMS.map(item => ({
+        ...item,
+        disabled: options.isSigningOut,
+      })),
+      side: 'bottom',
+      align: 'end',
+      sideOffset: 4,
+    },
+    onEmit: {
+      RequestedOpen: () => options.onOpen,
+      RequestedClose: () => options.onClose,
+      Picked: ({ value }) =>
+        isAccountItem(value) ? options.onPick(value) : undefined,
+      Highlighted: () => undefined,
+      RequestedQuery: () => undefined,
+      Settled: () => undefined,
+    },
+    view: menu =>
+      h.div.children(
+        menu
+          .trigger({
+            element: h.button
+              .attr('type', 'button')
+              .attr('aria-label', 'حساب کاربری')
+              .attr('title', 'حساب کاربری')
+              .class('btn btn-ghost btn-sm btn-circle'),
+          })
+          .children(userIcon(h, 'size-5')),
+        menu.positioner(h.div).children(
+          menu
+            .popup(h.div)
+            .class('float-card w-56 p-1')
+            .children(
+              h.div
+                .class('menu-heading')
+                .children(
+                  h.span.class('truncate').children(options.displayName),
+                ),
+              menu
+                .item({ element: h.div, value: 'settings' })
+                .class('menu-option')
+                .children(settingsIcon(h, 'size-4'), 'تنظیمات'),
+              menu
+                .item({ element: h.div, value: 'signout' })
+                .class('menu-option')
+                .children(
+                  logoutIcon(h, 'size-4'),
+                  options.isSigningOut ? 'در حال خروج…' : 'خروج',
+                ),
+            ),
+        ),
+      ),
+  })

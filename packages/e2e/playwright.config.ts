@@ -6,7 +6,7 @@ import { WEB_URL } from './config.mjs'
  *
  * `scripts/stack.mjs` boots `alchemy dev --stage e2e`: a fresh local D1 (a new
  * stage has no rows and the migrations run on reconcile), the api Worker in
- * workerd on :8787 and the Foldkit SPA on :3001 — the same two origins the app
+ * workerd on :8787 and the Effect UI SPA on :3001 — the same two origins the app
  * is developed against, because the API's CORS allow-list and the session
  * cookie are both origin-sensitive.
  *
