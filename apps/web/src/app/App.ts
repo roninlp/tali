@@ -183,6 +183,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedList: { listId: Schema.String },
   OpenedNote: { noteId: Schema.String },
   ReturnedToNotes: {},
+  CreatedHousehold: { householdId: Schema.String },
   CompletedNoteRestore: {},
   CompletedListDeletion: {},
   CompletedPasswordChange: {},
@@ -425,8 +426,8 @@ const ThemeToggle = <M>(h: Html.H<M>, isDark: boolean, onToggle: M) =>
     props: { pressed: isDark },
     onToggle: () => onToggle,
   })
-    .attr('aria-label', 'پوسته')
-    .attr('title', 'پوسته')
+    .attr('aria-label', isDark ? 'تغییر به حالت روشن' : 'تغییر به حالت تاریک')
+    .attr('title', isDark ? 'تغییر به حالت روشن' : 'تغییر به حالت تاریک')
     .class('btn btn-ghost btn-sm btn-circle')
     .children(isDark ? sunIcon(h, 'size-5') : moonIcon(h, 'size-5'))
 
@@ -494,11 +495,13 @@ const signedInPage = (
   preferences: Preferences,
   route: AppRoute,
   onCompletedHousehold: (householdId: string) => AppMessage,
+  onCreatedHousehold: (householdId: string) => AppMessage,
 ): View.Content<AppMessage, SignedInServices> =>
   AppRoute.match(route, {
     Household: () =>
       HouseholdPage(h, {
         onEmit: {
+          Created: ({ householdId }) => onCreatedHousehold(householdId),
           Completed: ({ householdId }) => onCompletedHousehold(householdId),
         },
         fallback: result => pageFallback(h, result),
@@ -756,6 +759,12 @@ const AppDefinition = Html.component({
         route: landingRoute(session),
       })
         .run(SaveSession.make({ session }))
+        .run(
+          StartSync.make({
+            userId: session.user.id,
+            hasHousehold: hasHousehold(session),
+          }),
+        )
         .run(navigate(landingRoute(session))),
 
     CompletedHousehold: ($, { householdId }) => {
@@ -784,6 +793,27 @@ const AppDefinition = Html.component({
           }),
         )
         .run(navigate(AppRoute.Today()))
+    },
+
+    // Creating a house stores it on the session right away (so a reload lands
+    // inside the app), but keeps the Household route: the card with the invite
+    // code only exists there, and «ادامه به امروز» is the navigation.
+    CreatedHousehold: ($, { householdId }) => {
+      const session = Option.match($.model.session, {
+        onNone: () => Option.none<Session>(),
+        onSome: current => Option.some({ ...current, householdId }),
+      })
+
+      return $.set({ ...$.model, session }).run(
+        ...Option.match(session, {
+          onNone: () => [] as const,
+          onSome: current =>
+            [
+              SaveSession.make({ session: current }),
+              SetSyncHousehold.make({ hasHousehold: hasHousehold(current) }),
+            ] as const,
+        }),
+      )
     },
 
     RequestedSignOut: $ =>
@@ -902,6 +932,7 @@ const AppDefinition = Html.component({
           preferences,
           model.route,
           householdId => AppMessage.CompletedHousehold({ householdId }),
+          householdId => AppMessage.CreatedHousehold({ householdId }),
         )
 
         return Toasts(h, {

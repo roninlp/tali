@@ -1139,7 +1139,7 @@ const taskRow = (
           ariaLabel: `انجام دادن: ${task.title}`,
           title: 'انجام دادن',
           class:
-            'size-6 flex-none border-[1.5px] border-base-300 p-0 text-[0.62rem] leading-none text-base-content/70',
+            'relative size-6 flex-none border-[1.5px] border-base-300 p-0 text-[0.62rem] leading-none text-base-content/70 before:absolute before:-inset-2 before:content-[""]',
           onClick: TasksMessage.ClickedCompleteTask({
             taskId: task.id,
             title: task.title,
@@ -1865,7 +1865,7 @@ const tasksView = (
                 h.aside
                   .attr('aria-label', 'فیلتر کارها')
                   .class(
-                    'panel grid min-w-0 gap-3 self-start p-4 lg:sticky lg:top-[84px]',
+                    'panel grid min-w-0 gap-3 self-start p-4 lg:sticky lg:top-16',
                   )
                   .children(filterPanel(h, model, board.view, snapshot)),
                 h.div
@@ -2395,7 +2395,16 @@ export const TasksPageNoDeps = TasksPageDef.make({
 
   view: (h, model) =>
     AsyncResult.match(h.queries.mirror, {
-      onInitial: () => EmptyState(h, 'در حال خواندن کارها…'),
+      onInitial: () =>
+        h.p
+          .class(
+            'm-0 flex items-center gap-2 text-sm leading-7 text-base-content/70',
+          )
+          .attr('role', 'status')
+          .children(
+            h.span.attr('aria-hidden', 'true').class('spinner spinner-sm'),
+            'در حال خواندن کارها…',
+          ),
       onFailure: () => EmptyState(h, 'ارتباط با حافظه‌ی محلی قطع شد.'),
       onSuccess: ({ value }) => tasksView(h, model, value),
     }),

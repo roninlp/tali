@@ -1,7 +1,7 @@
 import { Schema, Stream } from 'effect'
 import { Command, Subscription, UiSchema, type View } from 'effect/ui'
 import { Html, HtmlCommand } from 'effect/ui/html'
-import { Button, Dialog, DialogDismissReason, NumberField } from 'effect/ui/kit'
+import { Button, Dialog, DialogDismissReason } from 'effect/ui/kit'
 
 import {
   JALALI_MONTHS,
@@ -26,6 +26,7 @@ import {
   chevronRightIcon,
   closeIcon,
 } from './icons'
+import { TimePicker } from './time-picker'
 
 /**
  * The shared Jalali date and time picker, ported from the Foldkit tree.
@@ -93,8 +94,8 @@ export const PickerMessage = UiSchema.TaggedEnum({
   BlurredDay: {},
   ResetFromProps: {},
   PressedDayKey: { move: PickerDayMove },
-  UpdatedHour: { value: Schema.NullOr(Schema.Int) },
-  UpdatedMinute: { value: Schema.NullOr(Schema.Int) },
+  /** A new `HH:mm` from the time field or one of its steppers. */
+  UpdatedTime: { value: Schema.String },
   ClickedToday: {},
   ClickedClear: {},
   ClickedConfirm: {},
@@ -254,7 +255,12 @@ const WEEK_START = 'saturday' as const
 const PickerDayRef = Html.ref('PickerDay', 'button')
 
 const monthGridOf = (model: JalaliPickerModel) =>
-  jalaliMonthGrid(model.viewYear, model.viewMonth, { weekStart: WEEK_START })
+  jalaliMonthGrid(model.viewYear, model.viewMonth, {
+    weekStart: WEEK_START,
+    // Always six rows: a five-week month would otherwise shrink the dialog and
+    // jump everything below it when the user steps between months.
+    minWeeks: 6,
+  })
 
 const gridDaySet = (model: JalaliPickerModel): ReadonlySet<string> => {
   const days = monthGridOf(model).weeks.flatMap(week =>
@@ -491,101 +497,12 @@ const monthNavView = (h: Html.H<PickerMessage>, model: JalaliPickerModel) =>
     }).children(chevronLeftIcon(h, 'size-4')),
   )
 
-const numberFieldRow = (
-  h: Html.H<PickerMessage>,
-  config: Readonly<{
-    key: string
-    label: string
-    value: number
-    min: number
-    max: number
-    onEmit: (value: number | null) => PickerMessage
-  }>,
-) =>
-  NumberField(h, {
-    key: config.key,
-    props: {
-      value: config.value,
-      min: config.min,
-      max: config.max,
-      locale: 'fa-IR',
-    },
-    onEmit: {
-      Updated: ({ value }) => config.onEmit(value),
-      Committed: () => undefined,
-    },
-    view: numberField =>
-      numberField.root(h.div.class('grid min-w-0 gap-1')).children(
-        h.span
-          .class('text-[0.68rem] text-center text-base-content/70')
-          .children(config.label),
-        numberField.group(h.div.class('flex items-center gap-1')).children(
-          numberField
-            .decrement({
-              element: h.button
-                .attr('aria-label', 'کاهش')
-                .class('btn btn-ghost btn-sm btn-square'),
-            })
-            .children('−'),
-          numberField.input(
-            h.input
-              .attr('aria-label', config.label)
-              .class('field-input w-14 text-center tabular-nums'),
-          ),
-          numberField
-            .increment({
-              element: h.button
-                .attr('aria-label', 'افزایش')
-                .class('btn btn-ghost btn-sm btn-square'),
-            })
-            .children('+'),
-        ),
-      ),
+const timeView = (h: Html.H<PickerMessage>, model: JalaliPickerModel) =>
+  TimePicker(h, {
+    key: 'picker-time',
+    value: model.timeValue,
+    onUpdate: value => PickerMessage.UpdatedTime({ value }),
   })
-
-const timeView = (h: Html.H<PickerMessage>, model: JalaliPickerModel) => {
-  const { hour, minute } = clockParts(model.timeValue)
-
-  return h.div.class('grid gap-2').children(
-    h.div.class('flex items-center justify-between gap-2').children(
-      h.span
-        .class('text-[0.72rem] font-medium text-base-content/70')
-        .children('ساعت'),
-      h.span
-        .attr('aria-live', 'polite')
-        .class(
-          'rounded-lg bg-primary/10 px-2.5 py-1 text-[1.05rem] font-bold tabular-nums text-primary',
-        )
-        .children(localizeDigits(timeOf(hour, minute))),
-    ),
-    h.div
-      .attr('dir', 'ltr')
-      .class('flex items-start justify-center gap-2')
-      .children(
-        numberFieldRow(h, {
-          key: 'picker-hour',
-          label: 'ساعت',
-          value: hour,
-          min: 0,
-          max: 23,
-          onEmit: value => PickerMessage.UpdatedHour({ value }),
-        }),
-        h.span.class('pt-7 text-lg text-base-content/70').children(':'),
-        numberFieldRow(h, {
-          key: 'picker-minute',
-          label: 'دقیقه',
-          value: minute,
-          min: 0,
-          max: 59,
-          onEmit: value => PickerMessage.UpdatedMinute({ value }),
-        }),
-      ),
-    h.p
-      .attr('aria-hidden', 'true')
-      .class('m-0 text-center text-[0.66rem] text-base-content/70')
-      .children('ساعت و دقیقه را با دکمه‌ها یا کیبورد تغییر دهید.'),
-  )
-}
 
 const footer = (h: Html.H<PickerMessage>, mode: PickerMode) =>
   h.div.class('flex items-center justify-between gap-2 pt-1').children(
@@ -706,28 +623,14 @@ export const JalaliPicker = JalaliPickerDef.make({
       }).run(focusDayCommand(target))
     },
 
-    UpdatedHour: ($, { value }) => {
-      if (value === null) {
+    UpdatedTime: ($, { value }) => {
+      if (!isValidClockTime(value)) {
         return $.model
       }
 
-      const current = clockParts($.model.timeValue)
+      const current = clockParts(value)
 
-      return $.evolve({
-        timeValue: timeOf(clamp(value, 0, 23), current.minute),
-      })
-    },
-
-    UpdatedMinute: ($, { value }) => {
-      if (value === null) {
-        return $.model
-      }
-
-      const current = clockParts($.model.timeValue)
-
-      return $.evolve({
-        timeValue: timeOf(current.hour, clamp(value, 0, 59)),
-      })
+      return $.evolve({ timeValue: timeOf(current.hour, current.minute) })
     },
 
     ClickedToday: $ => {

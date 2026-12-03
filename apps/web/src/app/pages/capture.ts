@@ -1,4 +1,4 @@
-import { Effect, Match, Option, Schema, Stream, Struct } from 'effect'
+import { Cause, Effect, Match, Option, Schema, Stream, Struct } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import {
   Command,
@@ -1531,9 +1531,22 @@ const historyView = (
     AsyncResult.match(history, {
       onInitial: () =>
         h.p
-          .class('m-0 text-[0.78rem] text-base-content/70')
-          .children('در حال بارگذاری…'),
-      onFailure: error => InlineAlert(h, String(error)),
+          .class(
+            'm-0 flex items-center gap-2 text-[0.78rem] text-base-content/70',
+          )
+          .attr('role', 'status')
+          .children(
+            h.span.attr('aria-hidden', 'true').class('spinner spinner-sm'),
+            'در حال بارگذاری…',
+          ),
+      onFailure: failure =>
+        InlineAlert(
+          h,
+          Option.getOrElse(
+            Cause.findErrorOption(failure.cause),
+            () => 'خواندن کپچرهای اخیر ناموفق بود.',
+          ),
+        ),
       onSuccess: ({ value }) =>
         value.length === 0
           ? EmptyState(h, 'هنوز کپچری ثبت نشده است.')

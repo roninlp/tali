@@ -1,7 +1,7 @@
 import { Effect } from 'effect'
 import { HtmlCommand } from 'effect/ui/html'
-import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { Locator, Story } from 'effect/ui/testing'
+import { HtmlLocator, HtmlPlay, HtmlScene } from 'effect/ui/html/testing'
+import { Locator, Story, TestHost } from 'effect/ui/testing'
 
 import { assert, it } from '@effect/vitest'
 import { formatJalaliDate, toJalaliDate } from '@tali/domain'
@@ -60,9 +60,7 @@ it.effect('combines the day and clock as a local datetime', () =>
     assert.strictEqual(story.model.dateValue, '2026-12-02')
     assert.strictEqual(story.model.timeValue, '14:30')
 
-    story
-      .send(PickerMessage.UpdatedHour({ value: 8 }))
-      .send(PickerMessage.UpdatedMinute({ value: 5 }))
+    story.send(PickerMessage.UpdatedTime({ value: '08:05' }))
 
     assert.strictEqual(story.model.timeValue, '08:05')
 
@@ -81,8 +79,7 @@ it.effect('confirms a time as HH:mm and skips the date', () =>
 
     assert.strictEqual(story.model.timeValue, '09:00')
 
-    story.send(PickerMessage.UpdatedHour({ value: 23 }))
-    story.send(PickerMessage.UpdatedMinute({ value: 7 }))
+    story.send(PickerMessage.UpdatedTime({ value: '23:07' }))
     assert.strictEqual(story.model.timeValue, '23:07')
 
     story.send(PickerMessage.ClickedConfirm())
@@ -131,6 +128,18 @@ it.effect('renders the Jalali month as a labelled ARIA grid', () =>
       .toExist()
       .expect(HtmlLocator.role('button', { name: dayLabel('2026-12-10') }))
       .toExist()
+  }),
+)
+
+it.effect('keeps six week rows so the dialog height never jumps', () =>
+  Effect.gen(function* () {
+    // Azar 1405 needs five rows on its own; the picker pads it to six.
+    const scene = yield* HtmlScene.make(JalaliPicker, {
+      ...dateProps,
+      value: '2026-12-10',
+    })
+
+    scene.expect(HtmlLocator.role('gridcell')).toHaveCount(42)
   }),
 )
 
@@ -203,3 +212,98 @@ it.effect('moves focus one week on ArrowDown', () =>
     scene.expect(dayButton('2026-12-09')).toHaveAttribute('tabindex', '0')
   }),
 )
+
+// SCENE: the time field and its five-minute steppers
+
+const timeInput = HtmlLocator.role('textbox', { name: 'ساعت' })
+const confirmButton = HtmlLocator.role('button', { name: 'تأیید' })
+
+it.effect('steps five minutes back across midnight', () =>
+  Effect.gen(function* () {
+    const scene = yield* HtmlScene.make(JalaliPicker, {
+      ...dateProps,
+      mode: 'time',
+      value: '00:00',
+    })
+
+    scene
+      .click(HtmlLocator.role('button', { name: '۵ دقیقه قبل' }))
+      .expect(timeInput)
+      .toHaveValue('۲۳:۵۵')
+    scene
+      .click(confirmButton)
+      .emitted(PickerEvents.PickedValue({ value: '23:55' }))
+  }),
+)
+
+it.effect('steps five minutes forward across midnight', () =>
+  Effect.gen(function* () {
+    const scene = yield* HtmlScene.make(JalaliPicker, {
+      ...dateProps,
+      mode: 'time',
+      value: '23:55',
+    })
+
+    scene
+      .click(HtmlLocator.role('button', { name: '۵ دقیقه بعد' }))
+      .expect(timeInput)
+      .toHaveValue('۰:۰۰')
+    scene
+      .click(confirmButton)
+      .emitted(PickerEvents.PickedValue({ value: '00:00' }))
+  }),
+)
+
+it.effect('shows the time in Persian digits', () =>
+  Effect.gen(function* () {
+    const scene = yield* HtmlScene.make(JalaliPicker, {
+      ...dateProps,
+      mode: 'time',
+      value: '09:30',
+    })
+
+    scene.expect(Locator.text('۰۹:۳۰')).toHaveText('۰۹:۳۰')
+  }),
+)
+
+// PLAY: typing goes through the headless field, which a Scene never updates
+
+const committedAt = (value: string) => [PickerEvents.PickedValue({ value })]
+
+it.layer(TestHost.layer(), { buildPerTest: true })('JalaliPicker time', it => {
+  it.effect('commits a typed time into the draft', () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(JalaliPicker, {
+        ...dateProps,
+        mode: 'datetime',
+        value: '2026-12-02T14:30',
+      })
+
+      yield* play.focus(timeInput)
+      yield* play.type(timeInput, '08:05')
+      yield* play.blur(timeInput)
+      yield* play.expect(timeInput).toHaveValue('۸:۰۵')
+      yield* play.click(confirmButton)
+
+      assert.deepStrictEqual(play.root.emitted, committedAt('2026-12-02T08:05'))
+    }),
+  )
+
+  it.effect('keeps the draft when the text is not a time', () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(JalaliPicker, {
+        ...dateProps,
+        mode: 'datetime',
+        value: '2026-12-02T14:30',
+      })
+
+      yield* play.focus(timeInput)
+      yield* play.type(timeInput, '25:00')
+      yield* play.blur(timeInput)
+      yield* play.expect(timeInput).toHaveValue('۱۴:۳۰')
+      yield* play.click(confirmButton)
+
+      assert.deepStrictEqual(play.root.emitted, committedAt('2026-12-02T14:30'))
+    }),
+  )
+})

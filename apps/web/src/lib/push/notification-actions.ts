@@ -163,6 +163,10 @@ export const flushQueuedReminderActions = (
       () => 0,
       (count, record) =>
         Option.match(Option.fromNullishOr(record.seq), {
+          // `getAll()` always returns the auto-increment key, so this is a
+          // defensive branch. A keyless row cannot be deleted, and the worker
+          // skips the same case; leave it for the next write rather than
+          // re-posting it on every drain.
           onNone: () => Effect.succeed(count),
           onSome: seq =>
             Effect.gen(function* () {

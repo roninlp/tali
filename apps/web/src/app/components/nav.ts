@@ -115,8 +115,7 @@ const MOBILE_PRIMARY: ReadonlyArray<AppSection> = [
 ]
 
 /** The four destinations the phone tab bar keeps in view. */
-export const MOBILE_PRIMARY_SECTIONS: ReadonlyArray<AppSection> =
-  DESKTOP_SECTIONS.filter(section => MOBILE_PRIMARY.includes(section))
+export const MOBILE_PRIMARY_SECTIONS: ReadonlyArray<AppSection> = MOBILE_PRIMARY
 
 /** The sections the phone tab bar hides behind its "more" panel. */
 export const MORE_SECTIONS: ReadonlyArray<AppSection> = DESKTOP_SECTIONS.filter(

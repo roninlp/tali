@@ -219,6 +219,37 @@ describe('Jalali calendar grid', () => {
     expect(sunday.start.equals(jalaliDate(1403, 7, 1))).toBe(true)
   })
 
+  it('pads a short month to a fixed number of weeks', () => {
+    const natural = jalaliMonthGrid(1403, 7)
+    expect(natural.weeks).toHaveLength(5)
+
+    const padded = jalaliMonthGrid(1403, 7, { minWeeks: 6 })
+    expect(padded.weeks).toHaveLength(6)
+
+    const cells = padded.weeks.flatMap(week => week.days)
+    expect(cells).toHaveLength(42)
+    expect(cells.filter(cell => cell.inMonth)).toHaveLength(30)
+
+    // The padding continues the day sequence into the next month.
+    for (let index = 1; index < cells.length; index += 1) {
+      expect(
+        Temporal.PlainDate.compare(
+          cells[index]!.date,
+          cells[index - 1]!.date.add({ days: 1 }),
+        ),
+      ).toBe(0)
+    }
+  })
+
+  it('never shrinks a month that already needs six weeks', () => {
+    const grid = jalaliMonthGrid(1403, 7, {
+      weekStart: 'monday',
+      minWeeks: 6,
+    })
+    expect(grid.weeks).toHaveLength(6)
+    expect(grid.weeks.flatMap(week => week.days)).toHaveLength(42)
+  })
+
   it('returns the seven days of a week', () => {
     const week = jalaliWeek(jalaliDate(1403, 7, 15))
     expect(week).toHaveLength(7)

@@ -6,6 +6,7 @@ import {
   Option,
   Queue,
   Schema,
+  Semaphore,
   Stream,
   SubscriptionRef,
 } from 'effect'
@@ -324,11 +325,17 @@ export class PushService extends Context.Service<
         }))
       })
 
-      const drainQueue: Effect.Effect<void> = Effect.gen(function* () {
-        yield* flushQueuedReminderActions(respondToDispatch)
+      // Three triggers can drain at once (boot, visibility, a worker message).
+      // Serialize them so two reads never post the same queued row twice.
+      const drainLock = Semaphore.makeUnsafe(1)
 
-        yield* lastActionOf(ref)
-      })
+      const drainQueue: Effect.Effect<void> = drainLock.withPermits(1)(
+        Effect.gen(function* () {
+          yield* flushQueuedReminderActions(respondToDispatch)
+
+          yield* lastActionOf(ref)
+        }),
+      )
 
       // The service worker posts outside this fiber; the listener's cleanup is
       // registered in the layer's scope, so it needs no fiber of its own.
@@ -388,7 +395,7 @@ export class PushService extends Context.Service<
         ),
       )
 
-      yield* Effect.forkScoped(refresh)
+      yield* Effect.forkScoped(Effect.andThen(refresh, drainQueue))
 
       return PushService.of({
         snapshot: SubscriptionRef.get(ref),

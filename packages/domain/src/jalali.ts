@@ -252,13 +252,19 @@ export interface JalaliMonthGrid {
   readonly start: Temporal.PlainDate
   /** Last cell (may belong to the next month). */
   readonly end: Temporal.PlainDate
-  /** Whole weeks only; 5–6 rows depending on the month. */
+  /** Whole weeks only; 5–6 rows depending on the month and `minWeeks`. */
   readonly weeks: ReadonlyArray<JalaliCalendarWeek>
 }
 
 export interface JalaliMonthGridOptions {
   /** Persian weeks start on Saturday by default (also the domain default). */
   readonly weekStart?: WeekStart
+  /**
+   * Pad the grid with following-month cells to at least this many whole weeks.
+   * A month needs five or six rows; a fixed-height calendar (the date picker)
+   * passes `6` so switching months never changes the panel's height.
+   */
+  readonly minWeeks?: number
 }
 
 /**
@@ -274,7 +280,11 @@ export const jalaliMonthGrid = (
   const weekStart = options.weekStart ?? 'saturday'
   const first = jalaliDate(year, month, 1)
   const leading = weekStartOffset(first, weekStart)
-  const cellCount = Math.ceil((leading + first.daysInMonth) / 7) * 7
+  const minimumCellCount = Math.max(0, Math.floor(options.minWeeks ?? 0)) * 7
+  const cellCount = Math.max(
+    Math.ceil((leading + first.daysInMonth) / 7) * 7,
+    minimumCellCount,
+  )
   const start = first.subtract({ days: leading })
 
   const weeks: JalaliCalendarWeek[] = []

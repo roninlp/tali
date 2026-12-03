@@ -1,4 +1,5 @@
 import {
+  Cause,
   Effect,
   Equal,
   Layer,
@@ -513,8 +514,13 @@ const SettingsPageDef = Html.component({
       onChange: result =>
         AsyncResult.match(result, {
           onInitial: () => undefined,
-          onFailure: error =>
-            SettingsMessage.FailedLoadPreferences({ message: String(error) }),
+          onFailure: failure =>
+            SettingsMessage.FailedLoadPreferences({
+              message: Option.getOrElse(
+                Cause.findErrorOption(failure.cause),
+                () => 'خواندن تنظیمات ناموفق بود.',
+              ),
+            }),
           onSuccess: ({ value }) =>
             SettingsMessage.LoadedPreferences({ preferences: value }),
         }),
@@ -772,7 +778,16 @@ const SettingsPageDef = Html.component({
               h.span.class('spinner spinner-sm'),
               'در حال خواندن تنظیمات…',
             ),
-        onFailure: () => undefined,
+        onFailure: failure =>
+          h.p
+            .attr('role', 'alert')
+            .class('notice notice-error m-0 text-sm leading-7')
+            .children(
+              Option.getOrElse(
+                Cause.findErrorOption(failure.cause),
+                () => 'خواندن تنظیمات ناموفق بود.',
+              ),
+            ),
         onSuccess: () => undefined,
       }),
 

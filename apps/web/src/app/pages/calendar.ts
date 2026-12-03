@@ -1434,7 +1434,7 @@ const TASK_BADGE_CLASS =
   'justify-self-start rounded-full border border-primary/25 bg-primary/10 px-1.5 text-[0.68rem] leading-5 text-primary'
 
 const TASK_CHECK_CLASS =
-  'relative grid size-5 flex-none place-items-center rounded-full border-[1.5px] border-base-300 bg-base-100 text-[0.62rem] text-base-content/70 transition-colors before:absolute before:-inset-1.5 before:content-[""] hover:border-secondary hover:text-secondary disabled:opacity-45'
+  'relative grid size-5 flex-none place-items-center rounded-full border-[1.5px] border-base-300 bg-base-100 text-[0.62rem] text-base-content/70 transition-colors before:absolute before:-inset-2 before:content-[""] hover:border-secondary hover:text-secondary disabled:opacity-45'
 
 const NAV_BUTTON_CLASS = 'btn btn-sm btn-outline min-h-10 rounded-full px-3.5'
 

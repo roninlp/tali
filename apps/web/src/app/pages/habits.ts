@@ -1834,11 +1834,12 @@ export const HabitsPageNoDeps = HabitsPageDef.make({
     AsyncResult.match(h.queries.mirror, {
       onInitial: () =>
         h.p
+          .attr('role', 'status')
           .class(
             'm-0 flex items-center gap-2 text-sm leading-7 text-base-content/70',
           )
           .children(
-            h.span.class('spinner spinner-sm'),
+            h.span.attr('aria-hidden', 'true').class('spinner spinner-sm'),
             'در حال خواندن عادت‌ها…',
           ),
       onFailure: () =>
@@ -1857,7 +1858,15 @@ export const HabitsPageNoDeps = HabitsPageDef.make({
         }
 
         if (value.status !== 'ready') {
-          return EmptyState(h, 'در حال آماده‌سازی…').attr('role', 'status')
+          return h.p
+            .class(
+              'm-0 flex items-center gap-2 text-sm leading-7 text-base-content/70',
+            )
+            .attr('role', 'status')
+            .children(
+              h.span.attr('aria-hidden', 'true').class('spinner spinner-sm'),
+              'در حال آماده‌سازی…',
+            )
         }
 
         return habitsPageView(h, model, value)

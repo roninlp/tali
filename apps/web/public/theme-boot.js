@@ -10,7 +10,9 @@
   try {
     var theme = localStorage.getItem('tali.theme')
     var mode = localStorage.getItem('tali.mode') || 'system'
-    var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+    var prefersDark =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches
     var isHouseTheme = theme === 'tali' || theme === 'talidark'
     var resolved = isHouseTheme
       ? theme

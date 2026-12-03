@@ -2,7 +2,7 @@ import type { Html } from 'effect/ui/html'
 import { NavigationMenu } from 'effect/ui/kit'
 
 import { classNames } from '../ui/class-names'
-import { listsIcon } from '../ui/icons'
+import { moreIcon } from '../ui/icons'
 import { MORE_SECTIONS, NAV_ITEMS, type AppSection } from './nav'
 
 /**
@@ -75,7 +75,7 @@ export const MoreMenu = <M>(
                 .children(
                   h.span
                     .class('grid size-8 place-items-center rounded-xl')
-                    .children(listsIcon(h, 'size-5')),
+                    .children(moreIcon(h, 'size-5')),
                   'بیشتر',
                 ),
             ),
@@ -84,7 +84,7 @@ export const MoreMenu = <M>(
             navigation.positioner(h.div).children(
               navigation
                 .popup(h.div)
-                .class('float-card z-[55] w-44 p-1.5')
+                .class('float-card z-[55] w-52 p-1.5')
                 .children(
                   navigation
                     .viewport(h.div.class('grid gap-0.5'))

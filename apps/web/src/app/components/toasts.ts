@@ -20,7 +20,7 @@ const TONE_MARK: Readonly<Record<ToastTone, string>> = {
   Success: '✓',
   Warning: '!',
   Error: '✕',
-  Info: '۱',
+  Info: '•',
 }
 
 export const Toasts = <M, R>(
@@ -28,7 +28,7 @@ export const Toasts = <M, R>(
   options: { readonly children: View.Content<M, R> },
 ) =>
   ToastProvider(h, {
-    props: { limit: 3, swipeDirections: ['left'] },
+    props: { limit: 3, swipeDirections: ['left', 'right'] },
     view: toastProvider =>
       h.div.children(
         ToasterRelay(h, {}),

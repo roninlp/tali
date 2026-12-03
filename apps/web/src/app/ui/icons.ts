@@ -90,6 +90,28 @@ export const listsIcon = <M>(h: Html.H<M>, className: string) =>
     path(h, 'M3 6h.01M3 12h.01M3 18h.01'),
   ])
 
+export const moreIcon = <M>(h: Html.H<M>, className: string) =>
+  strokeIcon(h, className, [
+    h.circle
+      .attr('cx', '5')
+      .attr('cy', '12')
+      .attr('r', '1.5')
+      .attr('fill', 'currentColor')
+      .attr('stroke', 'none'),
+    h.circle
+      .attr('cx', '12')
+      .attr('cy', '12')
+      .attr('r', '1.5')
+      .attr('fill', 'currentColor')
+      .attr('stroke', 'none'),
+    h.circle
+      .attr('cx', '19')
+      .attr('cy', '12')
+      .attr('r', '1.5')
+      .attr('fill', 'currentColor')
+      .attr('stroke', 'none'),
+  ])
+
 export const notesIcon = <M>(h: Html.H<M>, className: string) =>
   strokeIcon(h, className, [
     path(h, 'M6 2h9l5 5v15H6z'),

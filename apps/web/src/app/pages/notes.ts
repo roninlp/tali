@@ -62,7 +62,13 @@ import { actionButton } from '../ui/button'
 import { ConfirmDialog } from '../ui/confirm'
 import { EmptyState, InlineAlert } from '../ui/feedback'
 import { formError, textAreaField, textField } from '../ui/field'
-import { checkIcon, chevronDownIcon, plusIcon, searchIcon } from '../ui/icons'
+import {
+  checkIcon,
+  chevronDownIcon,
+  chevronRightIcon,
+  plusIcon,
+  searchIcon,
+} from '../ui/icons'
 import { PageHeader } from '../ui/page'
 
 /**
@@ -786,14 +792,14 @@ const noteRow = <M>(
           props: { pressed: note.isPinned },
           onToggle: ({ pressed }) => handlers.onTogglePinned(pressed),
         })
-          .class('btn btn-xs btn-ghost aria-pressed:btn-primary')
+          .class('btn btn-sm btn-ghost aria-pressed:btn-primary')
           .attr('aria-label', 'پین')
           .children(note.isPinned ? 'پین‌شده' : 'پین'),
         Toggle(h, {
           props: { pressed: note.isArchived },
           onToggle: ({ pressed }) => handlers.onToggleArchived(pressed),
         })
-          .class('btn btn-xs btn-ghost aria-pressed:btn-primary')
+          .class('btn btn-sm btn-ghost aria-pressed:btn-primary')
           .attr('aria-label', 'آرشیو')
           .children(note.isArchived ? 'بازگردانی' : 'آرشیو'),
         actionButton(h, {
@@ -2446,10 +2452,7 @@ export const NotePageNoDeps = NotePageDef.make({
           h.a
             .attr('href', AppRoute.Notes.href())
             .class('btn btn-ghost gap-1.5')
-            .children(
-              h.span.attr('aria-hidden', 'true').children('→'),
-              'یادداشت‌ها',
-            ),
+            .children(chevronRightIcon(h, 'size-4'), 'یادداشت‌ها'),
           h.span
             .attr('role', 'status')
             .attr('aria-live', 'polite')
@@ -2605,7 +2608,7 @@ export const NotePageNoDeps = NotePageDef.make({
                             parts
                               .thumb(
                                 h.span.class(
-                                  'size-4 rounded-full bg-base-content/40 transition-transform data-[checked]:translate-x-5 data-[checked]:bg-primary-content',
+                                  'size-4 rounded-full bg-base-content/40 transition-transform data-[checked]:-translate-x-5 data-[checked]:bg-primary-content',
                                 ),
                               )
                               .class('ms-1'),
@@ -2639,7 +2642,7 @@ export const NotePageNoDeps = NotePageDef.make({
                             parts
                               .thumb(
                                 h.span.class(
-                                  'size-4 rounded-full bg-base-content/40 transition-transform data-[checked]:translate-x-5 data-[checked]:bg-primary-content',
+                                  'size-4 rounded-full bg-base-content/40 transition-transform data-[checked]:-translate-x-5 data-[checked]:bg-primary-content',
                                 ),
                               )
                               .class('ms-1'),

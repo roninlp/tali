@@ -645,7 +645,13 @@ const errorBadge = <M>(h: Html.H<M>) =>
   h.span.class('badge badge-error badge-sm').children('خطا در همگام‌سازی')
 
 const loadingState = <M>(h: Html.H<M>, text: string) =>
-  EmptyState(h, text).attr('role', 'status')
+  h.p
+    .class('m-0 flex items-center gap-2 text-sm leading-7 text-base-content/70')
+    .attr('role', 'status')
+    .children(
+      h.span.attr('aria-hidden', 'true').class('spinner spinner-sm'),
+      text,
+    )
 
 const liveRegion = <M>(h: Html.H<M>, text: string) =>
   h.p
@@ -1353,7 +1359,7 @@ const itemRow = (
             .root(
               h.button
                 .class(
-                  'relative grid size-6 flex-none place-items-center rounded-full border-[1.5px] border-base-300 bg-base-100 text-[0.72rem] text-transparent transition-colors aria-checked:border-secondary aria-checked:bg-secondary aria-checked:text-secondary-content',
+                  'relative grid size-6 flex-none place-items-center rounded-full border-[1.5px] border-base-300 bg-base-100 text-[0.72rem] text-transparent transition-colors aria-checked:border-secondary aria-checked:bg-secondary aria-checked:text-secondary-content before:absolute before:-inset-2 before:content-[""]',
                 )
                 .attr('aria-label', `تیک ${item.name}`),
             )

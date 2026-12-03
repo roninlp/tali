@@ -230,8 +230,9 @@ export class Sync extends Context.Service<
 
         const unauthorized =
           Result.isFailure(result) &&
-          result.failure instanceof SyncRejected &&
-          result.failure.code === 'Unauthorized'
+          result.failure instanceof SyncPassFailure &&
+          result.failure.cause instanceof SyncRejected &&
+          result.failure.cause.code === 'Unauthorized'
 
         const now = yield* Clock.currentTimeMillis
         const after = Result.isSuccess(maybeAfter) ? maybeAfter.success : {}
@@ -349,6 +350,13 @@ export class Sync extends Context.Service<
               maybeError: Option.none(),
               isHalted: false,
               hasSyncedOnce: false,
+              // `start` can run for a different identity after a sign-out; the
+              // previous user's mirror must not stay on screen while the new
+              // store opens (or if it fails to open).
+              pending: 0,
+              failed: 0,
+              pendingKeys: [],
+              mirror: emptyMirrorSnapshot(),
             })
 
             const opened = yield* Effect.result(openStore(userId))
@@ -367,10 +375,18 @@ export class Sync extends Context.Service<
               running,
               Option.some({ userId, store: opened.success }),
             )
-            yield* SubscriptionRef.update(ref, (value): SyncSnapshot => ({
-              ...value,
-              status: 'ready',
-            }))
+
+            const openedSnapshot = yield* Effect.result(
+              readSnapshot(opened.success),
+            )
+
+            yield* SubscriptionRef.update(ref, (value): SyncSnapshot => {
+              const ready: SyncSnapshot = { ...value, status: 'ready' }
+
+              return Result.isSuccess(openedSnapshot)
+                ? { ...ready, ...openedSnapshot.success }
+                : ready
+            })
             yield* wake
           }),
 
@@ -385,7 +401,10 @@ export class Sync extends Context.Service<
         }),
 
         setHousehold: hasHousehold =>
-          SubscriptionRef.update(ref, value => ({ ...value, hasHousehold })),
+          SubscriptionRef.update(ref, value => ({
+            ...value,
+            hasHousehold,
+          })).pipe(Effect.andThen(wake)),
 
         write: run =>
           Effect.gen(function* () {

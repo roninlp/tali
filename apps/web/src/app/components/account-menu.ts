@@ -60,7 +60,7 @@ export const AccountMenu = <M>(
               .attr('type', 'button')
               .attr('aria-label', 'حساب کاربری')
               .attr('title', 'حساب کاربری')
-              .class('btn btn-ghost btn-sm btn-circle'),
+              .class('btn btn-ghost btn-circle'),
           })
           .children(userIcon(h, 'size-5')),
         menu.positioner(h.div).children(

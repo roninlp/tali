@@ -69,6 +69,12 @@ export const HouseholdMessage = UiSchema.TaggedEnum({
 export type HouseholdMessage = typeof HouseholdMessage.Type
 
 export const HouseholdEvents = UiSchema.TaggedEnum({
+  /**
+   * The house now exists on the server. The root stores it on the session so a
+   * reload lands inside the app, but the creator still needs the card with the
+   * invite code, so it must not navigate.
+   */
+  Created: { householdId: Schema.String },
   Completed: { householdId: Schema.String },
 })
 
@@ -227,7 +233,7 @@ const HouseholdForm = Html.component({
         creating: false,
         maybeCreated: Option.some(household),
         copied: false,
-      }),
+      }).emit(HouseholdEvents.Created({ householdId: household.id })),
 
     SucceededJoin: ($, { household }) =>
       $.evolve({ joining: false }).emit(

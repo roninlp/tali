@@ -170,7 +170,7 @@ const mobileTabBar = <M, RA, RC, RM, RF>(
           h.nav
             .attr('aria-label', 'نوار پایین تالی')
             .class(
-              'fixed inset-x-0 bottom-0 z-40 border-t border-base-300/70 bg-base-100/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden',
+              'fixed inset-x-0 bottom-0 z-40 border-t border-base-300/70 bg-base-100/95 pb-[env(safe-area-inset-bottom)] ps-[env(safe-area-inset-left)] pe-[env(safe-area-inset-right)] backdrop-blur-xl lg:hidden',
             ),
         )
         .children(
@@ -188,7 +188,7 @@ const mobileTabBar = <M, RA, RC, RM, RF>(
                         .attr('href', item.href)
                         .class(
                           classNames(
-                            'flex flex-col items-center gap-0.5 py-2 text-[0.68rem] font-medium',
+                            'flex min-h-[3.25rem] flex-col items-center justify-center gap-0.5 py-2.5 text-[0.68rem] font-medium',
                             active ? 'text-primary' : 'text-base-content/70',
                           ),
                         ),

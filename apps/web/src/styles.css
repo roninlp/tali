@@ -95,6 +95,10 @@
 @layer base {
   :root {
     font-variant-numeric: proportional-nums;
+    /* The house light theme is explicit: without this, the `color-scheme:
+       light dark` hint in index.html lets a dark OS preference paint native
+       widgets (scrollbars, popovers, form controls) dark inside a light app. */
+    color-scheme: light;
   }
 
   html {
@@ -176,7 +180,7 @@
   inline-size: 100%;
   padding-inline: 1rem;
   padding-block-start: 1.5rem;
-  padding-block-end: 7rem;
+  padding-block-end: calc(5rem + env(safe-area-inset-bottom));
 
   @media (width >= 40rem) {
     padding-inline: 1.5rem;
@@ -205,7 +209,7 @@
     var(--color-base-200) 60%,
     var(--color-base-100)
   );
-  color: color-mix(in oklch, var(--color-base-content) 70%, transparent);
+  color: color-mix(in oklch, var(--color-base-content) 80%, transparent);
   font-size: 0.82rem;
   line-height: 1.9;
   padding: 0.6rem 0.85rem;
@@ -231,7 +235,7 @@
     align-items: center;
     justify-content: center;
     gap: 0.4rem;
-    min-block-size: 2.25rem;
+    min-block-size: 2.5rem;
     padding-inline: 0.9rem;
     border: 1px solid transparent;
     border-radius: var(--radius-field);
@@ -397,7 +401,7 @@
 
   .btn-square {
     padding-inline: 0;
-    inline-size: 2.25rem;
+    inline-size: 2.5rem;
   }
 
   .btn-sm.btn-square {
@@ -411,7 +415,7 @@
   .btn-circle {
     padding-inline: 0;
     border-radius: 999px;
-    inline-size: 2.25rem;
+    inline-size: 2.5rem;
   }
 
   .btn-sm.btn-circle {
@@ -541,12 +545,31 @@
     color: var(--color-warning);
   }
 
+  /* The kit's popup positioner and backdrop are native `popover="manual"`
+     elements. The UA stylesheet gives every `[popover]` a `canvas` background,
+     a border, `padding: 0.25em` and `overflow: auto`, so the dark rectangle of
+     the positioner showed through the rounded corners of the card inside it.
+     Clear that box here: the `.float-card` child draws the surface. The toast
+     viewport sets the same reset inline, and inline styles still win. */
+  [popover] {
+    margin: 0;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: inherit;
+    overflow: visible;
+  }
+
   /* Floating panel shell shared by Listbox, Menu, and Popover panels. */
   .float-card {
     border: 1px solid var(--color-base-300);
     border-radius: var(--radius-box);
     background: var(--color-base-100);
+    background-clip: padding-box;
     box-shadow: var(--shadow-float);
+    /* `clip` rounds the child backgrounds (menu items, sheets) without making
+       the card a scroll container; dialogs that need scrolling still add
+       `overflow-y-auto` at the call site. */
     overflow: clip;
     z-index: 50;
     outline: none;
@@ -902,7 +925,7 @@
   }
 
   .field-input::placeholder {
-    color: color-mix(in oklch, var(--color-base-content) 70%, transparent);
+    color: color-mix(in oklch, var(--color-base-content) 60%, transparent);
   }
 
   .field-input:focus-visible {
