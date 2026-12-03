@@ -1,5 +1,5 @@
 import type { Html } from 'effect/ui/html'
-import { Button } from 'effect/ui/kit'
+import { Button, type ButtonElement } from 'effect/ui/kit'
 
 import { classNames } from './class-names'
 
@@ -59,6 +59,11 @@ export type ButtonConfig<Message> = Readonly<{
   title?: string
   id?: string
   class?: string
+  /**
+   * A button builder from another kit part, such as `toolbar.button` or
+   * `menu.trigger`, so this wrapper can stack under it.
+   */
+  element?: ButtonElement<Message>
 }>
 
 export const actionButton = <Message>(
@@ -67,7 +72,8 @@ export const actionButton = <Message>(
 ) => {
   const isInactive = config.disabled === true || config.loading === true
 
-  const button = Button(h, {
+  let button = Button(h, {
+    element: config.element,
     onPress: isInactive ? undefined : config.onClick,
     props: {
       disabled: isInactive,
@@ -81,23 +87,33 @@ export const actionButton = <Message>(
       SIZE_CLASS[config.size ?? 'md'],
       config.square === true ? 'btn-square' : undefined,
       config.circle === true ? 'btn-circle' : undefined,
-      config.loading === true ? undefined : config.class,
+      config.class,
     ),
   )
 
+  if (config.loading === true) {
+    button = button.attr('aria-busy', 'true')
+  }
+
   if (config.id !== undefined) {
-    button.attr('id', config.id)
+    button = button.attr('id', config.id)
   }
 
   if (config.ariaLabel !== undefined) {
-    button.attr('aria-label', config.ariaLabel)
+    button = button.attr('aria-label', config.ariaLabel)
   }
 
   if (config.title !== undefined) {
-    button.attr('title', config.title)
+    button = button.attr('title', config.title)
   }
 
   return config.loading === true
-    ? button.children(h.span.class('spinner spinner-xs'))
+    ? button.children(
+        h.span.attr('aria-hidden', 'true').class('spinner spinner-xs'),
+        h.span
+          .attr('role', 'status')
+          .class('sr-only')
+          .children('در حال ارسال…'),
+      )
     : button
 }

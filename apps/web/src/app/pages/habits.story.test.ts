@@ -1,5 +1,6 @@
 import { Effect, Option } from 'effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { RadioGroup, RadioGroupEvents } from 'effect/ui/kit'
 import { Story } from 'effect/ui/testing'
 
 import { assert, it } from '@effect/vitest'
@@ -246,6 +247,29 @@ it.effect('renders the list and opens the heatmap', () =>
     scene.expect(HtmlLocator.role('grid', { name: /^روزهای / }))
     scene.expect(HtmlLocator.role('gridcell', { name: /: / }))
   }),
+)
+
+it.effect(
+  'opens the create dialog with its named frequency, icon and colour groups',
+  () =>
+    Effect.gen(function* () {
+      const scene = yield* HtmlScene.make(HabitsPageNoDeps, { preferences })
+
+      scene.loaded('mirror', snapshot())
+      scene.click(HtmlLocator.role('button', { name: 'عادت تازه' }))
+      scene.expect(HtmlLocator.role('textbox', { name: 'عنوان' }))
+      scene.expect(HtmlLocator.role('radiogroup', { name: 'فراوانی' }))
+      scene.expect(HtmlLocator.role('radiogroup', { name: 'نشان عادت' }))
+      scene.expect(HtmlLocator.role('radiogroup', { name: 'رنگ عادت' }))
+
+      scene
+        .childEmit(
+          RadioGroup,
+          'habit-frequency',
+          RadioGroupEvents.Picked({ value: 'weekdays' }),
+        )
+        .expect(HtmlLocator.role('group', { name: 'روزهای هفته' }))
+    }),
 )
 
 it.effect('adopts the live display preferences', () =>

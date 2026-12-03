@@ -1,6 +1,7 @@
 import { Effect, Option, Schema } from 'effect'
-import { Command, Component, Head, UiSchema } from 'effect/ui'
+import { Command, Component, Head, UiSchema, Validation } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+import { Form, fieldValidationProps } from 'effect/ui/kit'
 
 import { InviteCode } from '@tali/domain'
 
@@ -9,6 +10,7 @@ import { authApi } from '../../lib/auth-api'
 import { authErrorMessage } from '../../lib/auth-copy'
 import { AuthCard } from '../ui/auth-card'
 import { actionButton } from '../ui/button'
+import { InlineAlert } from '../ui/feedback'
 import { textField } from '../ui/field'
 
 /**
@@ -16,6 +18,39 @@ import { textField } from '../ui/field'
  * show the invite code so the other devices can join. Emits `Completed` with
  * the new household id; the root updates the session and navigates on.
  */
+
+const HouseholdCreateValidation = Validation.make({
+  name: { required: 'نام خانه را وارد کنید.' },
+})
+
+const HouseholdJoinValidation = Validation.make({
+  inviteCode: { required: 'کد دعوت را وارد کنید.' },
+})
+
+const fieldError = (field: Validation.Field<unknown>): string | undefined =>
+  'errors' in field ? field.errors[0] : undefined
+
+type FieldState = {
+  invalid?: boolean
+  error?: string
+}
+
+/** `invalid` and `error` for `textField`, absent values omitted. */
+const fieldProps = (field: Validation.Field<unknown>) => {
+  const { invalid } = fieldValidationProps(field)
+  const error = fieldError(field)
+  const props: FieldState = {}
+
+  if (invalid !== undefined) {
+    props.invalid = invalid
+  }
+
+  if (error !== undefined) {
+    props.error = error
+  }
+
+  return props
+}
 
 export const HouseholdMessage = UiSchema.TaggedEnum({
   UpdatedName: { value: Schema.String },
@@ -106,8 +141,8 @@ export class CopyInviteCode extends Command.Service<CopyInviteCode>()(
 const HouseholdForm = Html.component({
   name: 'HouseholdForm',
   model: Schema.Struct({
-    name: Schema.String,
-    inviteCode: Schema.String,
+    createForm: HouseholdCreateValidation.State,
+    joinForm: HouseholdJoinValidation.State,
     creating: Schema.Boolean,
     joining: Schema.Boolean,
     maybeError: Schema.Option(Schema.String),
@@ -119,8 +154,8 @@ const HouseholdForm = Html.component({
   restore: false,
 }).make({
   init: () => ({
-    name: 'خانه‌ی ما',
-    inviteCode: '',
+    createForm: HouseholdCreateValidation.init({ name: 'خانه‌ی ما' }),
+    joinForm: HouseholdJoinValidation.init({ inviteCode: '' }),
     creating: false,
     joining: false,
     maybeError: Option.none(),
@@ -129,22 +164,43 @@ const HouseholdForm = Html.component({
   }),
 
   update: {
-    UpdatedName: ($, { value }) => $.evolve({ name: value }),
-    UpdatedInviteCode: ($, { value }) => $.evolve({ inviteCode: value }),
+    UpdatedName: ($, { value }) =>
+      $.evolve({
+        createForm: HouseholdCreateValidation.change(
+          $.model.createForm,
+          'name',
+          value,
+        ),
+        copied: false,
+      }),
+
+    UpdatedInviteCode: ($, { value }) =>
+      $.evolve({
+        joinForm: HouseholdJoinValidation.change(
+          $.model.joinForm,
+          'inviteCode',
+          value,
+        ),
+        copied: false,
+      }),
 
     SubmittedCreate: $ => {
       if ($.model.creating) {
         return $.model
       }
 
-      if ($.model.name.trim() === '') {
-        return $.evolve({ maybeError: Option.some('نام خانه را وارد کنید.') })
+      const form = HouseholdCreateValidation.submit($.model.createForm)
+      const validated = HouseholdCreateValidation.validate(form)
+
+      if (validated.invalid) {
+        return $.evolve({ createForm: form })
       }
 
       return $.evolve({
+        createForm: form,
         creating: true,
         maybeError: Option.none(),
-      }).run(CreateHousehold.make({ name: $.model.name.trim() }))
+      }).run(CreateHousehold.make({ name: form.values.name.trim() }))
     },
 
     SubmittedJoin: $ => {
@@ -152,14 +208,18 @@ const HouseholdForm = Html.component({
         return $.model
       }
 
-      if ($.model.inviteCode.trim() === '') {
-        return $.evolve({ maybeError: Option.some('کد دعوت را وارد کنید.') })
+      const form = HouseholdJoinValidation.submit($.model.joinForm)
+      const validated = HouseholdJoinValidation.validate(form)
+
+      if (validated.invalid) {
+        return $.evolve({ joinForm: form })
       }
 
       return $.evolve({
+        joinForm: form,
         joining: true,
         maybeError: Option.none(),
-      }).run(JoinHousehold.make({ inviteCode: $.model.inviteCode.trim() }))
+      }).run(JoinHousehold.make({ inviteCode: form.values.inviteCode.trim() }))
     },
 
     SucceededCreate: ($, { household }) =>
@@ -201,6 +261,10 @@ const HouseholdForm = Html.component({
 
   view: (h, model) => {
     const maybeError = Option.getOrUndefined(model.maybeError)
+    const createValidated = HouseholdCreateValidation.validate(model.createForm)
+    const joinValidated = HouseholdJoinValidation.validate(model.joinForm)
+    const name = createValidated.fields.name
+    const inviteCode = joinValidated.fields.inviteCode
 
     return Option.match(model.maybeCreated, {
       onSome: household =>
@@ -216,6 +280,7 @@ const HouseholdForm = Html.component({
                     .class('text-xs text-base-content/70')
                     .children('کد دعوت'),
                   h.code
+                    .attr('dir', 'ltr')
                     .class('text-lg font-bold tracking-widest')
                     .children(household.inviteCode),
                 ),
@@ -223,6 +288,10 @@ const HouseholdForm = Html.component({
                 onClick: HouseholdMessage.ClickedCopy(),
                 variant: 'secondary',
               }).children(model.copied ? 'کپی شد' : 'کپی کد دعوت'),
+              h.p
+                .attr('role', 'status')
+                .class('m-0 text-xs leading-6 text-base-content/70')
+                .children(model.copied ? 'کد دعوت کپی شد.' : ''),
               actionButton(h, {
                 onClick: HouseholdMessage.ClickedContinue(),
               }).children('ادامه به امروز'),
@@ -236,24 +305,26 @@ const HouseholdForm = Html.component({
           subtitle:
             'تالی برای یک خانه ساخته شده است. خانه بسازید، یا با کد دعوت به خانه‌ی موجود بپیوندید.',
           children: [
-            h.form
-              .class('grid gap-3')
-              .on('submit', HouseholdMessage.SubmittedCreate())
-              .children(
-                textField(h, {
-                  key: 'household-name',
-                  id: 'household-name',
-                  label: 'نام خانه',
-                  value: model.name,
-                  disabled: model.creating,
-                  onUpdate: value => HouseholdMessage.UpdatedName({ value }),
-                }),
-                actionButton(h, {
-                  type: 'submit',
-                  loading: model.creating,
-                  class: 'w-full',
-                }).children('ساخت خانه'),
-              ),
+            Form(h, {
+              key: 'household-create',
+              onEmit: { Submitted: () => HouseholdMessage.SubmittedCreate() },
+              view: form =>
+                form.root(h.form.class('grid gap-3')).children(
+                  textField(h, {
+                    key: 'household-name',
+                    id: 'household-name',
+                    label: 'نام خانه',
+                    value: model.createForm.values.name,
+                    ...fieldProps(name),
+                    onUpdate: value => HouseholdMessage.UpdatedName({ value }),
+                  }),
+                  actionButton(h, {
+                    type: 'submit',
+                    loading: model.creating,
+                    class: 'w-full',
+                  }).children('ساخت خانه'),
+                ),
+            }),
             h.div
               .class('flex items-center gap-3 text-xs text-base-content/50')
               .children(
@@ -261,33 +332,30 @@ const HouseholdForm = Html.component({
                 'یا',
                 h.span.class('h-px flex-1 bg-base-300'),
               ),
-            h.form
-              .class('grid gap-3')
-              .on('submit', HouseholdMessage.SubmittedJoin())
-              .children(
-                textField(h, {
-                  key: 'household-invite',
-                  id: 'household-invite',
-                  label: 'کد دعوت',
-                  dir: 'ltr',
-                  value: model.inviteCode,
-                  disabled: model.joining,
-                  onUpdate: value =>
-                    HouseholdMessage.UpdatedInviteCode({ value }),
-                }),
-                actionButton(h, {
-                  type: 'submit',
-                  variant: 'secondary',
-                  loading: model.joining,
-                  class: 'w-full',
-                }).children('پیوستن به خانه'),
-              ),
-            maybeError === undefined
-              ? undefined
-              : h.div
-                  .attr('role', 'alert')
-                  .class('notice notice-error text-sm leading-7')
-                  .children(h.span.children(maybeError)),
+            Form(h, {
+              key: 'household-join',
+              onEmit: { Submitted: () => HouseholdMessage.SubmittedJoin() },
+              view: form =>
+                form.root(h.form.class('grid gap-3')).children(
+                  textField(h, {
+                    key: 'household-invite',
+                    id: 'household-invite',
+                    label: 'کد دعوت',
+                    dir: 'ltr',
+                    value: model.joinForm.values.inviteCode,
+                    ...fieldProps(inviteCode),
+                    onUpdate: value =>
+                      HouseholdMessage.UpdatedInviteCode({ value }),
+                  }),
+                  actionButton(h, {
+                    type: 'submit',
+                    variant: 'secondary',
+                    loading: model.joining,
+                    class: 'w-full',
+                  }).children('پیوستن به خانه'),
+                ),
+            }),
+            InlineAlert(h, maybeError),
           ],
         }),
     })

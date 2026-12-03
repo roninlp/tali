@@ -1,5 +1,5 @@
 import { Schema } from 'effect'
-import { Route, Router } from 'effect/ui'
+import { Route } from 'effect/ui'
 
 /**
  * The typed route union for the Effect UI app.
@@ -35,13 +35,6 @@ export const AppRoute = Route.union({
 })
 
 export type AppRoute = typeof AppRoute.Type
-
-/**
- * The navigation constructors for code that knows the target tag. Kept out of
- * this module in the Foldkit app for the same reason: pages that only print
- * links don't pull the Command runner in.
- */
-export const AppNavigation = Router.navigable(AppRoute)
 
 /** The prefix a route belongs to, for screen titles and document titles. */
 export const routeTitle = (route: AppRoute): string =>

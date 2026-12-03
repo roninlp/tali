@@ -4,6 +4,7 @@ import {
   Effect,
   Layer,
   Option,
+  Queue,
   Schema,
   Stream,
   SubscriptionRef,
@@ -169,6 +170,7 @@ export class PushService extends Context.Service<
     PushService,
     Effect.gen(function* () {
       const ref = yield* SubscriptionRef.make(initialPushSnapshot())
+      const visibility = yield* Query.Visibility
 
       const refresh: Effect.Effect<void> = Effect.gen(function* () {
         yield* setBusy(ref)
@@ -328,70 +330,65 @@ export class PushService extends Context.Service<
         yield* lastActionOf(ref)
       })
 
-      const listen = Effect.acquireRelease(
+      // The service worker posts outside this fiber; the listener's cleanup is
+      // registered in the layer's scope, so it needs no fiber of its own.
+      const services = yield* Effect.context<never>()
+
+      yield* Effect.acquireRelease(
         Effect.sync(() => {
-          const cleanups: Array<() => void> = []
-
           if (
-            typeof navigator !== 'undefined' &&
-            'serviceWorker' in navigator
+            typeof navigator === 'undefined' ||
+            !('serviceWorker' in navigator)
           ) {
-            const onMessage = (event: MessageEvent) => {
-              const maybeAction = Schema.decodeUnknownOption(
-                ReminderActionMessage,
-              )(event.data)
+            return () => undefined
+          }
 
-              if (Option.isSome(maybeAction)) {
-                Effect.runFork(drainQueue)
+          const onMessage = (event: MessageEvent) => {
+            const maybeAction = Schema.decodeUnknownOption(
+              ReminderActionMessage,
+            )(event.data)
 
-                return
-              }
+            if (Option.isSome(maybeAction)) {
+              Effect.runForkWith(services)(drainQueue)
 
-              if (
-                Option.isSome(
-                  Schema.decodeUnknownOption(PushSubscriptionChangeMessage)(
-                    event.data,
-                  ),
-                )
-              ) {
-                Effect.runFork(refresh)
-              }
+              return
             }
 
-            navigator.serviceWorker.addEventListener('message', onMessage)
-
-            cleanups.push(() =>
-              navigator.serviceWorker.removeEventListener('message', onMessage),
-            )
-          }
-
-          if (typeof document !== 'undefined') {
-            const onVisibility = () => {
-              if (document.visibilityState === 'hidden') {
-                return
-              }
-
-              Effect.runFork(Effect.andThen(refresh, drainQueue))
+            if (
+              Option.isSome(
+                Schema.decodeUnknownOption(PushSubscriptionChangeMessage)(
+                  event.data,
+                ),
+              )
+            ) {
+              Effect.runForkWith(services)(refresh)
             }
-
-            document.addEventListener('visibilitychange', onVisibility)
-
-            cleanups.push(() =>
-              document.removeEventListener('visibilitychange', onVisibility),
-            )
           }
 
-          return () => {
-            cleanups.forEach(cleanup => cleanup())
-          }
+          navigator.serviceWorker.addEventListener('message', onMessage)
+
+          return () =>
+            navigator.serviceWorker.removeEventListener('message', onMessage)
         }),
         release => Effect.sync(release),
       )
 
-      const scope = yield* Effect.scope
+      yield* Effect.forkScoped(
+        Stream.runForEach(
+          Stream.callback<boolean>(queue =>
+            Effect.acquireRelease(
+              Effect.sync(() =>
+                visibility.subscribe(value => Queue.offerUnsafe(queue, value)),
+              ),
+              unsubscribe => Effect.sync(unsubscribe),
+            ).pipe(Effect.flatMap(() => Effect.never)),
+          ),
+          isVisible =>
+            isVisible ? Effect.andThen(refresh, drainQueue) : Effect.void,
+        ),
+      )
 
-      yield* Effect.forkIn(listen.pipe(Effect.andThen(Effect.never)), scope)
-      yield* Effect.forkIn(refresh, scope)
+      yield* Effect.forkScoped(refresh)
 
       return PushService.of({
         snapshot: SubscriptionRef.get(ref),

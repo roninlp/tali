@@ -162,6 +162,27 @@ All five port follow-ups are done:
 - **Vendored Foldkit source — done.** `repos/foldkit` and the Foldkit devtools
   MCP entry are removed. `docs/plans/foldkit-migration.md` is marked as the
   historical record.
+- **Vendored Effect source — refreshed.** `repos/effect` is the upstream
+  `effect@4.2.0` tag (it was 4.0.5), so the API reference, kit sources, tests
+  and `ai-docs/src/90_ui` match the installed runtime.
+- **4.2 kit adoption — done.** The kit barrel now has 55 modules; the app uses
+  the 4.2 additions where they own real behaviour: `Form` (novalidate and
+  first-invalid focus), `NavigationMenu` (the phone "more" panel, with
+  `closeOnClick`), `DirectionProvider` (RTL at both shells), `RadioGroup` /
+  `ToggleGroup` (choice chips and segmented switches), `Fieldset`, `Collapsible`
+  (disclosures), `DialogTrigger`, `SortableList` (manual list reorder),
+  `NumberField` (steppers), `Meter` vs `Progress` (measurement vs completion),
+  and `ConfirmDialog` for every destructive action. `Calendar`, `DatePicker`,
+  `DateField` and `RangeCalendar` stay unused: they hardcode the Gregorian
+  calendar, and the app's Jalali grids keep their own arithmetic while adopting
+  the kit calendar's grid/roving-focus contract.
+- **Sync and root idioms — done.** `Sync` drives connectivity and visibility
+  from `Query.Connectivity` / `Query.Visibility` (test-host drivable), merges
+  snapshot writes with `SubscriptionRef.update`, backs off on failures, bounds
+  a pass with `timeoutOrElse`, and keeps one buffered wake. The root watches
+  the system colour scheme with `HtmlSubscription.onMediaQuery`, rolls `today`
+  over at midnight, compares guarded routes with `Equal`, and keeps
+  `Router.navigable` out of the module every page imports.
 
 **Open follow-ups:** none. The behavioural gaps above are deliberate
 remaining deltas from the port, not missing wiring.

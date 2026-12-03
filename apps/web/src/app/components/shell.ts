@@ -1,6 +1,6 @@
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
-import { NavigationLinks } from 'effect/ui/kit'
+import { DirectionProvider, NavigationLinks } from 'effect/ui/kit'
 
 import { AppRoute } from '../routes'
 import { actionButton } from '../ui/button'
@@ -106,6 +106,7 @@ const sidebar = <M, RA, RC, RM, RF>(
   config: ShellConfig<M, RA, RC, RM, RF>,
 ) =>
   h.aside
+    .attr('id', 'app-sidebar')
     .attr('aria-label', 'نوار کنار تالی')
     .class(
       classNames(
@@ -135,6 +136,7 @@ const sidebar = <M, RA, RC, RM, RF>(
               : 'بستن نوار کنار',
           })
             .attr('aria-expanded', config.isSidebarCollapsed ? 'false' : 'true')
+            .attr('aria-controls', 'app-sidebar')
             .children(
               config.isSidebarCollapsed
                 ? chevronLeftIcon(h, 'size-4')
@@ -179,7 +181,7 @@ const mobileTabBar = <M, RA, RC, RM, RF>(
                 const item = NAV_ITEMS[section]
                 const active = config.activeSection === section
 
-                return navigation.item(h.li).children(
+                return navigation.item(h.li.key(section)).children(
                   navigation
                     .link({
                       element: h.a
@@ -205,7 +207,7 @@ const mobileTabBar = <M, RA, RC, RM, RF>(
                     ),
                 )
               }),
-              h.li.class('w-full').children(config.moreMenu),
+              h.li.class('w-full').key('more').children(config.moreMenu),
             ),
         ),
   })
@@ -233,47 +235,60 @@ export const Shell = <M, RA, RC, RM, RF = never>(
   h: Html.H<M>,
   config: ShellConfig<M, RA, RC, RM, RF>,
 ) =>
-  h.div
-    .class('min-h-dvh bg-base-200 lg:flex')
-    .children(
-      sidebar(h, config),
+  DirectionProvider(h, {
+    props: { direction: 'rtl' },
+    view: () =>
       h.div
-        .class(
-          'grid min-h-dvh grid-rows-[auto_1fr] lg:min-h-dvh lg:min-w-0 lg:flex-1',
-        )
+        .class('min-h-dvh bg-base-200 lg:flex')
         .children(
-          h.header
+          h.a
+            .attr('href', '#app-main')
             .class(
-              'sticky inset-x-0 top-0 z-40 border-b border-base-300/70 bg-base-100/80 backdrop-blur-xl',
+              'sr-only focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-[60] focus:rounded-lg focus:bg-base-100 focus:px-3 focus:py-2 focus:text-sm',
+            )
+            .children('پرش به محتوا'),
+          sidebar(h, config),
+          h.div
+            .class(
+              'grid min-h-dvh grid-rows-[auto_1fr] lg:min-h-dvh lg:min-w-0 lg:flex-1',
             )
             .children(
-              h.div
+              h.header
                 .class(
-                  'mx-auto flex h-14 w-full max-w-7xl items-center gap-2 px-3 sm:h-16 sm:px-6',
+                  'sticky inset-x-0 top-0 z-40 border-b border-base-300/70 bg-base-100/80 backdrop-blur-xl',
                 )
                 .children(
-                  h.div.class('lg:hidden').children(brand(h, false)),
-                  config.maybeDisplayName === undefined
-                    ? undefined
-                    : h.span
-                        .class(
-                          'me-1 hidden max-w-40 truncate text-[0.72rem] text-base-content/70 lg:inline',
-                        )
-                        .children(config.maybeDisplayName),
                   h.div
-                    .class('ms-auto flex items-center gap-1')
-                    .children(config.actions),
+                    .class(
+                      'mx-auto flex h-14 w-full max-w-7xl items-center gap-2 px-3 sm:h-16 sm:px-6',
+                    )
+                    .children(
+                      h.div.class('lg:hidden').children(brand(h, false)),
+                      config.maybeDisplayName === undefined
+                        ? undefined
+                        : h.span
+                            .class(
+                              'me-1 hidden max-w-40 truncate text-[0.72rem] text-base-content/70 lg:inline',
+                            )
+                            .children(config.maybeDisplayName),
+                      h.div
+                        .class('ms-auto flex items-center gap-1')
+                        .children(config.actions),
+                    ),
                 ),
+              h.main
+                .attr('id', 'app-main')
+                .attr('tabindex', '-1')
+                .children(config.content),
+              config.floating === undefined
+                ? undefined
+                : h.div
+                    .class('pointer-events-none fixed inset-0 z-50')
+                    .children(config.floating),
+              mobileTabBar(h, config),
             ),
-          h.main.children(config.content),
-          config.floating === undefined
-            ? undefined
-            : h.div
-                .class('pointer-events-none fixed inset-0 z-50')
-                .children(config.floating),
-          mobileTabBar(h, config),
         ),
-    )
+  })
 
 /** The full-page layout for screens with no section navigation. */
 export const Standalone = <M, RA, RC>(
@@ -283,16 +298,20 @@ export const Standalone = <M, RA, RC>(
     children: View.Content<M, RC>
   }>,
 ) =>
-  h.main
-    .class(
-      'relative grid min-h-dvh place-items-center overflow-hidden bg-base-200 px-4 py-10',
-    )
-    .children(
-      h.div
-        .attr('aria-hidden', 'true')
+  DirectionProvider(h, {
+    props: { direction: 'rtl' },
+    view: () =>
+      h.main
         .class(
-          'pointer-events-none absolute inset-0 bg-[radial-gradient(48rem_32rem_at_100%_0%,color-mix(in_oklch,var(--color-primary)_7%,transparent),transparent_60%),radial-gradient(40rem_24rem_at_0%_100%,color-mix(in_oklch,var(--color-secondary)_6%,transparent),transparent_60%)]',
+          'relative grid min-h-dvh place-items-center overflow-hidden bg-base-200 px-4 py-10',
+        )
+        .children(
+          h.div
+            .attr('aria-hidden', 'true')
+            .class(
+              'pointer-events-none absolute inset-0 bg-[radial-gradient(48rem_32rem_at_100%_0%,color-mix(in_oklch,var(--color-primary)_7%,transparent),transparent_60%),radial-gradient(40rem_24rem_at_0%_100%,color-mix(in_oklch,var(--color-secondary)_6%,transparent),transparent_60%)]',
+            ),
+          h.div.class('absolute end-4 top-4 z-10').children(config.actions),
+          config.children,
         ),
-      h.div.class('absolute end-4 top-4 z-10').children(config.actions),
-      config.children,
-    )
+  })

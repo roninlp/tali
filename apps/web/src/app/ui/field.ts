@@ -2,6 +2,7 @@ import type { Html } from 'effect/ui/html'
 import { Field, Input } from 'effect/ui/kit'
 
 import { classNames } from './class-names'
+import { InlineAlert } from './feedback'
 
 /**
  * Form primitives on `effect/ui/kit`'s `Field` and `Input`.
@@ -48,7 +49,7 @@ export const textField = <Message>(
     props: {
       id: config.id,
       disabled: config.disabled,
-      invalid: config.invalid,
+      invalid: config.error === undefined ? undefined : config.invalid,
       described: config.hint !== undefined,
       filled: config.value !== '',
     },
@@ -73,9 +74,9 @@ export const textField = <Message>(
           config.hint === undefined
             ? undefined
             : field.description(h.span.class(HINT_CLASS)).children(config.hint),
-          config.invalid === true && config.error !== undefined
-            ? field.error(h.span.class(ERROR_CLASS))?.children(config.error)
-            : undefined,
+          config.error === undefined
+            ? undefined
+            : field.error(h.span.class(ERROR_CLASS))?.children(config.error),
         ),
   })
 
@@ -105,7 +106,7 @@ export const textAreaField = <Message>(
     props: {
       id: config.id,
       disabled: config.disabled,
-      invalid: config.invalid,
+      invalid: config.error === undefined ? undefined : config.invalid,
       described: config.hint !== undefined,
       filled: config.value !== '',
     },
@@ -132,20 +133,11 @@ export const textAreaField = <Message>(
           config.hint === undefined
             ? undefined
             : field.description(h.span.class(HINT_CLASS)).children(config.hint),
-          config.invalid === true && config.error !== undefined
-            ? field.error(h.span.class(ERROR_CLASS))?.children(config.error)
-            : undefined,
+          config.error === undefined
+            ? undefined
+            : field.error(h.span.class(ERROR_CLASS))?.children(config.error),
         ),
   })
 
 /** A `role="alert"` banner for a message the screen already holds. */
-export const formError = <Message>(
-  h: Html.H<Message>,
-  maybeMessage: string | undefined,
-) =>
-  maybeMessage === undefined
-    ? undefined
-    : h.div
-        .attr('role', 'alert')
-        .class('notice notice-error text-sm leading-7')
-        .children(h.span.children(maybeMessage))
+export const formError = InlineAlert

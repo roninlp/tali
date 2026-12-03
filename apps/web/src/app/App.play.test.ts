@@ -54,7 +54,7 @@ const testCredentials = Layer.succeed(CredentialDeriver, {
 
 const testPush = Layer.succeed(PushService, {
   snapshot: Effect.succeed(initialPushSnapshot()),
-  changes: Stream.make(initialPushSnapshot()),
+  changes: Stream.concat(Stream.make(initialPushSnapshot()), Stream.never),
   refresh: Effect.void,
   enable: Effect.void,
   disable: Effect.void,
@@ -63,7 +63,7 @@ const testPush = Layer.succeed(PushService, {
 
 const testSync = Layer.succeed(Sync, {
   snapshot: Effect.succeed(initialSnapshot()),
-  changes: Stream.make(initialSnapshot()),
+  changes: Stream.concat(Stream.make(initialSnapshot()), Stream.never),
   refresh: Effect.void,
   start: () => Effect.void,
   stop: Effect.void,
@@ -90,19 +90,22 @@ const householdHeading = HtmlLocator.role('heading', {
   name: 'خانه‌ی خود را بسازید',
 })
 
-it.layer(appLayer('/login', Option.none()))('App at /login', it => {
-  it.effect('signs in and lands on household onboarding', () =>
-    Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(App, appProps)
-      yield* play.expect(loginHeading).toExist()
-      yield* play.type(HtmlLocator.label('ایمیل'), 'alice@example.com')
-      yield* play.type(HtmlLocator.label('گذرواژه'), 'a long password')
-      yield* play.click(HtmlLocator.role('button', { name: 'ورود' }))
-      yield* play.expect(householdHeading).toExist()
-      assert.strictEqual(yield* currentUrl, '/household')
-    }),
-  )
-})
+it.layer(appLayer('/login', Option.none()), { buildPerTest: true })(
+  'App at /login',
+  it => {
+    it.effect('signs in and lands on household onboarding', () =>
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(App, appProps)
+        yield* play.expect(loginHeading).toExist()
+        yield* play.type(HtmlLocator.label('ایمیل'), 'alice@example.com')
+        yield* play.type(HtmlLocator.label('گذرواژه'), 'a long password')
+        yield* play.click(HtmlLocator.role('button', { name: 'ورود' }))
+        yield* play.expect(householdHeading).toExist()
+        assert.strictEqual(yield* currentUrl, '/household')
+      }),
+    )
+  },
+)
 
 it.layer(appLayer('/today', Option.none()))('App at /today signed out', it => {
   it.effect('redirects a household route to the login page', () =>

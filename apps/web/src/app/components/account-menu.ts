@@ -68,22 +68,25 @@ export const AccountMenu = <M>(
             .popup(h.div)
             .class('float-card w-56 p-1')
             .children(
-              h.div
-                .class('menu-heading')
-                .children(
-                  h.span.class('truncate').children(options.displayName),
-                ),
-              menu
-                .item({ element: h.div, value: 'settings' })
-                .class('menu-option')
-                .children(settingsIcon(h, 'size-4'), 'تنظیمات'),
-              menu
-                .item({ element: h.div, value: 'signout' })
-                .class('menu-option')
-                .children(
-                  logoutIcon(h, 'size-4'),
-                  options.isSigningOut ? 'در حال خروج…' : 'خروج',
-                ),
+              menu.group({ element: h.div, group: 'account' }).children(
+                menu
+                  .groupLabel({ element: h.div, group: 'account' })
+                  .class('menu-heading')
+                  .children(
+                    h.span.class('truncate').children(options.displayName),
+                  ),
+                menu
+                  .item({ element: h.div, value: 'settings' })
+                  .class('menu-option')
+                  .children(settingsIcon(h, 'size-4'), 'تنظیمات'),
+                menu
+                  .item({ element: h.div, value: 'signout' })
+                  .class('menu-option')
+                  .children(
+                    logoutIcon(h, 'size-4'),
+                    options.isSigningOut ? 'در حال خروج…' : 'خروج',
+                  ),
+              ),
             ),
         ),
       ),

@@ -11,7 +11,18 @@ import {
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Head, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { Button, Dialog, Menu, RadioGroup, Select, Toggle } from 'effect/ui/kit'
+import {
+  Button,
+  Checkbox,
+  CheckboxGroup,
+  Collapsible,
+  Dialog,
+  Field,
+  Form,
+  Menu,
+  RadioGroup,
+  Select,
+} from 'effect/ui/kit'
 
 import { localizeDigits, resolveTimeZone, uuidV7 } from '@tali/domain'
 import type { TaskBucketBounds } from '@tali/domain'
@@ -157,7 +168,7 @@ export const TasksMessage = UiSchema.TaggedEnum({
   SelectedDateFilter: { value: Schema.String },
   SelectedSortField: { value: Schema.String },
   ToggledSortDirection: {},
-  ToggledFilterTag: { tagId: Schema.String },
+  ToggledFilterTags: { tagIds: Schema.Array(Schema.String) },
   ClickedClearFilters: {},
 
   RequestedOpenCreate: {},
@@ -165,7 +176,7 @@ export const TasksMessage = UiSchema.TaggedEnum({
   UpdatedCreateTitle: { value: Schema.String },
   SelectedCreatePriority: { value: Schema.String },
   SelectedCreateProject: { value: Schema.String },
-  ToggledCreateTag: { tagId: Schema.String },
+  ToggledCreateTags: { tagIds: Schema.Array(Schema.String) },
   RequestedCreateDate: {},
   RequestedEditDate: {},
   RequestedCloseTaskDate: {},
@@ -191,7 +202,7 @@ export const TasksMessage = UiSchema.TaggedEnum({
   SelectedEditPriority: { value: Schema.String },
   SelectedEditStatus: { value: Schema.String },
   SelectedEditProject: { value: Schema.String },
-  ToggledEditTag: { tagId: Schema.String },
+  ToggledEditTags: { tagIds: Schema.Array(Schema.String) },
   SubmittedSaveTask: {},
   CompletedSaveTask: { title: Schema.String },
   FailedSaveTask: { message: Schema.String },
@@ -238,7 +249,7 @@ export const TasksMessage = UiSchema.TaggedEnum({
   CompletedDeleteTask: { title: Schema.String },
   FailedDeleteTask: { message: Schema.String },
 
-  ClickedToggleHistory: {},
+  ToggledHistory: { open: Schema.Boolean },
 
   CompletedSaveTaskView: {},
   FailedSaveTaskView: { message: Schema.String },
@@ -780,8 +791,8 @@ const TAG_CLASS: string = [
   'border-[color:color-mix(in_oklch,var(--tag-color)_45%,var(--color-base-300))]',
   'bg-[color:color-mix(in_oklch,var(--tag-color)_12%,var(--color-base-100))]',
   'text-[color:color-mix(in_oklch,var(--tag-color)_70%,var(--color-base-content))]',
-  'data-[pressed=true]:bg-[color:color-mix(in_oklch,var(--tag-color)_30%,var(--color-base-100))]',
-  'data-[pressed=true]:font-semibold',
+  'data-[checked]:bg-[color:color-mix(in_oklch,var(--tag-color)_30%,var(--color-base-100))]',
+  'data-[checked]:font-semibold',
 ].join(' ')
 
 const MOVE_BUTTON_CLASS: string = [
@@ -807,37 +818,76 @@ const chip = <M>(h: Html.H<M>, label: string, tone?: string, title?: string) =>
     .attr('title', title)
     .children(label)
 
-const tagChip = (
-  h: Html.H<TasksMessage>,
-  tag: TagRow,
-  isSelected: boolean,
-  onClick: TasksMessage,
-) =>
-  Toggle(h, { props: { pressed: isSelected }, onToggle: () => onClick })
-    .class(TAG_CLASS)
-    .attr('style', `--tag-color: ${tagColor(tag)}`)
-    .children(tag.name)
-
 const tagList = (
   h: Html.H<TasksMessage>,
-  tags: ReadonlyArray<TagRow>,
-  selectedIds: ReadonlyArray<string>,
-  onToggle: (tagId: string) => TasksMessage,
+  config: {
+    readonly key: string
+    readonly label: string
+    readonly tags: ReadonlyArray<TagRow>
+    readonly selectedIds: ReadonlyArray<string>
+    readonly disabled?: boolean
+    readonly onChange: (tagIds: ReadonlyArray<string>) => TasksMessage
+  },
 ) =>
-  tags.length === 0
-    ? h.p.class(QUIET_CLASS).children('هنوز برچسبی ندارید.')
-    : h.div
-        .class('flex min-w-0 flex-wrap items-center gap-1.5')
-        .children(
-          tags.map(tag =>
-            tagChip(
-              h,
-              tag,
-              Array.contains(selectedIds, tag.id),
-              onToggle(tag.id),
-            ),
-          ),
-        )
+  Field(h, {
+    key: `${config.key}-field`,
+    props: { disabled: config.disabled },
+    view: field =>
+      field.root(h.div.class('grid min-w-0 gap-1.5')).children(
+        field.legend(h.span.class(FIELD_LABEL_CLASS)).children(config.label),
+        config.tags.length === 0
+          ? h.p.class(QUIET_CLASS).children('هنوز برچسبی ندارید.')
+          : CheckboxGroup(h, {
+              key: config.key,
+              props: {
+                value: config.selectedIds,
+                disabled: config.disabled,
+              },
+              onEmit: {
+                Updated: ({ value }) => config.onChange(value),
+              },
+              view: group =>
+                group
+                  .root(
+                    field.group(
+                      h.div.class(
+                        'flex min-w-0 flex-wrap items-center gap-1.5',
+                      ),
+                    ),
+                  )
+                  .children(
+                    config.tags.map(tag =>
+                      h.label
+                        .key(tag.id)
+                        .class('inline-flex max-w-full items-center gap-1')
+                        .children(
+                          Checkbox(h, {
+                            key: tag.id,
+                            props: {
+                              value: tag.id,
+                              disabled: config.disabled,
+                            },
+                            view: checkbox =>
+                              checkbox
+                                .root(
+                                  field.member(
+                                    h.button
+                                      .class(TAG_CLASS)
+                                      .attr(
+                                        'style',
+                                        `--tag-color: ${tagColor(tag)}`,
+                                      ),
+                                  ),
+                                )
+                                .children(checkbox.indicator(h.span)),
+                          }),
+                          tag.name,
+                        ),
+                    ),
+                  ),
+            }),
+      ),
+  })
 
 const taskSelect = (
   h: Html.H<TasksMessage>,
@@ -924,29 +974,41 @@ const segmentedField = (
     readonly onPick: (value: string) => TasksMessage
   },
 ) =>
-  h.div.class('grid gap-1.5').children(
-    h.span.class(FIELD_LABEL_CLASS).children(config.label),
-    RadioGroup(h, {
-      key: config.key,
-      props: {
-        value: config.value,
-        items: config.items,
-        disabled: config.disabled,
-      },
-      onEmit: { Picked: ({ value }) => config.onPick(value) },
-      view: group =>
-        group.root(h.div.class('segmented')).children(
-          config.items.map(item =>
-            group
-              .radio({
-                element: h.button.class(SEGMENTED_OPTION_CLASS),
-                value: item.value,
-              })
-              .children(item.label),
-          ),
-        ),
-    }),
-  )
+  Field(h, {
+    key: `${config.key}-field`,
+    props: {
+      disabled: config.disabled,
+      filled: Array.some(config.items, item => item.value === config.value),
+    },
+    view: field =>
+      field.root(h.fieldset.class('m-0 grid gap-1.5 border-0 p-0')).children(
+        field
+          .legend(
+            h.legend.class('p-0 text-sm font-medium text-base-content/70'),
+          )
+          .children(config.label),
+        RadioGroup(h, {
+          key: config.key,
+          props: {
+            value: config.value,
+            items: config.items,
+            disabled: config.disabled,
+          },
+          onEmit: { Picked: ({ value }) => config.onPick(value) },
+          view: group =>
+            group.root(field.group(h.div.class('segmented'))).children(
+              config.items.map(item =>
+                group
+                  .radio({
+                    element: h.button.class(SEGMENTED_OPTION_CLASS),
+                    value: item.value,
+                  })
+                  .children(item.label),
+              ),
+            ),
+        }),
+      ),
+  })
 
 const dueChip = (
   h: Html.H<TasksMessage>,
@@ -1001,18 +1063,17 @@ const moveAction = (
   label: string,
   maybeDueDate: Option.Option<string>,
 ) =>
-  h.button
-    .attr('type', 'button')
-    .class(MOVE_BUTTON_CLASS)
-    .on(
-      'click',
-      TasksMessage.ClickedMoveTask({
-        taskId: task.id,
-        title: task.title,
-        maybeDueDate,
-      }),
-    )
-    .children(label)
+  actionButton(h, {
+    variant: 'outline',
+    size: 'xs',
+    ariaLabel: label,
+    class: MOVE_BUTTON_CLASS,
+    onClick: TasksMessage.ClickedMoveTask({
+      taskId: task.id,
+      title: task.title,
+      maybeDueDate,
+    }),
+  }).children(label)
 
 const taskMenu = (h: Html.H<TasksMessage>, task: TaskRow, isOpen: boolean) => {
   const items = taskMenuItems(task)
@@ -1272,21 +1333,19 @@ const filterPanel = (
       isOpen: isOpen('filter-date'),
       onPick: value => TasksMessage.SelectedDateFilter({ value }),
     }),
-    h.div.class('grid min-w-0 gap-1.5').children(
-      h.span
-        .class(FIELD_LABEL_CLASS)
-        .children(
-          model.filters.tagIds.length > 0
-            ? `برچسب‌ها (${localizeDigits(
-                model.filters.tagIds.length,
-                model.digits,
-              )})`
-            : 'برچسب‌ها',
-        ),
-      tagList(h, snapshot.mirror.tags, model.filters.tagIds, tagId =>
-        TasksMessage.ToggledFilterTag({ tagId }),
-      ),
-    ),
+    tagList(h, {
+      key: 'filter-tags',
+      label:
+        model.filters.tagIds.length > 0
+          ? `برچسب‌ها (${localizeDigits(
+              model.filters.tagIds.length,
+              model.digits,
+            )})`
+          : 'برچسب‌ها',
+      tags: snapshot.mirror.tags,
+      selectedIds: model.filters.tagIds,
+      onChange: tagIds => TasksMessage.ToggledFilterTags({ tagIds }),
+    }),
     h.div.class('grid grid-cols-[minmax(0,1fr)_auto] items-end gap-1').children(
       taskSelect(h, {
         key: 'filter-sort',
@@ -1362,74 +1421,78 @@ const createTaskDialog = (
                 .children(
                   'عنوان را بنویسید؛ بقیه اختیاری است و بعد هم قابل ویرایش.',
                 ),
-              h.form
-                .class('grid gap-3')
-                .on('submit', TasksMessage.SubmittedCreateTask())
-                .children(
-                  textField(h, {
-                    key: 'tasks-create-title',
-                    id: 'tasks-create-title',
-                    label: 'عنوان',
-                    value: model.createTitle,
-                    placeholder: 'یک کار تازه… (مثلاً خرید شیر)',
-                    autoComplete: 'off',
-                    disabled: model.isCreating,
-                    required: true,
-                    onUpdate: value =>
-                      TasksMessage.UpdatedCreateTitle({ value }),
-                  }),
-                  taskDateField(
-                    h,
-                    'موعد',
-                    model.createDueDate,
-                    TasksMessage.RequestedCreateDate(),
-                  ),
-                  segmentedField(h, {
-                    key: 'tasks-create-priority',
-                    label: 'اولویت',
-                    value: model.createPriority,
-                    items: PRIORITY_CHOICES,
-                    disabled: model.isCreating,
-                    onPick: value =>
-                      TasksMessage.SelectedCreatePriority({ value }),
-                  }),
-                  taskSelect(h, {
-                    key: 'create-project',
-                    label: 'پروژه',
-                    value: Option.getOrElse(
-                      model.maybeCreateProjectId,
-                      () => '',
-                    ),
-                    items: projectChoices(snapshot.mirror.projects),
-                    isOpen: Option.contains(
-                      model.maybeOpenSelect,
-                      'create-project',
-                    ),
-                    disabled: model.isCreating,
-                    onPick: value =>
-                      TasksMessage.SelectedCreateProject({ value }),
-                  }),
-                  h.div.class('grid min-w-0 gap-1.5').children(
-                    h.span.class(FIELD_LABEL_CLASS).children('برچسب‌ها'),
-                    tagList(
+              Form(h, {
+                onEmit: () => TasksMessage.SubmittedCreateTask(),
+                view: form =>
+                  form.root(h.form.class('grid gap-3')).children(
+                    textField(h, {
+                      key: 'tasks-create-title',
+                      id: 'tasks-create-title',
+                      label: 'عنوان',
+                      value: model.createTitle,
+                      placeholder: 'یک کار تازه… (مثلاً خرید شیر)',
+                      autoComplete: 'off',
+                      disabled: model.isCreating,
+                      required: true,
+                      onUpdate: value =>
+                        TasksMessage.UpdatedCreateTitle({ value }),
+                    }),
+                    taskDateField(
                       h,
-                      snapshot.mirror.tags,
-                      model.createTagIds,
-                      tagId => TasksMessage.ToggledCreateTag({ tagId }),
+                      'موعد',
+                      model.createDueDate,
+                      TasksMessage.RequestedCreateDate(),
+                    ),
+                    segmentedField(h, {
+                      key: 'tasks-create-priority',
+                      label: 'اولویت',
+                      value: model.createPriority,
+                      items: PRIORITY_CHOICES,
+                      disabled: model.isCreating,
+                      onPick: value =>
+                        TasksMessage.SelectedCreatePriority({ value }),
+                    }),
+                    taskSelect(h, {
+                      key: 'create-project',
+                      label: 'پروژه',
+                      value: Option.getOrElse(
+                        model.maybeCreateProjectId,
+                        () => '',
+                      ),
+                      items: projectChoices(snapshot.mirror.projects),
+                      isOpen: Option.contains(
+                        model.maybeOpenSelect,
+                        'create-project',
+                      ),
+                      disabled: model.isCreating,
+                      onPick: value =>
+                        TasksMessage.SelectedCreateProject({ value }),
+                    }),
+                    tagList(h, {
+                      key: 'create-tags',
+                      label: 'برچسب‌ها',
+                      tags: snapshot.mirror.tags,
+                      selectedIds: model.createTagIds,
+                      disabled: model.isCreating,
+                      onChange: tagIds =>
+                        TasksMessage.ToggledCreateTags({ tagIds }),
+                    }),
+                    InlineAlert(
+                      h,
+                      Option.getOrUndefined(model.maybeCreateError),
+                    ),
+                    h.div.class('flex justify-end gap-2').children(
+                      Button(h, {
+                        element: dialog.close(h.button.class('btn btn-ghost')),
+                      }).children('انصراف'),
+                      actionButton(h, {
+                        type: 'submit',
+                        loading: model.isCreating,
+                        disabled: model.createTitle.trim() === '',
+                      }).children('افزودن کار'),
                     ),
                   ),
-                  InlineAlert(h, Option.getOrUndefined(model.maybeCreateError)),
-                  h.div.class('flex justify-end gap-2').children(
-                    Button(h, {
-                      element: dialog.close(h.button.class('btn btn-ghost')),
-                    }).children('انصراف'),
-                    actionButton(h, {
-                      type: 'submit',
-                      loading: model.isCreating,
-                      disabled: model.createTitle.trim() === '',
-                    }).children('افزودن کار'),
-                  ),
-                ),
+              }),
             ),
           ),
         ),
@@ -1457,86 +1520,94 @@ const editTaskDialog = (
               dialog
                 .title(h.h2.class('m-0 text-lg font-bold'))
                 .children('ویرایش کار'),
-              h.form
-                .class('grid gap-3')
-                .on('submit', TasksMessage.SubmittedSaveTask())
-                .children(
-                  textField(h, {
-                    key: 'tasks-edit-title',
-                    id: 'tasks-edit-title',
-                    label: 'عنوان',
-                    value: model.editTitle,
-                    disabled: model.isSavingEdit,
-                    required: true,
-                    onUpdate: value => TasksMessage.UpdatedEditTitle({ value }),
-                  }),
-                  textAreaField(h, {
-                    key: 'tasks-edit-description',
-                    id: 'tasks-edit-description',
-                    label: 'توضیح',
-                    value: model.editDescription,
-                    rows: 3,
-                    disabled: model.isSavingEdit,
-                    onUpdate: value =>
-                      TasksMessage.UpdatedEditDescription({ value }),
-                  }),
-                  taskDateField(
-                    h,
-                    'موعد',
-                    model.editDueDate,
-                    TasksMessage.RequestedEditDate(),
-                  ),
-                  h.div.class('grid gap-3 sm:grid-cols-2').children(
-                    segmentedField(h, {
-                      key: 'tasks-edit-priority',
-                      label: 'اولویت',
-                      value: model.editPriority,
-                      items: PRIORITY_CHOICES,
+              Form(h, {
+                onEmit: () => TasksMessage.SubmittedSaveTask(),
+                view: form =>
+                  form.root(h.form.class('grid gap-3')).children(
+                    textField(h, {
+                      key: 'tasks-edit-title',
+                      id: 'tasks-edit-title',
+                      label: 'عنوان',
+                      value: model.editTitle,
+                      disabled: model.isSavingEdit,
+                      required: true,
+                      onUpdate: value =>
+                        TasksMessage.UpdatedEditTitle({ value }),
+                    }),
+                    textAreaField(h, {
+                      key: 'tasks-edit-description',
+                      id: 'tasks-edit-description',
+                      label: 'توضیح',
+                      value: model.editDescription,
+                      rows: 3,
+                      disabled: model.isSavingEdit,
+                      onUpdate: value =>
+                        TasksMessage.UpdatedEditDescription({ value }),
+                    }),
+                    taskDateField(
+                      h,
+                      'موعد',
+                      model.editDueDate,
+                      TasksMessage.RequestedEditDate(),
+                    ),
+                    h.div.class('grid gap-3 sm:grid-cols-2').children(
+                      segmentedField(h, {
+                        key: 'tasks-edit-priority',
+                        label: 'اولویت',
+                        value: model.editPriority,
+                        items: PRIORITY_CHOICES,
+                        disabled: model.isSavingEdit,
+                        onPick: value =>
+                          TasksMessage.SelectedEditPriority({ value }),
+                      }),
+                      segmentedField(h, {
+                        key: 'tasks-edit-status',
+                        label: 'وضعیت',
+                        value: model.editStatus,
+                        items: STATUS_EDITOR_ITEMS,
+                        disabled: model.isSavingEdit,
+                        onPick: value =>
+                          TasksMessage.SelectedEditStatus({ value }),
+                      }),
+                    ),
+                    taskSelect(h, {
+                      key: 'edit-project',
+                      label: 'پروژه',
+                      value: Option.getOrElse(
+                        model.maybeEditProjectId,
+                        () => '',
+                      ),
+                      items: projectChoices(snapshot.mirror.projects),
+                      isOpen: Option.contains(
+                        model.maybeOpenSelect,
+                        'edit-project',
+                      ),
                       disabled: model.isSavingEdit,
                       onPick: value =>
-                        TasksMessage.SelectedEditPriority({ value }),
+                        TasksMessage.SelectedEditProject({ value }),
                     }),
-                    segmentedField(h, {
-                      key: 'tasks-edit-status',
-                      label: 'وضعیت',
-                      value: model.editStatus,
-                      items: STATUS_EDITOR_ITEMS,
+                    tagList(h, {
+                      key: 'edit-tags',
+                      label: 'برچسب‌ها',
+                      tags: snapshot.mirror.tags,
+                      selectedIds: model.editTagIds,
                       disabled: model.isSavingEdit,
-                      onPick: value =>
-                        TasksMessage.SelectedEditStatus({ value }),
+                      onChange: tagIds =>
+                        TasksMessage.ToggledEditTags({ tagIds }),
                     }),
-                  ),
-                  taskSelect(h, {
-                    key: 'edit-project',
-                    label: 'پروژه',
-                    value: Option.getOrElse(model.maybeEditProjectId, () => ''),
-                    items: projectChoices(snapshot.mirror.projects),
-                    isOpen: Option.contains(
-                      model.maybeOpenSelect,
-                      'edit-project',
-                    ),
-                    disabled: model.isSavingEdit,
-                    onPick: value =>
-                      TasksMessage.SelectedEditProject({ value }),
-                  }),
-                  h.div.class('grid min-w-0 gap-1.5').children(
-                    h.span.class(FIELD_LABEL_CLASS).children('برچسب‌ها'),
-                    tagList(h, snapshot.mirror.tags, model.editTagIds, tagId =>
-                      TasksMessage.ToggledEditTag({ tagId }),
+                    InlineAlert(h, Option.getOrUndefined(model.maybeEditError)),
+                    h.div.class('flex justify-end gap-2').children(
+                      Button(h, {
+                        element: dialog.close(h.button.class('btn btn-ghost')),
+                      }).children('انصراف'),
+                      actionButton(h, {
+                        type: 'submit',
+                        loading: model.isSavingEdit,
+                        disabled: model.editTitle.trim() === '',
+                      }).children('ذخیره‌ی کار'),
                     ),
                   ),
-                  InlineAlert(h, Option.getOrUndefined(model.maybeEditError)),
-                  h.div.class('flex justify-end gap-2').children(
-                    Button(h, {
-                      element: dialog.close(h.button.class('btn btn-ghost')),
-                    }).children('انصراف'),
-                    actionButton(h, {
-                      type: 'submit',
-                      loading: model.isSavingEdit,
-                      disabled: model.editTitle.trim() === '',
-                    }).children('ذخیره‌ی کار'),
-                  ),
-                ),
+              }),
             ),
           ),
         ),
@@ -1602,85 +1673,78 @@ const completionHistory = (
     new Date(now).toISOString(),
   )
 
-  return h.section.class('panel px-4 py-2').children(
-    actionButton(h, {
-      variant: 'ghost',
-      onClick: TasksMessage.ClickedToggleHistory(),
-      class: 'w-full justify-between',
-    })
-      .attr('aria-expanded', model.isHistoryOpen ? 'true' : 'false')
-      .attr('aria-controls', 'tasks-history')
-      .children(
-        h.span.children('تاریخچهٔ انجام'),
-        h.span
-          .class(
-            'inline-flex min-w-6 items-center justify-center rounded-full bg-primary/12 px-2 py-0.5 text-[0.72rem] font-semibold text-primary tabular-nums',
-          )
-          .children(localizeDigits(completions.length, model.digits)),
-        h.span
-          .class('text-base-content/70')
+  return Collapsible(h, {
+    key: 'tasks-history',
+    props: { open: model.isHistoryOpen, keepMounted: true },
+    onEmit: {
+      Toggled: ({ open }) => TasksMessage.ToggledHistory({ open }),
+      Settled: () => undefined,
+    },
+    view: collapsible =>
+      collapsible.root(h.section.class('panel px-4 py-2')).children(
+        collapsible
+          .trigger(h.button.class('btn btn-ghost w-full justify-between'))
           .children(
-            model.isHistoryOpen
-              ? chevronDownIcon(h, 'size-4 rotate-180')
-              : chevronDownIcon(h, 'size-4'),
+            h.span.children('تاریخچهٔ انجام'),
+            h.span
+              .class(
+                'inline-flex min-w-6 items-center justify-center rounded-full bg-primary/12 px-2 py-0.5 text-[0.72rem] font-semibold text-primary tabular-nums',
+              )
+              .children(localizeDigits(completions.length, model.digits)),
+            h.span
+              .class(
+                'text-base-content/70 transition-transform data-[panel-open]:rotate-180',
+              )
+              .children(chevronDownIcon(h, 'size-4')),
           ),
-      ),
-    model.isHistoryOpen
-      ? h.div
-          .attr('id', 'tasks-history')
-          .class('grid gap-1')
-          .children(
-            h.p
-              .class('mt-1 mb-2 text-[0.76rem] leading-6 text-base-content/70')
-              .children(
-                'تا هفت روز قابل بازگردانی است؛ پس از آن بایگانی می‌شود.',
-              ),
-            completions.length === 0
-              ? h.p
-                  .class(QUIET_CLASS)
-                  .children('هنوز کاری در این هفته انجام نشده است.')
-              : h.ul.class('m-0 grid list-none gap-1 p-0').children(
-                  completions.map(task =>
-                    h.li
-                      .key(task.id)
-                      .class(
-                        'flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-base-300 py-2',
-                      )
-                      .children(
-                        h.p
-                          .class(
-                            'm-0 min-w-0 flex-1 text-[0.85rem] text-base-content/70 line-through wrap-anywhere',
-                          )
-                          .children(task.title),
-                        h.span
-                          .class('text-[0.72rem] text-base-content/70')
-                          .children(
-                            task.completedAt === null
-                              ? ''
-                              : formatCompletionTime(
-                                  task.completedAt,
-                                  model.timeZone,
-                                  model.digits,
-                                ),
-                          ),
-                        actionButton(h, {
-                          variant: 'ghost',
-                          size: 'sm',
-                          ariaLabel: `بازگرداندن ${task.title}`,
-                          onClick: TasksMessage.ClickedUndoTask({
-                            taskId: task.id,
-                            title: task.title,
-                            maybeStartedAt: Option.fromNullishOr(
-                              task.startedAt,
-                            ),
-                          }),
-                        }).children('بازگرداندن'),
-                      ),
-                  ),
+        collapsible.panel(h.div.class('grid gap-1'))?.children(
+          h.p
+            .class('mt-1 mb-2 text-[0.76rem] leading-6 text-base-content/70')
+            .children('تا هفت روز قابل بازگردانی است؛ پس از آن بایگانی می‌شود.'),
+          completions.length === 0
+            ? h.p
+                .class(QUIET_CLASS)
+                .children('هنوز کاری در این هفته انجام نشده است.')
+            : h.ul.class('m-0 grid list-none gap-1 p-0').children(
+                completions.map(task =>
+                  h.li
+                    .key(task.id)
+                    .class(
+                      'flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-base-300 py-2',
+                    )
+                    .children(
+                      h.p
+                        .class(
+                          'm-0 min-w-0 flex-1 text-[0.85rem] text-base-content/70 line-through wrap-anywhere',
+                        )
+                        .children(task.title),
+                      h.span
+                        .class('text-[0.72rem] text-base-content/70')
+                        .children(
+                          task.completedAt === null
+                            ? ''
+                            : formatCompletionTime(
+                                task.completedAt,
+                                model.timeZone,
+                                model.digits,
+                              ),
+                        ),
+                      actionButton(h, {
+                        variant: 'ghost',
+                        size: 'sm',
+                        ariaLabel: `بازگرداندن ${task.title}`,
+                        onClick: TasksMessage.ClickedUndoTask({
+                          taskId: task.id,
+                          title: task.title,
+                          maybeStartedAt: Option.fromNullishOr(task.startedAt),
+                        }),
+                      }).children('بازگرداندن'),
+                    ),
                 ),
-          )
-      : undefined,
-  )
+              ),
+        ),
+      ),
+  })
 }
 
 const boards = (
@@ -1984,11 +2048,7 @@ export const TasksPageNoDeps = TasksPageDef.make({
       )
     },
 
-    ToggledFilterTag: ($, { tagId }) => {
-      const tagIds = Array.contains($.model.filters.tagIds, tagId)
-        ? Array.filter($.model.filters.tagIds, id => id !== tagId)
-        : [...$.model.filters.tagIds, tagId]
-
+    ToggledFilterTags: ($, { tagIds }) => {
       const filters = TaskFilters.make({ ...$.model.filters, tagIds })
 
       return $.evolve({ filters }).run(
@@ -2036,12 +2096,7 @@ export const TasksPageNoDeps = TasksPageDef.make({
         maybeCreateProjectId: value === '' ? Option.none() : Option.some(value),
       }),
 
-    ToggledCreateTag: ($, { tagId }) =>
-      $.evolve({
-        createTagIds: Array.contains($.model.createTagIds, tagId)
-          ? Array.filter($.model.createTagIds, id => id !== tagId)
-          : [...$.model.createTagIds, tagId],
-      }),
+    ToggledCreateTags: ($, { tagIds }) => $.evolve({ createTagIds: tagIds }),
 
     RequestedCreateDate: $ =>
       $.evolve({ maybeTaskDateTarget: Option.some('create') }),
@@ -2169,12 +2224,7 @@ export const TasksPageNoDeps = TasksPageDef.make({
         maybeEditProjectId: value === '' ? Option.none() : Option.some(value),
       }),
 
-    ToggledEditTag: ($, { tagId }) =>
-      $.evolve({
-        editTagIds: Array.contains($.model.editTagIds, tagId)
-          ? Array.filter($.model.editTagIds, id => id !== tagId)
-          : [...$.model.editTagIds, tagId],
-      }),
+    ToggledEditTags: ($, { tagIds }) => $.evolve({ editTagIds: tagIds }),
 
     SubmittedSaveTask: $ =>
       Option.match($.model.maybeEditingId, {
@@ -2323,8 +2373,7 @@ export const TasksPageNoDeps = TasksPageDef.make({
     FailedDeleteTask: ($, { message }) =>
       $.evolve({ maybeError: Option.some(message) }),
 
-    ClickedToggleHistory: $ =>
-      $.evolve({ isHistoryOpen: !$.model.isHistoryOpen }),
+    ToggledHistory: ($, { open }) => $.evolve({ isHistoryOpen: open }),
 
     CompletedSaveTaskView: $ => $.model,
 

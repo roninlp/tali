@@ -3,11 +3,13 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Head, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import type { PushPermission } from '../../lib/push/service-worker'
-import { PushQuery, PushService, type PushSnapshot } from '../data/push'
+import { PushQuery, PushService } from '../data/push'
 import { actionButton } from '../ui/button'
 import { InlineAlert } from '../ui/feedback'
 import { PageHeader } from '../ui/page'
+import { PushDiagnosticsRows } from '../ui/push-diagnostics'
+
+export { PushDiagnosticsRows } from '../ui/push-diagnostics'
 
 /**
  * The device's notification health, ported from `src/push.ts`.
@@ -17,155 +19,6 @@ import { PageHeader } from '../ui/page'
  * last Done/Snooze tap. `PushService` owns the state; this page renders the
  * snapshot and asks it to refresh, enable or disable.
  */
-
-type Tone = 'ok' | 'warn' | 'bad' | 'muted'
-
-const TONE_CLASS: Readonly<
-  Record<Tone, Readonly<{ text: string; dot: string }>>
-> = {
-  ok: { text: 'text-success', dot: 'bg-success' },
-  warn: { text: 'text-warning', dot: 'bg-warning' },
-  bad: { text: 'text-error', dot: 'bg-error' },
-  muted: { text: 'text-base-content/70', dot: 'bg-base-content/35' },
-}
-
-const PERMISSION_COPY: Readonly<
-  Record<PushPermission, Readonly<{ label: string; tone: Tone }>>
-> = {
-  granted: { label: 'فعال', tone: 'ok' },
-  denied: { label: 'مسدود شده', tone: 'bad' },
-  default: { label: 'داده نشده', tone: 'warn' },
-  unsupported: { label: 'پشتیبانی نمی‌شود', tone: 'muted' },
-}
-
-const permissionCopy = (
-  permission: PushPermission,
-): Readonly<{ label: string; tone: Tone }> => PERMISSION_COPY[permission]
-
-const actionCopy = (action: string): string =>
-  action === 'done' ? 'انجام شد' : 'بعداً'
-
-const formatActionTime = (iso: string): string => {
-  const time = Date.parse(iso)
-
-  if (Number.isNaN(time)) {
-    return ''
-  }
-
-  return new Intl.DateTimeFormat('fa-IR', {
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(time)
-}
-
-const statusRow = <M>(
-  h: Html.H<M>,
-  label: string,
-  value: string,
-  tone: Tone,
-  maybeHint?: string,
-) => {
-  const toneClass = TONE_CLASS[tone]
-
-  return h.div
-    .class('grid gap-1 border-b border-base-300 py-2.5 last:border-b-0')
-    .children(
-      h.div
-        .class('flex items-center justify-between gap-2')
-        .children(
-          h.span.class('text-sm leading-7').children(label),
-          h.span
-            .class(
-              `inline-flex items-center gap-1.5 whitespace-nowrap text-[0.82rem] ${toneClass.text}`,
-            )
-            .children(
-              h.span
-                .attr('aria-hidden', 'true')
-                .class(`size-1.5 rounded-full ${toneClass.dot}`),
-              value,
-            ),
-        ),
-      maybeHint === undefined
-        ? undefined
-        : h.span
-            .class('text-[0.72rem] leading-6 text-base-content/70')
-            .children(maybeHint),
-    )
-}
-
-/**
- * The diagnostic rows shared by `/settings` and `/push-health`.
- *
- * Copy is the legacy panel's, including the unconfigured-VAPID and iOS-install
- * hints. The caller draws the header and its own action buttons.
- */
-export const PushDiagnosticsRows = <M>(
-  h: Html.H<M>,
-  snapshot: PushSnapshot,
-) => {
-  const permission = permissionCopy(snapshot.permission)
-  const isConfigured = snapshot.publicKey !== ''
-  const isSubscribed = Option.isSome(snapshot.subscription)
-
-  return h.div.children(
-    statusRow(
-      h,
-      'پشتیبانی مرورگر',
-      snapshot.isSupported ? 'پشتیبانی می‌شود' : 'پشتیبانی نمی‌شود',
-      snapshot.isSupported ? 'ok' : 'bad',
-    ),
-    statusRow(
-      h,
-      'بستر امن (HTTPS یا localhost)',
-      snapshot.environment.isSecure ? 'بله' : 'خیر',
-      snapshot.environment.isSecure ? 'ok' : 'bad',
-    ),
-    statusRow(
-      h,
-      'نصب‌شده به‌عنوان برنامه',
-      snapshot.environment.isInstalled ? 'بله' : 'نه',
-      snapshot.environment.isInstalled ? 'ok' : 'warn',
-      snapshot.environment.isInstalled
-        ? undefined
-        : 'برای اعلان در iOS، تالی را از «افزودن به صفحه‌ی خانه» نصب کنید. در اندروید نصب توصیه می‌شود.',
-    ),
-    statusRow(
-      h,
-      'مجوز اعلان',
-      permission.label,
-      permission.tone,
-      snapshot.permission === 'denied'
-        ? 'مجوز را از تنظیمات سایت در مرورگر باز کنید؛ دوباره درخواست دادن از این صفحه ممکن نیست.'
-        : undefined,
-    ),
-    statusRow(
-      h,
-      'اشتراک این دستگاه',
-      isSubscribed ? 'ثبت شده' : 'ثبت نشده',
-      isSubscribed ? 'ok' : 'muted',
-    ),
-    statusRow(
-      h,
-      'کلید عمومی VAPID',
-      isConfigured ? 'تنظیم شده' : 'تنظیم نشده',
-      isConfigured ? 'ok' : 'bad',
-      isConfigured
-        ? undefined
-        : 'کلید عمومی از سرور خوانده می‌شود (GET /push/vapid). اگر تنظیم نشده باشد، VAPID_* را در محیط API بگذارید (docs/web-push-local.md).',
-    ),
-    Option.match(snapshot.maybeLastAction, {
-      onNone: () => undefined,
-      onSome: action =>
-        statusRow(
-          h,
-          'آخرین پاسخ اعلان (آزمایشی)',
-          `${actionCopy(action.action)} · ${formatActionTime(action.at)}`,
-          'ok',
-          'دکمه‌های انجام شد/بعداً نخست در صف محلی دستگاه ذخیره و سپس به دفتر ارسال فرستاده می‌شوند؛ پس از ثبت، از صف پاک می‌شوند.',
-        ),
-    }),
-  )
-}
 
 export const PushHealthMessage = UiSchema.TaggedEnum({
   ClickedEnablePush: {},

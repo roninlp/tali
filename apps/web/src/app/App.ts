@@ -1,14 +1,15 @@
-import { Clock, Effect, Option, Predicate, Schema } from 'effect'
+import { Clock, Effect, Equal, Option, Predicate, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import {
   Command,
   Component,
   Head,
   Router,
+  Subscription,
   UiSchema,
   type View,
 } from 'effect/ui'
-import { Html, HtmlHead } from 'effect/ui/html'
+import { Html, HtmlHead, HtmlSubscription } from 'effect/ui/html'
 import { Toggle, Toaster } from 'effect/ui/kit'
 
 import { resolveTimeZone } from '@tali/domain'
@@ -27,9 +28,12 @@ import { sectionForRoute } from './components/nav'
 import { Shell, Standalone } from './components/shell'
 import { SyncStatus } from './components/sync-status'
 import { Toasts } from './components/toasts'
+import type { CredentialDeriver } from './credentials'
 import { PreferencesQuery } from './data/preferences'
+import type { PushService } from './data/push'
 import { Sync } from './data/sync'
-import { AppNavigation, AppRoute, routeTitle } from './routes'
+import { AppNavigation } from './navigation'
+import { AppRoute, routeTitle } from './routes'
 import { SessionStore } from './session'
 import {
   HOUSE_DARK,
@@ -123,20 +127,23 @@ const TodayPage = Component.lazy('TodayPage', () =>
   import('./pages/today').then(module => module.TodayPage),
 )
 
-/** Shown while a route page's chunk loads, and if the load fails. */
-const pageFallback = <M>(h: Html.H<M>, result: { readonly _tag: string }) =>
+/** The spinner and one line shared by the splash and the lazy-page fallback. */
+const LoadingView = <M>(h: Html.H<M>, text: string) =>
   h.div
     .class('grid gap-3 text-center')
     .children(
       h.span.class('mx-auto spinner spinner-lg'),
-      h.p
-        .class('m-0 text-sm leading-7 text-base-content/70')
-        .children(
-          Predicate.isTagged(result, 'Failure')
-            ? 'بارگذاری صفحه ناموفق بود؛ دوباره تلاش کنید.'
-            : 'در حال آماده‌سازی…',
-        ),
+      h.p.class('m-0 text-sm leading-7 text-base-content/70').children(text),
     )
+
+/** Shown while a route page's chunk loads, and if the load fails. */
+const pageFallback = <M>(h: Html.H<M>, result: { readonly _tag: string }) =>
+  LoadingView(
+    h,
+    Predicate.isTagged(result, 'Failure')
+      ? 'بارگذاری صفحه ناموفق بود؛ دوباره تلاش کنید.'
+      : 'در حال آماده‌سازی…',
+  )
 
 const AppProps = Schema.Struct({
   route: AppRoute,
@@ -163,6 +170,8 @@ export type AppModel = typeof AppModel.Type
 
 export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
+  ChangedSystemScheme: { dark: Schema.Boolean },
+  ChangedToday: { today: Schema.String },
   ToggledSidebar: {},
   RequestedOpenMore: {},
   RequestedCloseMore: {},
@@ -230,6 +239,21 @@ export class StartSync extends Command.Service<StartSync>()('sync/StartSync', {
   )
 }
 
+/** Flips the household gate without closing and reopening the mirror. */
+export class SetSyncHousehold extends Command.Service<SetSyncHousehold>()(
+  'sync/SetSyncHousehold',
+  { args: { hasHousehold: Schema.Boolean } },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const sync = yield* Sync
+
+      return ({ hasHousehold }: { readonly hasHousehold: boolean }) =>
+        sync.setHousehold(hasHousehold)
+    }),
+  )
+}
+
 /** Releases the mirror on sign-out. */
 export class StopSync extends Command.Service<StopSync>()('sync/StopSync') {
   static readonly layer = this.toLayer(
@@ -266,10 +290,15 @@ export class Notify extends Command.Service<Notify>()('app/Notify', {
           type: toast.tone,
         }
 
+        // A failure interrupts what the user is doing, so it is announced
+        // at once instead of waiting behind the polite queue.
+        const withPriority =
+          toast.tone === 'Error' ? { ...base, priority: 'high' as const } : base
+
         return toaster.add(
           Option.isSome(toast.description)
-            ? { ...base, description: toast.description.value }
-            : base,
+            ? { ...withPriority, description: toast.description.value }
+            : withPriority,
         )
       }
     }),
@@ -389,23 +418,15 @@ const preferencesFor = (
     onSuccess: ({ value }) => value,
   })
 
-const Splash = <M>(h: Html.H<M>) =>
-  h.div
-    .class('grid gap-3 text-center')
-    .children(
-      h.span.class('mx-auto spinner spinner-lg'),
-      h.p
-        .class('m-0 text-sm leading-7 text-base-content/70')
-        .children('در حال آماده‌سازی…'),
-    )
+const Splash = <M>(h: Html.H<M>) => LoadingView(h, 'در حال آماده‌سازی…')
 
 const ThemeToggle = <M>(h: Html.H<M>, isDark: boolean, onToggle: M) =>
   Toggle(h, {
     props: { pressed: isDark },
     onToggle: () => onToggle,
   })
-    .attr('aria-label', isDark ? 'روشن کردن پوسته' : 'تیره کردن پوسته')
-    .attr('title', isDark ? 'روشن کردن پوسته' : 'تیره کردن پوسته')
+    .attr('aria-label', 'پوسته')
+    .attr('title', 'پوسته')
     .class('btn btn-ghost btn-sm btn-circle')
     .children(isDark ? sunIcon(h, 'size-5') : moonIcon(h, 'size-5'))
 
@@ -458,6 +479,14 @@ const guestPage = <M>(
     PushHealth: () => Splash(h),
   })
 
+/** Every app-lifetime service a signed-in page tree may read. */
+type SignedInServices =
+  | Sync
+  | PushService
+  | SessionStore
+  | CredentialDeriver
+  | Toaster
+
 const signedInPage = (
   h: Html.H<AppMessage>,
   model: AppModel,
@@ -465,7 +494,7 @@ const signedInPage = (
   preferences: Preferences,
   route: AppRoute,
   onCompletedHousehold: (householdId: string) => AppMessage,
-) =>
+): View.Content<AppMessage, SignedInServices> =>
   AppRoute.match(route, {
     Household: () =>
       HouseholdPage(h, {
@@ -611,9 +640,9 @@ const AppDefinition = Html.component({
     }
 
     const target = guardRoute(model.route, model.session)
+    const isAllowed = Equal.equals(target, model.route)
 
-    const next =
-      target._tag === model.route._tag ? model : { ...model, route: target }
+    const next = isAllowed ? model : { ...model, route: target }
 
     const started = Option.match(model.session, {
       onNone: () => $.set(next),
@@ -626,21 +655,23 @@ const AppDefinition = Html.component({
         ),
     })
 
-    return target._tag === model.route._tag
-      ? started
-      : started.run(navigate(target))
+    return isAllowed ? started : started.run(navigate(target))
   },
 
   update: {
     ChangedRoute: ($, { route }) => {
       const target = guardRoute(route, $.model.session)
 
-      if (target._tag !== route._tag) {
+      if (!Equal.equals(target, route)) {
         return $.set({ ...$.model, route: target }).run(navigate(target))
       }
 
       return $.evolve({ route })
     },
+
+    ChangedSystemScheme: ($, { dark }) => $.evolve({ isSystemDark: dark }),
+
+    ChangedToday: ($, { today }) => $.evolve({ today }),
 
     ToggledSidebar: $ =>
       $.evolve({ isSidebarCollapsed: !$.model.isSidebarCollapsed }),
@@ -746,8 +777,7 @@ const AppDefinition = Html.component({
             onSome: current =>
               [
                 SaveSession.make({ session: current }),
-                StartSync.make({
-                  userId: current.user.id,
+                SetSyncHousehold.make({
                   hasHousehold: hasHousehold(current),
                 }),
               ] as const,
@@ -791,6 +821,23 @@ const AppDefinition = Html.component({
     Router.subscription(AppRoute, model.route, route =>
       AppMessage.ChangedRoute({ route }),
     ),
+    // The system scheme can change while the app is open (a phone switching
+    // at sunset, or the OS settings), so it is watched, not sampled once.
+    HtmlSubscription.onMediaQuery('(prefers-color-scheme: dark)', dark =>
+      AppMessage.ChangedSystemScheme({ dark }),
+    ),
+    // An installed PWA outlives midnight; Capture's default date must not.
+    Subscription.make(
+      'app/today',
+      Stream.tick('1 minute').pipe(
+        Stream.mapEffect(() => Clock.currentTimeMillis),
+        Stream.map(now =>
+          todayInZone(new Date(now), timeZoneOf(model.session)),
+        ),
+        Stream.filter(today => today !== model.today),
+        Stream.map(today => AppMessage.ChangedToday({ today })),
+      ),
+    ),
   ],
 
   head: ({ model }) => appHead(model),
@@ -805,8 +852,9 @@ const AppDefinition = Html.component({
     const isDark = theme === HOUSE_DARK
     const themeToggle = ThemeToggle(h, isDark, AppMessage.ToggledTheme())
     const target = guardRoute(model.route, model.session)
+    const isAllowed = Equal.equals(target, model.route)
 
-    if (target._tag !== model.route._tag) {
+    if (!isAllowed) {
       return Toasts(h, {
         children: Standalone(h, {
           actions: themeToggle,
@@ -845,23 +893,21 @@ const AppDefinition = Html.component({
           }),
         )
 
-        // SAFETY: every service the page tree names (Sync, PushService,
-        // SessionStore, CredentialDeriver, Router Commands) is provided by the
-        // mount layers in main.ts; the cast only erases the requirement from
-        // the Shell config type, which cannot carry a union per field.
-        const content = signedInPage(
+        // The page tree's services stay checked here; the mount layers in
+        // main.ts provide each one.
+        const page = signedInPage(
           h,
           model,
           session,
           preferences,
           model.route,
           householdId => AppMessage.CompletedHousehold({ householdId }),
-        ) as View.Content<AppMessage>
+        )
 
         return Toasts(h, {
           children: Shell(h, {
             actions,
-            content,
+            content: page,
             isSidebarCollapsed: model.isSidebarCollapsed,
             activeSection: sectionForRoute(model.route),
             maybeDisplayName: session.user.displayName,
@@ -885,11 +931,18 @@ export const App = AppDefinition.pipe(
     SignOut.layer,
     SaveTheme.layer,
     StartSync.layer,
+    SetSyncHousehold.layer,
     StopSync.layer,
     Notify.layer,
     PreferencesQuery.layer,
   ]),
 )
+
+const timeZoneOf = (session: Option.Option<Session>): string =>
+  Option.match(session, {
+    onNone: () => 'Asia/Tehran',
+    onSome: current => current.user.timeZone,
+  })
 
 /** Props read before the first render, so the guard never flashes. */
 export const appProps: Effect.Effect<
@@ -902,10 +955,9 @@ export const appProps: Effect.Effect<
   const session = yield* store.restore
   const now = yield* Clock.currentTimeMillis
 
-  const timeZone = Option.match(session, {
-    onNone: () => 'Asia/Tehran',
-    onSome: current => current.user.timeZone,
-  })
-
-  return { route, session, today: todayInZone(new Date(now), timeZone) }
+  return {
+    route,
+    session,
+    today: todayInZone(new Date(now), timeZoneOf(session)),
+  }
 })

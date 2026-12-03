@@ -98,29 +98,46 @@ class SyncPassFailure extends Data.TaggedError('SyncPassFailure')<{
 const failureMessage = (cause: unknown): string =>
   cause instanceof Error ? cause.message : 'ذخیره در حافظه‌ی محلی ناموفق بود'
 
+type SnapshotRead = Pick<
+  SyncSnapshot,
+  'pending' | 'failed' | 'pendingKeys' | 'mirror'
+>
+
 const readSnapshot = (
   store: LocalStore,
-  base: SyncSnapshot,
-): Effect.Effect<SyncSnapshot> =>
-  Effect.gen(function* () {
-    const pending = yield* Effect.tryPromise(() => store.pendingCount())
-    const failed = yield* Effect.tryPromise(() => store.failedCount())
-    const mirror = yield* Effect.tryPromise(() => readMirrorSnapshot(store))
-    const queued = yield* Effect.tryPromise(() => store.pending())
-
-    return {
-      ...base,
+): Effect.Effect<SnapshotRead, unknown> =>
+  Effect.all(
+    [
+      Effect.tryPromise(() => store.pendingCount()),
+      Effect.tryPromise(() => store.failedCount()),
+      Effect.tryPromise(() => readMirrorSnapshot(store)),
+      Effect.tryPromise(() => store.pending()),
+    ] as const,
+    { concurrency: 'unbounded' },
+  ).pipe(
+    Effect.map(([pending, failed, mirror, queued]) => ({
       pending,
       failed,
       mirror,
       pendingKeys: pendingKeysOf(queued),
-    }
-  }).pipe(Effect.orDie)
+    })),
+  )
 
 type Running = Readonly<{
   userId: string
   store: LocalStore
 }>
+
+/** A host signal, such as connectivity, as a never-ending stream. */
+const signalEvents = (signal: Query.Signal): Stream.Stream<boolean> =>
+  Stream.callback<boolean>(queue =>
+    Effect.acquireRelease(
+      Effect.sync(() =>
+        signal.subscribe(value => Queue.offerUnsafe(queue, value)),
+      ),
+      unsubscribe => Effect.sync(unsubscribe),
+    ).pipe(Effect.flatMap(() => Effect.never)),
+  )
 
 export class Sync extends Context.Service<
   Sync,
@@ -151,8 +168,14 @@ export class Sync extends Context.Service<
     Effect.gen(function* () {
       const ref = yield* SubscriptionRef.make(initialSnapshot())
       const running = yield* Ref.make<Option.Option<Running>>(Option.none())
-      const triggers = yield* Queue.unbounded<void>()
+      const failures = yield* Ref.make(0)
+      const lastActivity = yield* Ref.make(0)
+      const triggers = yield* Queue.sliding<void>(1)
       const engine = createSyncEngine(syncTransport())
+      // The browser host drives these from the same DOM events this service
+      // used to listen to; a test host can drive them too.
+      const connectivity = yield* Query.Connectivity
+      const visibility = yield* Query.Visibility
 
       const current = SubscriptionRef.get(ref)
       const wake = Queue.offer(triggers, undefined).pipe(Effect.asVoid)
@@ -163,56 +186,84 @@ export class Sync extends Context.Service<
 
         if (Option.isNone(maybeRunning) || base.status !== 'ready') return
 
-        const next = yield* readSnapshot(maybeRunning.value.store, base).pipe(
-          Effect.orElseSucceed(() => base),
+        const read = yield* Effect.result(
+          readSnapshot(maybeRunning.value.store),
         )
 
-        yield* SubscriptionRef.set(ref, next)
+        if (Result.isSuccess(read)) {
+          yield* SubscriptionRef.update(ref, value => ({
+            ...value,
+            ...read.success,
+          }))
+        }
       })
 
       const runPass = Effect.gen(function* () {
         const maybeRunning = yield* Ref.get(running)
-        const base = yield* current
 
         if (Option.isNone(maybeRunning)) return
 
         const { store } = maybeRunning.value
-        yield* SubscriptionRef.set(ref, { ...base, isSyncing: true })
+        yield* SubscriptionRef.update(ref, value => ({
+          ...value,
+          isSyncing: true,
+        }))
 
+        // A hung request must become an ordinary failure, so the cadence
+        // backs off instead of leaving `isSyncing` stuck forever.
         const result = yield* Effect.result(
           Effect.tryPromise({
             try: () => engine.sync(store),
             catch: cause => new SyncPassFailure({ cause }),
-          }),
+          }).pipe(
+            Effect.timeoutOrElse({
+              duration: '45 seconds',
+              orElse: () =>
+                Effect.fail(
+                  new SyncPassFailure({ cause: new Error('sync-timeout') }),
+                ),
+            }),
+          ),
         )
 
-        const after = yield* readSnapshot(store, base).pipe(
-          Effect.orElseSucceed(() => base),
-        )
+        const maybeAfter = yield* Effect.result(readSnapshot(store))
 
-        if (Result.isFailure(result)) {
-          const cause = result.failure
+        const unauthorized =
+          Result.isFailure(result) &&
+          result.failure instanceof SyncRejected &&
+          result.failure.code === 'Unauthorized'
 
-          const unauthorized =
-            cause instanceof SyncRejected && cause.code === 'Unauthorized'
+        const now = yield* Clock.currentTimeMillis
+        const after = Result.isSuccess(maybeAfter) ? maybeAfter.success : {}
 
-          yield* SubscriptionRef.set(ref, {
-            ...after,
-            isSyncing: false,
-            hasSyncedOnce: true,
-            isHalted: after.isHalted || unauthorized,
-            maybeError: Option.some(failureMessage(cause)),
-          })
+        yield* SubscriptionRef.update(ref, value => ({
+          ...value,
+          ...after,
+          isSyncing: false,
+          hasSyncedOnce: true,
+          isHalted: Result.isSuccess(result)
+            ? false
+            : value.isHalted || unauthorized,
+          maybeError: Result.isSuccess(result)
+            ? Option.none()
+            : Option.some(failureMessage(result.failure)),
+        }))
+
+        if (Result.isSuccess(result)) {
+          yield* Ref.set(failures, 0)
+          yield* Ref.set(lastActivity, now)
         } else {
-          yield* SubscriptionRef.set(ref, {
-            ...after,
-            isSyncing: false,
-            hasSyncedOnce: true,
-            isHalted: false,
-            maybeError: Option.none(),
-          })
+          yield* Ref.update(failures, count => count + 1)
         }
-      }).pipe(Effect.catchCause(() => Effect.void))
+      }).pipe(
+        Effect.ignoreCause,
+        Effect.ensuring(
+          SubscriptionRef.update(ref, value => ({
+            ...value,
+            isSyncing: false,
+          })),
+        ),
+      )
 
       const cadence = Effect.gen(function* () {
         while (true) {
@@ -231,31 +282,33 @@ export class Sync extends Context.Service<
 
           const now = yield* Clock.currentTimeMillis
           const sample = yield* Random.next
+          const failureCount = yield* Ref.get(failures)
+          const activeAt = yield* Ref.get(lastActivity)
 
           const delay = syncDelayMs(
             {
-              failures: 0,
+              failures: failureCount,
               visibility: base.isVisible ? 'visible' : 'hidden',
-              lastActivity: now,
+              lastActivity: activeAt,
               now,
             },
             () => sample,
           )
 
-          const woke = yield* Effect.raceFirst(
-            Queue.take(triggers).pipe(Effect.as(true)),
-            Effect.sleep(delay).pipe(Effect.as(false)),
+          // A write, a focus or the cadence delay wakes the next pass; the
+          // pass is the same either way, and the delay starts again after it.
+          yield* Queue.take(triggers).pipe(
+            Effect.timeoutOrElse({
+              duration: delay,
+              orElse: () => Effect.void,
+            }),
           )
 
-          // `woke` says whether a write or a focus asked for the pass; the
-          // pass is the same either way, and the delay starts again after it.
-          void woke
           yield* runPass
         }
-      }).pipe(Effect.catchCause(() => Effect.void))
+      }).pipe(Effect.ignoreCause)
 
-      const scope = yield* Effect.scope
-      yield* Effect.forkIn(cadence, scope)
+      yield* Effect.forkScoped(cadence)
 
       const setOnline = (isOnline: boolean) =>
         SubscriptionRef.update(ref, value => ({ ...value, isOnline })).pipe(
@@ -267,40 +320,12 @@ export class Sync extends Context.Service<
           Effect.andThen(isVisible ? wake : Effect.void),
         )
 
-      if (typeof window !== 'undefined') {
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            const onOnline = () => {
-              Effect.runFork(setOnline(true))
-            }
-
-            const onOffline = () => {
-              Effect.runFork(setOnline(false))
-            }
-
-            const onVisibility = () => {
-              Effect.runFork(setVisible(document.visibilityState !== 'hidden'))
-            }
-
-            const onFocus = () => {
-              Effect.runFork(wake)
-            }
-
-            window.addEventListener('online', onOnline)
-            window.addEventListener('offline', onOffline)
-            document.addEventListener('visibilitychange', onVisibility)
-            window.addEventListener('focus', onFocus)
-
-            return () => {
-              window.removeEventListener('online', onOnline)
-              window.removeEventListener('offline', onOffline)
-              document.removeEventListener('visibilitychange', onVisibility)
-              window.removeEventListener('focus', onFocus)
-            }
-          }),
-          release => Effect.sync(release),
-        )
-      }
+      yield* Effect.forkScoped(
+        Stream.runForEach(signalEvents(connectivity), setOnline),
+      )
+      yield* Effect.forkScoped(
+        Stream.runForEach(signalEvents(visibility), setVisible),
+      )
 
       return {
         snapshot: current,
@@ -367,11 +392,9 @@ export class Sync extends Context.Service<
             const maybeRunning = yield* Ref.get(running)
 
             if (Option.isNone(maybeRunning)) {
-              return yield* Effect.fail(
-                new SyncWriteError({
-                  message: 'حافظه‌ی محلی هنوز آماده نیست',
-                }),
-              )
+              return yield* new SyncWriteError({
+                message: 'حافظه‌ی محلی هنوز آماده نیست',
+              })
             }
 
             const now = yield* Clock.currentTimeMillis
@@ -383,14 +406,14 @@ export class Sync extends Context.Service<
                 new SyncWriteError({ message: failureMessage(cause) }),
             })
 
-            const base = yield* current
+            const read = yield* Effect.result(
+              readSnapshot(maybeRunning.value.store),
+            )
 
-            const next = yield* readSnapshot(
-              maybeRunning.value.store,
-              base,
-            ).pipe(Effect.orElseSucceed(() => base))
-
-            yield* SubscriptionRef.set(ref, next)
+            yield* SubscriptionRef.update(ref, value =>
+              Result.isSuccess(read) ? { ...value, ...read.success } : value,
+            )
+            yield* Ref.set(lastActivity, now)
             yield* wake
 
             return value

@@ -1,5 +1,6 @@
 import { Effect, Option } from 'effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { RadioGroup, RadioGroupEvents } from 'effect/ui/kit'
 import { Story } from 'effect/ui/testing'
 
 import { assert, it } from '@effect/vitest'
@@ -144,7 +145,14 @@ it.effect('switches to the month read and paints its grid', () =>
     scene
       .loaded('mirror', readySnapshot(emptyMirrorSnapshot()))
       .loaded('week', weekPayload(anchor))
-      .click(HtmlLocator.role('button', { name: 'ماه' }))
+      .expect(HtmlLocator.role('radio', { name: 'ماه' }))
+
+    scene
+      .childEmit(
+        RadioGroup,
+        'calendar-view',
+        RadioGroupEvents.Picked({ value: 'month' }),
+      )
       .loaded('month', monthPayload(anchor))
       .expect(
         HtmlLocator.role('list', {
@@ -235,8 +243,6 @@ it.effect('confirms a one-off event delete and issues the scoped commit', () =>
       action: 'delete',
       scope: 'thisOccurrence',
       maybeDraft: Option.none(),
-      maybeUserId: Option.some('u1'),
-      isOnline: true,
     })
 
     story.resolve(
@@ -297,8 +303,6 @@ it.effect('asks for a scope before deleting a recurring occurrence', () =>
       action: 'delete',
       scope: 'thisOccurrence',
       maybeDraft: Option.none(),
-      maybeUserId: Option.some('u1'),
-      isOnline: true,
     })
 
     story.resolve(
@@ -404,7 +408,14 @@ it.effect('renders the grid in the live preference digits', () =>
     scene
       .loaded('mirror', readySnapshot(emptyMirrorSnapshot()))
       .loaded('week', weekPayload(anchor))
-      .click(HtmlLocator.role('button', { name: 'ماه' }))
+      .expect(HtmlLocator.role('radio', { name: 'ماه' }))
+
+    scene
+      .childEmit(
+        RadioGroup,
+        'calendar-view',
+        RadioGroupEvents.Picked({ value: 'month' }),
+      )
       .loaded('month', monthPayload(anchor))
       .expect(
         HtmlLocator.role('list', {

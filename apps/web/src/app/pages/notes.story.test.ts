@@ -232,25 +232,23 @@ describe('NotePage', () => {
       assert.strictEqual(story.model.loadState, 'ready')
       assert.strictEqual(story.model.title, 'خرید دارو')
 
-      story.send(NotePageMessage.UpdatedNoteText({ text: 'متن تازه' }))
-      assert.strictEqual(story.model.draftRevision, 1)
-      assert.strictEqual(story.model.saveRevision, 1)
-      assert.isTrue(
-        story.subscriptions.some(key => key.startsWith('notes-save')),
-      )
-      assert.isTrue(
-        story.subscriptions.some(key => key.startsWith('notes-draft')),
-      )
-
       story
-        .send(NotePageMessage.TickedNoteSave({ revision: 1 }))
-        .expectExact(SaveNote)
+        .send(NotePageMessage.UpdatedNoteText({ text: 'متن تازه' }))
+        .expectExact(SaveDraft, SaveNote)
 
       assert.deepStrictEqual(story.pending[0]?.command.args, {
         noteId: NOTE_ID,
+        text: 'متن تازه',
+        savedText: 'قرص می‌روم و دارو می‌خورم',
+        version: 1,
+        immediate: false,
+      })
+
+      assert.deepStrictEqual(story.pending[1]?.command.args, {
+        noteId: NOTE_ID,
         title: 'خرید دارو',
         text: 'متن تازه',
-        generation: 1,
+        immediate: false,
       })
 
       story
@@ -260,17 +258,11 @@ describe('NotePage', () => {
             noteId: NOTE_ID,
             title: 'خرید دارو',
             text: 'متن تازه',
-            generation: 1,
           }),
         )
-        .send(NotePageMessage.TickedNoteDraft({ revision: 1 }))
-        .expectExact(SaveDraft)
         .resolve(
           SaveDraft,
-          NotePageMessage.CompletedSaveNoteDraft({
-            noteId: NOTE_ID,
-            revision: 1,
-          }),
+          NotePageMessage.CompletedSaveNoteDraft({ noteId: NOTE_ID }),
         )
 
       assert.strictEqual(story.model.savedText, 'متن تازه')
@@ -278,61 +270,133 @@ describe('NotePage', () => {
     }),
   )
 
-  it.effect(
-    'reapplies a crash draft and schedules the save that commits it',
-    () =>
-      Effect.gen(function* () {
-        const story = yield* Story.make(NotePageNoDeps, { noteId: NOTE_ID })
+  it.effect('reapplies a crash draft and commits it at once', () =>
+    Effect.gen(function* () {
+      const story = yield* Story.make(NotePageNoDeps, { noteId: NOTE_ID })
 
-        story
-          .loaded('mirror', snapshotOf())
-          .expectExact(LoadNote)
-          .resolve(
-            LoadNote,
-            NotePageMessage.CompletedLoadNote({
-              noteId: NOTE_ID,
-              maybeNote: Option.some(
-                loadedDetail({
-                  text: 'متن پیش‌نویس',
-                  isDraftApplied: true,
-                }),
-              ),
-            }),
-          )
-
-        assert.strictEqual(story.model.text, 'متن پیش‌نویس')
-        assert.strictEqual(story.model.title, 'خرید دارو')
-        assert.strictEqual(story.model.draftRevision, 1)
-        assert.strictEqual(story.model.saveRevision, 1)
-        assert.isTrue(
-          story.subscriptions.some(key => key.startsWith('notes-save')),
+      story
+        .loaded('mirror', snapshotOf())
+        .expectExact(LoadNote)
+        .resolve(
+          LoadNote,
+          NotePageMessage.CompletedLoadNote({
+            noteId: NOTE_ID,
+            maybeNote: Option.some(
+              loadedDetail({
+                text: 'متن پیش‌نویس',
+                isDraftApplied: true,
+              }),
+            ),
+          }),
         )
+        .expectExact(SaveNote)
 
-        story
-          .send(NotePageMessage.TickedNoteDraft({ revision: 1 }))
-          .expectExact(SaveDraft)
-          .resolve(
-            SaveDraft,
-            NotePageMessage.CompletedSaveNoteDraft({
-              noteId: NOTE_ID,
-              revision: 1,
-            }),
-          )
-      }),
+      assert.strictEqual(story.model.text, 'متن پیش‌نویس')
+      assert.strictEqual(story.model.title, 'خرید دارو')
+
+      assert.deepStrictEqual(story.pending[0]?.command.args, {
+        noteId: NOTE_ID,
+        title: 'خرید دارو',
+        text: 'متن پیش‌نویس',
+        immediate: true,
+      })
+
+      story.resolve(
+        SaveNote,
+        NotePageMessage.CompletedSaveNote({
+          noteId: NOTE_ID,
+          title: 'خرید دارو',
+          text: 'متن پیش‌نویس',
+        }),
+      )
+
+      assert.strictEqual(story.model.savedText, 'متن پیش‌نویس')
+      assert.strictEqual(story.model.saveState, 'saved')
+    }),
   )
 
-  it.effect('ignores a debounce tick from an older revision', () =>
+  it.effect('replaces the pending save when typing continues', () =>
     Effect.gen(function* () {
       const story = yield* openEditor()
 
       story
         .send(NotePageMessage.UpdatedNoteText({ text: 'یک' }))
+        .expectExact(SaveDraft, SaveNote)
         .send(NotePageMessage.UpdatedNoteText({ text: 'دو' }))
+        .expectExact(SaveDraft, SaveNote)
 
-      assert.strictEqual(story.model.saveRevision, 2)
+      assert.deepStrictEqual(
+        story.interrupted.map(command => command.name),
+        ['notes/SaveDraft', 'notes/SaveNote'],
+      )
 
-      story.send(NotePageMessage.TickedNoteSave({ revision: 1 }))
-      assert.strictEqual(story.pending.length, 0)
+      assert.deepStrictEqual(story.pending[1]?.command.args, {
+        noteId: NOTE_ID,
+        title: 'خرید دارو',
+        text: 'دو',
+        immediate: false,
+      })
+
+      story
+        .resolve(
+          SaveDraft,
+          NotePageMessage.CompletedSaveNoteDraft({ noteId: NOTE_ID }),
+        )
+        .resolve(
+          SaveNote,
+          NotePageMessage.CompletedSaveNote({
+            noteId: NOTE_ID,
+            title: 'خرید دارو',
+            text: 'دو',
+          }),
+        )
+    }),
+  )
+
+  it.effect('flushes the pending save at once when the tab hides', () =>
+    Effect.gen(function* () {
+      const story = yield* openEditor()
+
+      story
+        .send(NotePageMessage.UpdatedNoteText({ text: 'متن تازه' }))
+        .expectExact(SaveDraft, SaveNote)
+        .send(NotePageMessage.FlushedNoteOnHide())
+        .expectExact(SaveDraft, SaveNote)
+
+      assert.deepStrictEqual(
+        story.interrupted.map(command => command.name),
+        ['notes/SaveDraft', 'notes/SaveNote'],
+      )
+
+      assert.deepStrictEqual(story.pending[1]?.command.args, {
+        noteId: NOTE_ID,
+        title: 'خرید دارو',
+        text: 'متن تازه',
+        immediate: true,
+      })
+
+      story
+        .resolve(
+          SaveDraft,
+          NotePageMessage.CompletedSaveNoteDraft({ noteId: NOTE_ID }),
+        )
+        .resolve(
+          SaveNote,
+          NotePageMessage.CompletedSaveNote({
+            noteId: NOTE_ID,
+            title: 'خرید دارو',
+            text: 'متن تازه',
+          }),
+        )
+    }),
+  )
+
+  it.effect('subscribes to host visibility and pagehide while editing', () =>
+    Effect.gen(function* () {
+      const story = yield* openEditor()
+
+      assert.include(story.subscriptions, 'effect/ui/html/visibility')
+      assert.include(story.subscriptions, 'notes-pagehide')
     }),
   )
 
@@ -407,6 +471,10 @@ describe('NotesPage Scene', () => {
         .expect(HtmlLocator.role('link', { name: 'خرید دارو' }))
         .toExist()
         .expect(HtmlLocator.role('link', { name: 'ایده‌های هفته' }))
+        .toExist()
+        .expect(HtmlLocator.role('button', { name: 'پین' }))
+        .toExist()
+        .expect(HtmlLocator.role('button', { name: 'آرشیو' }))
         .toExist()
     }),
   )

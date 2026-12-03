@@ -56,8 +56,10 @@ export const AuthFooterLink = <M>(
     readonly linkText: string
   },
 ) =>
-  h.nav
-    .class('text-center text-sm text-base-content/70')
+  // One link is not a landmark: a single-item `<nav>` adds noise for screen
+  // readers, so this stays a paragraph.
+  h.p
+    .class('m-0 text-center text-sm text-base-content/70')
     .children(
       options.text,
       ' ',

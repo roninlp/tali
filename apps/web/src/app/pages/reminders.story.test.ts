@@ -127,13 +127,18 @@ it.effect(
         )
         .resolve(
           SetReminderVisibility,
-          RemindersMessage.FailedSetVisibility({ message: 'ذخیره ناموفق بود' }),
+          RemindersMessage.FailedSetVisibility({
+            reminderId: 'r1',
+            message: 'ذخیره ناموفق بود',
+          }),
         )
 
       assert.deepStrictEqual(
         story.model.maybeActionError,
         Option.some('ذخیره ناموفق بود'),
       )
+
+      assert.deepStrictEqual(story.model.visibilityOverrides, [])
     }),
 )
 

@@ -1,4 +1,7 @@
-import { Effect, Layer, Option } from 'effect'
+import { Effect, Layer, Option, Redacted } from 'effect'
+import { Validation } from 'effect/ui'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Form, FormEvents } from 'effect/ui/kit'
 import { Story } from 'effect/ui/testing'
 
 import { assert, it, layer } from '@effect/vitest'
@@ -9,7 +12,9 @@ import { PreferencesService } from '../data/preferences'
 import type { PushSnapshot } from '../data/push'
 import {
   ChangePassword,
+  DisplayPreferencesValidation,
   EnableNotifications,
+  PasswordValidation,
   SavePreferences,
   SettingsEvents,
   SettingsMessage,
@@ -23,6 +28,23 @@ import {
  *
  * A Story never runs a Command, so no API or browser is touched here.
  */
+
+const errorsOf = (field: Validation.Field<unknown>): ReadonlyArray<string> =>
+  'errors' in field ? field.errors : []
+
+const passwordValue = (value: Redacted.Redacted<string>): string =>
+  Redacted.value(value)
+
+type SettingsStory = Story.Steps<typeof SettingsPageNoDeps>
+
+const currentPassword = (story: SettingsStory) =>
+  PasswordValidation.validate(story.model.passwordForm).fields.currentPassword
+
+const newPassword = (story: SettingsStory) =>
+  PasswordValidation.validate(story.model.passwordForm).fields.newPassword
+
+const confirmPassword = (story: SettingsStory) =>
+  PasswordValidation.validate(story.model.passwordForm).fields.confirmPassword
 
 const preferences: Preferences = {
   userId: 'u1',
@@ -127,10 +149,35 @@ it.effect('rejects an invalid time zone without issuing a command', () =>
       .send(SettingsMessage.SubmittedDisplayPreferences())
       .expectNone()
 
-    assert.deepStrictEqual(
-      story.model.maybeDisplayError,
-      Option.some('منطقه‌ی زمانی معتبر نیست؛ مثل Asia/Tehran وارد کنید.'),
-    )
+    const timeZone = DisplayPreferencesValidation.validate(
+      story.model.displayForm,
+    ).fields.timeZone
+
+    assert.deepStrictEqual(errorsOf(timeZone), [
+      'منطقه‌ی زمانی معتبر نیست؛ مثل Asia/Tehran وارد کنید.',
+    ])
+    assert.deepStrictEqual(story.model.maybeDisplayError, Option.none())
+  }),
+)
+
+it.effect('draws the time zone error on its field', () =>
+  Effect.gen(function* () {
+    const scene = yield* HtmlScene.make(SettingsPageNoDeps, {
+      themeChoice: 'tali',
+      mode: 'light',
+    })
+
+    scene.loaded('preferences', preferences).loaded('push', pushSnapshot)
+
+    scene
+      .type(HtmlLocator.label('منطقه‌ی زمانی (IANA)'), 'Mars/Olympus')
+      .childEmit(
+        Form,
+        'settings-display',
+        FormEvents.Submitted({ fields: {}, entries: [] }),
+      )
+      .expect(HtmlLocator.role('alert'))
+      .toHaveText('منطقه‌ی زمانی معتبر نیست؛ مثل Asia/Tehran وارد کنید.')
   }),
 )
 
@@ -142,33 +189,48 @@ it.effect('validates the password form before deriving a key', () =>
 
     story.send(SettingsMessage.SubmittedPassword()).expectNone()
 
-    assert.deepStrictEqual(
-      story.model.maybePasswordError,
-      Option.some('گذرواژه‌ی فعلی را وارد کنید.'),
-    )
+    assert.deepStrictEqual(errorsOf(currentPassword(story)), [
+      'گذرواژه‌ی فعلی را وارد کنید.',
+    ])
 
     story
-      .send(SettingsMessage.UpdatedCurrentPassword({ value: 'current-pass-1' }))
-      .send(SettingsMessage.UpdatedNewPassword({ value: 'short' }))
-      .send(SettingsMessage.UpdatedConfirmPassword({ value: 'short' }))
+      .send(
+        SettingsMessage.UpdatedCurrentPassword({
+          value: Redacted.make('current-pass-1'),
+        }),
+      )
+      .send(
+        SettingsMessage.UpdatedNewPassword({ value: Redacted.make('short') }),
+      )
+      .send(
+        SettingsMessage.UpdatedConfirmPassword({
+          value: Redacted.make('short'),
+        }),
+      )
       .send(SettingsMessage.SubmittedPassword())
       .expectNone()
 
-    assert.deepStrictEqual(
-      story.model.maybePasswordError,
-      Option.some('گذرواژه باید حداقل ۱۲ نویسه باشد.'),
-    )
+    assert.deepStrictEqual(errorsOf(newPassword(story)), [
+      'گذرواژه باید حداقل ۱۲ نویسه باشد.',
+    ])
 
     story
-      .send(SettingsMessage.UpdatedNewPassword({ value: 'new-password-1' }))
-      .send(SettingsMessage.UpdatedConfirmPassword({ value: 'other-pass-1' }))
+      .send(
+        SettingsMessage.UpdatedNewPassword({
+          value: Redacted.make('new-password-1'),
+        }),
+      )
+      .send(
+        SettingsMessage.UpdatedConfirmPassword({
+          value: Redacted.make('other-pass-1'),
+        }),
+      )
       .send(SettingsMessage.SubmittedPassword())
       .expectNone()
 
-    assert.deepStrictEqual(
-      story.model.maybePasswordError,
-      Option.some('گذرواژه‌ی تازه و تکرار آن یکسان نیست.'),
-    )
+    assert.deepStrictEqual(errorsOf(confirmPassword(story)), [
+      'گذرواژه‌ی تازه و تکرار آن یکسان نیست.',
+    ])
   }),
 )
 
@@ -179,9 +241,21 @@ it.effect('submits a valid password and reports failure to the root', () =>
     story.loaded('push', pushSnapshot)
 
     story
-      .send(SettingsMessage.UpdatedCurrentPassword({ value: 'current-pass-1' }))
-      .send(SettingsMessage.UpdatedNewPassword({ value: 'new-password-1' }))
-      .send(SettingsMessage.UpdatedConfirmPassword({ value: 'new-password-1' }))
+      .send(
+        SettingsMessage.UpdatedCurrentPassword({
+          value: Redacted.make('current-pass-1'),
+        }),
+      )
+      .send(
+        SettingsMessage.UpdatedNewPassword({
+          value: Redacted.make('new-password-1'),
+        }),
+      )
+      .send(
+        SettingsMessage.UpdatedConfirmPassword({
+          value: Redacted.make('new-password-1'),
+        }),
+      )
       .send(SettingsMessage.SubmittedPassword())
       .expectExact(ChangePassword)
 
@@ -219,17 +293,38 @@ it.effect('clears the password fields after a successful change', () =>
     story.loaded('push', pushSnapshot)
 
     story
-      .send(SettingsMessage.UpdatedCurrentPassword({ value: 'current-pass-1' }))
-      .send(SettingsMessage.UpdatedNewPassword({ value: 'new-password-1' }))
-      .send(SettingsMessage.UpdatedConfirmPassword({ value: 'new-password-1' }))
+      .send(
+        SettingsMessage.UpdatedCurrentPassword({
+          value: Redacted.make('current-pass-1'),
+        }),
+      )
+      .send(
+        SettingsMessage.UpdatedNewPassword({
+          value: Redacted.make('new-password-1'),
+        }),
+      )
+      .send(
+        SettingsMessage.UpdatedConfirmPassword({
+          value: Redacted.make('new-password-1'),
+        }),
+      )
       .send(SettingsMessage.SubmittedPassword())
       .expectExact(ChangePassword)
       .resolve(ChangePassword, SettingsMessage.SucceededChangePassword())
       .emitted(SettingsEvents.SavedPassword())
 
-    assert.strictEqual(story.model.currentPassword, '')
-    assert.strictEqual(story.model.newPassword, '')
-    assert.strictEqual(story.model.confirmPassword, '')
+    assert.strictEqual(
+      passwordValue(story.model.passwordForm.values.currentPassword),
+      '',
+    )
+    assert.strictEqual(
+      passwordValue(story.model.passwordForm.values.newPassword),
+      '',
+    )
+    assert.strictEqual(
+      passwordValue(story.model.passwordForm.values.confirmPassword),
+      '',
+    )
     assert.strictEqual(story.model.hasChangedPassword, true)
   }),
 )

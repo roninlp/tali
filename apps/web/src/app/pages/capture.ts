@@ -1,8 +1,21 @@
-import { Effect, Option, Schema, Struct } from 'effect'
+import { Effect, Match, Option, Schema, Stream, Struct } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component, Head, Query, UiSchema } from 'effect/ui'
+import {
+  Command,
+  Component,
+  Head,
+  Query,
+  Subscription,
+  UiSchema,
+} from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { Field, NumberField } from 'effect/ui/kit'
+import {
+  Collapsible,
+  Field,
+  NumberField,
+  RadioGroup,
+  ToggleGroup,
+} from 'effect/ui/kit'
 
 import {
   Capture,
@@ -40,7 +53,8 @@ import { instantPartsOf } from '../../lib/capture-instant'
 import { MirrorQuery, type SyncSnapshot } from '../data/sync'
 import { AppRoute } from '../routes'
 import { actionButton } from '../ui/button'
-import { InlineAlert } from '../ui/feedback'
+import { ConfirmDialog } from '../ui/confirm'
+import { EmptyState, InlineAlert } from '../ui/feedback'
 import { textField } from '../ui/field'
 import { PageHeader } from '../ui/page'
 import {
@@ -60,7 +74,6 @@ import {
   pickerTitle,
   setHabitFrequency,
   setReminderRepeat,
-  toggleWeekday,
   updateNumberField,
 } from './capture-model'
 
@@ -108,6 +121,7 @@ export class CaptureHistoryQuery extends Query.Service<CaptureHistoryQuery>()(
 
 export const CaptureMessage = UiSchema.TaggedEnum({
   UpdatedText: { value: Schema.String },
+  CachedDraft: { text: Schema.String },
   SubmittedDissect: {},
   ClickedRetryDissect: {},
   CompletedDissect: { capture: Capture },
@@ -134,10 +148,10 @@ export const CaptureMessage = UiSchema.TaggedEnum({
     index: Schema.Int,
     kind: Schema.Literals(['once', 'daily', 'weekly', 'interval']),
   },
-  ToggledWeekday: {
+  ToggledWeekdays: {
     index: Schema.Int,
     kind: Schema.Literals(['habit', 'reminder']),
-    day: Schema.Int,
+    days: Schema.Array(Schema.Int),
   },
   ChangedNumberField: {
     index: Schema.Int,
@@ -148,6 +162,8 @@ export const CaptureMessage = UiSchema.TaggedEnum({
   ClickedToggleHistory: { captureId: Schema.String },
   ClickedRetryHistory: { captureId: Schema.String },
   ClickedDeleteHistory: { captureId: Schema.String },
+  RequestedCloseDelete: {},
+  ConfirmedDeleteHistory: {},
   CompletedDeleteHistory: { captureId: Schema.String },
   FailedDeleteHistory: { message: Schema.String },
   RequestedOpenPicker: {
@@ -160,7 +176,6 @@ export const CaptureMessage = UiSchema.TaggedEnum({
   },
   RequestedClosePicker: {},
   PickedPickerValue: { value: Schema.String },
-  IgnoredInput: {},
 })
 
 export type CaptureMessage = typeof CaptureMessage.Type
@@ -274,12 +289,11 @@ const CaptureModel = Schema.Struct({
   phase: CapturePhase,
   cards: Schema.Array(CaptureCard),
   maybeCaptureId: Schema.Option(Schema.String),
-  maybeCapture: Schema.Option(Capture),
   maybeResult: Schema.Option(CaptureCommitResult),
   maybeError: Schema.Option(Schema.String),
-  maybeRetryAfter: Schema.Option(Schema.Int),
   maybePicker: Schema.Option(CapturePicker),
   maybeHistoryError: Schema.Option(Schema.String),
+  maybeDeleteTarget: Schema.Option(Schema.String),
   expandedHistoryId: Schema.Option(Schema.String),
 })
 
@@ -302,7 +316,6 @@ const PARTIAL_COMMIT_MESSAGE =
 const withError = (model: CaptureModel, message: string): CaptureModel => ({
   ...model,
   maybeError: Option.some(message),
-  maybeRetryAfter: Option.none(),
 })
 
 const updateCard = (
@@ -325,10 +338,8 @@ const freshComposer = (model: CaptureModel, text: string): CaptureModel => ({
   phase: 'idle',
   cards: [],
   maybeCaptureId: Option.none(),
-  maybeCapture: Option.none(),
   maybeResult: Option.none(),
   maybeError: Option.none(),
-  maybeRetryAfter: Option.none(),
   maybePicker: Option.none(),
 })
 
@@ -401,53 +412,66 @@ const createdSummary = (
   return `${parts.join('، ')} ساخته شد.`
 }
 
+const NOTICE_CLASS =
+  'm-0 rounded-2xl border border-base-300 bg-base-200/60 px-4 py-3 text-[0.82rem] leading-6 text-base-content/70'
+
+/** Static guidance: no live region, so re-rendering it is silent. */
+const guidanceNotice = <M>(h: Html.H<M>, text: string) =>
+  h.p.class(NOTICE_CLASS).children(text)
+
+/** An outcome that follows a press: a polite live region announces it. */
 const infoNotice = <M>(h: Html.H<M>, text: string) =>
-  h.p
-    .attr('role', 'status')
-    .class(
-      'm-0 rounded-2xl border border-base-300 bg-base-200/60 px-4 py-3 text-[0.82rem] leading-6 text-base-content/70',
-    )
-    .children(text)
+  h.p.attr('role', 'status').class(NOTICE_CLASS).children(text)
 
 const fieldLabel = <M>(h: Html.H<M>, text: string) =>
   h.span.class('text-[0.72rem] font-medium text-base-content/70').children(text)
 
-const choiceField = <M>(
-  h: Html.H<M>,
+const SEGMENTED_OPTION_CLASS =
+  'segmented-option aria-checked:bg-base-100 aria-checked:font-semibold aria-checked:text-base-content aria-checked:shadow-panel'
+
+const choiceField = (
+  h: Html.H<CaptureMessage>,
   config: Readonly<{
+    key: string
     label: string
     value: string
     options: ReadonlyArray<{
       readonly value: string
       readonly label: string
     }>
-    onChange: (value: string) => M
+    onChange: (value: string) => CaptureMessage
   }>,
 ) =>
-  h.div.class('grid min-w-0 gap-1').children(
-    fieldLabel(h, config.label),
-    h.div
-      .attr('role', 'group')
-      .attr('aria-label', config.label)
-      .class('flex flex-wrap gap-1.5')
-      .children(
-        config.options.map(option =>
-          h.button
-            .key(option.value)
-            .attr('type', 'button')
-            .attr('aria-label', option.label)
-            .attr(
-              'aria-pressed',
-              config.value === option.value ? 'true' : 'false',
-            )
-            .on('click', config.onChange(option.value))
-            .class(
-              'min-h-8 rounded-full border border-base-300 bg-base-100 px-3 text-[0.76rem] text-base-content/70 transition-colors hover:border-base-content/20 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:font-semibold aria-pressed:text-primary',
-            )
-            .children(option.label),
-        ),
+  Field(h, {
+    key: config.key,
+    view: field =>
+      field.root(h.div.class('grid min-w-0 gap-1')).children(
+        field.legend(fieldLabel(h, config.label)),
+        RadioGroup(h, {
+          props: { value: config.value, items: config.options },
+          onEmit: {
+            Picked: ({ value }) => config.onChange(value),
+          },
+          view: group =>
+            field
+              .group(
+                group.root(h.div.class('segmented max-w-full overflow-x-auto')),
+              )
+              .children(
+                config.options.map(option =>
+                  group
+                    .radio({
+                      element: field.member(
+                        h.button.class(SEGMENTED_OPTION_CLASS),
+                      ),
+                      value: option.value,
+                    })
+                    .children(option.label),
+                ),
+              ),
+        }),
       ),
-  )
+  })
 
 const numberStepper = <M>(
   h: Html.H<M>,
@@ -459,7 +483,6 @@ const numberStepper = <M>(
     max: number
     digits: Digits
     onChange: (value: number) => M
-    onIgnored: M
   }>,
 ) =>
   NumberField(h, {
@@ -468,32 +491,41 @@ const numberStepper = <M>(
       value: config.value,
       min: config.min,
       max: config.max,
+      locale: config.digits === 'persian' ? 'fa-IR' : 'en-US',
+      format: { useGrouping: false },
     },
     onEmit: {
       Updated: ({ value }) =>
-        value === null ? config.onIgnored : config.onChange(value),
-      Committed: () => config.onIgnored,
+        value === null ? undefined : config.onChange(value),
+      Committed: () => undefined,
     },
     view: numberField =>
       numberField.root(h.div.class('grid min-w-0 gap-1')).children(
         fieldLabel(h, config.label),
-        h.div
-          .attr('role', 'group')
-          .attr('aria-label', config.label)
-          .class('flex items-center gap-2')
+        numberField
+          .group(
+            h.div
+              .attr('aria-label', config.label)
+              .class('flex items-center gap-2'),
+          )
           .children(
             numberField
               .decrement({
-                element: h.button.class('btn btn-outline btn-sm btn-square'),
+                element: h.button
+                  .attr('aria-label', 'کاهش')
+                  .class('btn btn-outline btn-sm btn-square'),
               })
               .children('−'),
-            h.output
-              .attr('aria-live', 'polite')
-              .class('min-w-8 text-center text-[0.95rem] font-semibold')
-              .children(localizeDigits(config.value, config.digits)),
+            numberField.input(
+              h.input
+                .attr('aria-label', config.label)
+                .class('field-input w-12 text-center tabular-nums'),
+            ),
             numberField
               .increment({
-                element: h.button.class('btn btn-outline btn-sm btn-square'),
+                element: h.button
+                  .attr('aria-label', 'افزایش')
+                  .class('btn btn-outline btn-sm btn-square'),
               })
               .children('+'),
           ),
@@ -505,27 +537,45 @@ const weekdayToggles = (
   days: ReadonlyArray<number>,
   kind: 'habit' | 'reminder',
   index: number,
+  keyScope: string,
 ) =>
-  h.div
-    .attr('role', 'group')
-    .attr('aria-label', 'روزهای هفته')
-    .class('flex flex-wrap gap-1.5')
-    .children(
-      WEEKDAYS.map(weekday =>
-        h.button
-          .key(String(weekday.day))
-          .attr('type', 'button')
-          .attr('aria-pressed', days.includes(weekday.day) ? 'true' : 'false')
-          .on(
-            'click',
-            CaptureMessage.ToggledWeekday({ index, kind, day: weekday.day }),
-          )
-          .class(
-            'min-h-9 rounded-full border border-base-300 bg-base-100 px-3 text-[0.76rem] text-base-content/70 transition-colors aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:font-semibold aria-pressed:text-primary',
-          )
-          .children(weekday.label),
-      ),
-    )
+  ToggleGroup(h, {
+    key: `${keyScope}-weekdays-${kind}-${index}`,
+    props: {
+      value: days.map(day => String(day)),
+      items: WEEKDAYS.map(weekday => ({ value: String(weekday.day) })),
+      multiple: true,
+    },
+    onEmit: {
+      Toggled: ({ value }) =>
+        CaptureMessage.ToggledWeekdays({
+          index,
+          kind,
+          days: value.map(day => Number(day)),
+        }),
+    },
+    view: group =>
+      group
+        .root(
+          h.div
+            .attr('aria-label', 'روزهای هفته')
+            .class('flex flex-wrap gap-1.5'),
+        )
+        .children(
+          WEEKDAYS.map(weekday =>
+            group
+              .item({
+                element: h.button
+                  .attr('aria-label', weekday.label)
+                  .class(
+                    'min-h-9 rounded-full border border-base-300 bg-base-100 px-3 text-[0.76rem] text-base-content/70 transition-colors aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:font-semibold aria-pressed:text-primary',
+                  ),
+                value: String(weekday.day),
+              })
+              .children(weekday.label),
+          ),
+        ),
+  })
 
 const openPicker = (
   kind: CapturePickerKind,
@@ -681,6 +731,7 @@ const habitStructural = (
   card: CaptureCard,
   index: number,
   digits: Digits,
+  keyScope: string,
 ) => {
   if (!isHabitCaptureDraft(card.draft)) return undefined
   const draft = card.draft
@@ -689,6 +740,7 @@ const habitStructural = (
 
   return h.div.class('grid gap-2').children(
     choiceField(h, {
+      key: `${keyScope}-habit-frequency-${index}`,
       label: 'تکرار',
       value: kind,
       options: [
@@ -703,11 +755,11 @@ const habitStructural = (
         }),
     }),
     frequency !== undefined && isWeekdaysHabitFrequency(frequency)
-      ? weekdayToggles(h, frequency.days, 'habit', index)
+      ? weekdayToggles(h, frequency.days, 'habit', index, keyScope)
       : undefined,
     frequency !== undefined && isWeeklyHabitFrequency(frequency)
       ? numberStepper(h, {
-          key: `habit-times-${index}`,
+          key: `${keyScope}-habit-times-${index}`,
           label: 'بار در هفته',
           value: frequency.times,
           min: 1,
@@ -719,7 +771,6 @@ const habitStructural = (
               field: 'times',
               value,
             }),
-          onIgnored: CaptureMessage.IgnoredInput(),
         })
       : undefined,
     pickerField(h, {
@@ -744,6 +795,7 @@ const reminderStructural = (
   index: number,
   digits: Digits,
   timeZone: string,
+  keyScope: string,
 ) => {
   if (!isReminderCaptureDraft(card.draft)) return undefined
   const draft = card.draft
@@ -768,6 +820,7 @@ const reminderStructural = (
 
   return h.div.class('grid gap-2').children(
     choiceField(h, {
+      key: `${keyScope}-reminder-repeat-${index}`,
       label: 'تکرار',
       value: kind,
       options: [
@@ -795,11 +848,11 @@ const reminderStructural = (
         })
       : undefined,
     repeat !== undefined && isWeeklyReminderRepeat(repeat)
-      ? weekdayToggles(h, repeat.days, 'reminder', index)
+      ? weekdayToggles(h, repeat.days, 'reminder', index, keyScope)
       : undefined,
     repeat !== undefined && isIntervalReminderRepeat(repeat)
       ? numberStepper(h, {
-          key: `reminder-hours-${index}`,
+          key: `${keyScope}-reminder-hours-${index}`,
           label: 'هر چند ساعت',
           value: repeat.hours,
           min: 1,
@@ -811,7 +864,6 @@ const reminderStructural = (
               field: 'hours',
               value,
             }),
-          onIgnored: CaptureMessage.IgnoredInput(),
         })
       : undefined,
     kind === 'once'
@@ -854,25 +906,22 @@ const structuralView = (
   index: number,
   digits: Digits,
   timeZone: string,
-) => {
-  if (isTaskCaptureDraft(card.draft)) {
-    return taskStructural(h, card, index, timeZone)
-  }
-
-  if (isEventCaptureDraft(card.draft)) {
-    return eventStructural(h, card, index, timeZone)
-  }
-
-  if (isHabitCaptureDraft(card.draft)) {
-    return habitStructural(h, card, index, digits)
-  }
-
-  if (isReminderCaptureDraft(card.draft)) {
-    return reminderStructural(h, card, index, digits, timeZone)
-  }
-
-  return undefined
-}
+) =>
+  Match.value(card.draft).pipe(
+    Match.when(isTaskCaptureDraft, () =>
+      taskStructural(h, card, index, timeZone),
+    ),
+    Match.when(isEventCaptureDraft, () =>
+      eventStructural(h, card, index, timeZone),
+    ),
+    Match.when(isHabitCaptureDraft, () =>
+      habitStructural(h, card, index, digits, 'card'),
+    ),
+    Match.when(isReminderCaptureDraft, () =>
+      reminderStructural(h, card, index, digits, timeZone, 'card'),
+    ),
+    Match.orElse(() => undefined),
+  )
 
 const instantAnswerPicker = (
   h: Html.H<CaptureMessage>,
@@ -1007,7 +1056,10 @@ const needsInputView = (
           return h.div
             .key(`missing-${entry.field}`)
             .class('grid gap-1')
-            .children(question, habitStructural(h, card, index, digits))
+            .children(
+              question,
+              habitStructural(h, card, index, digits, 'missing'),
+            )
         }
 
         if (entry.shape === 'repeat' && isReminderCaptureDraft(card.draft)) {
@@ -1016,7 +1068,7 @@ const needsInputView = (
             .class('grid gap-1')
             .children(
               question,
-              reminderStructural(h, card, index, digits, timeZone),
+              reminderStructural(h, card, index, digits, timeZone, 'missing'),
             )
         }
 
@@ -1267,7 +1319,7 @@ const composerView = (
       ),
       isOnline
         ? undefined
-        : infoNotice(
+        : guidanceNotice(
             h,
             'کپچر به اینترنت نیاز دارد. متن تو در همین دستگاه می‌ماند؛ آنلاین شو و دوباره تلاش کن.',
           ),
@@ -1338,7 +1390,7 @@ const resultView = (
           .children(createdSummary(result.created, digits)),
         result.failure === null
           ? undefined
-          : infoNotice(
+          : guidanceNotice(
               h,
               'بخشی از کارت‌ها ساخته نشد. با تلاش دوباره، بقیه بدون تکرار ساخته می‌شوند.',
             ),
@@ -1378,60 +1430,69 @@ const historyRow = (
 ) => {
   const isExpanded = Option.contains(expandedId, capture.id)
 
-  return h.li
-    .key(capture.id)
-    .class('grid min-w-0 gap-2 border-b border-base-200 py-3 last:border-0')
-    .children(
-      h.div.class('flex min-w-0 items-center gap-2').children(
-        h.button
-          .attr('type', 'button')
-          .attr('aria-expanded', isExpanded ? 'true' : 'false')
-          .class(
-            'flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden text-start',
-          )
-          .on(
-            'click',
-            CaptureMessage.ClickedToggleHistory({ captureId: capture.id }),
-          )
-          .children(
-            h.span
-              .class(
-                'line-clamp-2 min-w-0 flex-1 text-[0.82rem] leading-6 break-words',
+  return Collapsible(h, {
+    key: `history-${capture.id}`,
+    props: { open: isExpanded },
+    onEmit: {
+      Toggled: () =>
+        CaptureMessage.ClickedToggleHistory({ captureId: capture.id }),
+      Settled: () => undefined,
+    },
+    view: collapsible =>
+      collapsible
+        .root(
+          h.li
+            .key(capture.id)
+            .class(
+              'grid min-w-0 gap-2 border-b border-base-200 py-3 last:border-0',
+            ),
+        )
+        .children(
+          h.div.class('flex min-w-0 items-center gap-2').children(
+            collapsible
+              .trigger(
+                h.button.class(
+                  'flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden text-start',
+                ),
               )
-              .children(capture.text),
-            h.span
-              .class('badge badge-ghost badge-sm shrink-0 text-[0.66rem]')
-              .children(STATUS_LABELS[capture.status]),
+              .children(
+                h.span
+                  .class(
+                    'line-clamp-2 min-w-0 flex-1 text-[0.82rem] leading-6 break-words',
+                  )
+                  .children(capture.text),
+                h.span
+                  .class('badge badge-ghost badge-sm shrink-0 text-[0.66rem]')
+                  .children(STATUS_LABELS[capture.status]),
+              ),
+            capture.status === 'failed'
+              ? h.div.class('flex shrink-0 items-center gap-1').children(
+                  actionButton(h, {
+                    variant: 'ghost',
+                    size: 'xs',
+                    square: true,
+                    ariaLabel: 'تلاش دوباره',
+                    title: 'تلاش دوباره',
+                    onClick: CaptureMessage.ClickedRetryHistory({
+                      captureId: capture.id,
+                    }),
+                  }).children(retryIcon(h, 'size-4')),
+                  actionButton(h, {
+                    variant: 'ghost',
+                    size: 'xs',
+                    square: true,
+                    ariaLabel: 'حذف',
+                    title: 'حذف',
+                    onClick: CaptureMessage.ClickedDeleteHistory({
+                      captureId: capture.id,
+                    }),
+                  }).children(trashIcon(h, 'size-4')),
+                )
+              : undefined,
           ),
-        capture.status === 'failed'
-          ? h.div.class('flex shrink-0 items-center gap-1').children(
-              actionButton(h, {
-                variant: 'ghost',
-                size: 'xs',
-                square: true,
-                ariaLabel: 'تلاش دوباره',
-                title: 'تلاش دوباره',
-                onClick: CaptureMessage.ClickedRetryHistory({
-                  captureId: capture.id,
-                }),
-              }).children(retryIcon(h, 'size-4')),
-              actionButton(h, {
-                variant: 'ghost',
-                size: 'xs',
-                square: true,
-                ariaLabel: 'حذف',
-                title: 'حذف',
-                onClick: CaptureMessage.ClickedDeleteHistory({
-                  captureId: capture.id,
-                }),
-              }).children(trashIcon(h, 'size-4')),
-            )
-          : undefined,
-      ),
-      isExpanded
-        ? h.div
-            .class('grid gap-2')
-            .children(
+          collapsible
+            .panel(h.div.class('grid gap-2'))
+            ?.children(
               capture.status === 'failed' && capture.error !== null
                 ? InlineAlert(h, capture.error ?? undefined)
                 : undefined,
@@ -1455,9 +1516,9 @@ const historyRow = (
                           .children(row.title),
                       ),
                     ),
-            )
-        : undefined,
-    )
+            ),
+        ),
+  })
 }
 
 const historyView = (
@@ -1475,9 +1536,7 @@ const historyView = (
       onFailure: error => InlineAlert(h, String(error)),
       onSuccess: ({ value }) =>
         value.length === 0
-          ? h.p
-              .class('m-0 text-[0.78rem] leading-6 text-base-content/70')
-              .children('هنوز کپچری ثبت نشده است.')
+          ? EmptyState(h, 'هنوز کپچری ثبت نشده است.')
           : h.ul
               .class('m-0 min-w-0 list-none p-0')
               .children(
@@ -1513,6 +1572,23 @@ const pickerDialog = (
           RequestedClose: () => CaptureMessage.RequestedClosePicker(),
         },
       }),
+  })
+
+const deleteConfirm = (h: Html.H<CaptureMessage>, model: CaptureModel) =>
+  ConfirmDialog(h, {
+    key: 'capture-delete-confirm',
+    props: {
+      open: Option.isSome(model.maybeDeleteTarget),
+      title: 'حذف کپچر',
+      body: 'این کپچر و پیشنهادهایش حذف می‌شود.',
+      confirmLabel: 'حذف',
+      cancelLabel: 'انصراف',
+      danger: true,
+    },
+    onEmit: {
+      Confirmed: () => CaptureMessage.ConfirmedDeleteHistory(),
+      Cancelled: () => CaptureMessage.RequestedCloseDelete(),
+    },
   })
 
 const retryIcon = <M>(h: Html.H<M>, className: string) =>
@@ -1573,6 +1649,7 @@ const captureView = (
       model.phase === 'result' ? resultView(h, model, digits) : undefined,
       historyView(h, model, history),
       pickerDialog(h, model, today),
+      deleteConfirm(h, model),
     )
 
 // ── Component ─────────────────────────────────────────────────────────────
@@ -1594,12 +1671,11 @@ export const CapturePageNoDeps = CapturePageDef.make({
     phase: 'idle',
     cards: [],
     maybeCaptureId: Option.none(),
-    maybeCapture: Option.none(),
     maybeResult: Option.none(),
     maybeError: Option.none(),
-    maybeRetryAfter: Option.none(),
     maybePicker: Option.none(),
     maybeHistoryError: Option.none(),
+    maybeDeleteTarget: Option.none(),
     expandedHistoryId: Option.none(),
   }),
 
@@ -1609,7 +1685,12 @@ export const CapturePageNoDeps = CapturePageDef.make({
         ...$.model,
         text: value,
         maybeError: Option.none(),
-      }).run(CacheCaptureText.make({ userId: $.props.userId, text: value })),
+      }),
+
+    // The keyed subscription below waits for a pause in typing; clearing the
+    // composer and committing still write `''` immediately.
+    CachedDraft: ($, { text }) =>
+      $.run(CacheCaptureText.make({ userId: $.props.userId, text })),
 
     SubmittedDissect: $ => {
       if ($.model.phase === 'dissecting' || $.model.phase === 'committing') {
@@ -1628,7 +1709,6 @@ export const CapturePageNoDeps = CapturePageDef.make({
         ...$.model,
         phase: 'dissecting',
         maybeError: Option.none(),
-        maybeRetryAfter: Option.none(),
         maybeResult: Option.none(),
       }).run(DissectCapture.make({ text: $.model.text }))
     },
@@ -1650,7 +1730,6 @@ export const CapturePageNoDeps = CapturePageDef.make({
         ...$.model,
         phase: 'dissecting',
         maybeError: Option.none(),
-        maybeRetryAfter: Option.none(),
         maybeResult: Option.none(),
       }).run(DissectCapture.make({ text: $.model.text }))
     },
@@ -1660,9 +1739,7 @@ export const CapturePageNoDeps = CapturePageDef.make({
         return $.set({
           ...$.model,
           phase: 'idle',
-          maybeCapture: Option.some(capture),
           maybeError: Option.some(capture.error ?? MODEL_FAILURE_FALLBACK),
-          maybeRetryAfter: Option.none(),
         })
       }
 
@@ -1678,9 +1755,7 @@ export const CapturePageNoDeps = CapturePageDef.make({
         phase: 'review',
         cards,
         maybeCaptureId: Option.some(capture.id),
-        maybeCapture: Option.some(capture),
         maybeError: Option.none(),
-        maybeRetryAfter: Option.none(),
       })
     },
 
@@ -1688,8 +1763,13 @@ export const CapturePageNoDeps = CapturePageDef.make({
       $.set({
         ...$.model,
         phase: 'idle',
-        maybeError: Option.some(message),
-        maybeRetryAfter,
+        maybeError: Option.some(
+          Option.match(maybeRetryAfter, {
+            onNone: () => message,
+            onSome: seconds =>
+              `${message} تلاش دوباره پس از ${localizeDigits(seconds, digitsOf($.props))} ثانیه.`,
+          }),
+        ),
       }),
 
     SubmittedCommit: $ => {
@@ -1722,7 +1802,6 @@ export const CapturePageNoDeps = CapturePageDef.make({
         ...$.model,
         phase: 'committing',
         maybeError: Option.none(),
-        maybeRetryAfter: Option.none(),
       }).run(
         CommitCapture.make({
           captureId: maybeCaptureId.value,
@@ -1761,7 +1840,6 @@ export const CapturePageNoDeps = CapturePageDef.make({
         ...$.model,
         phase: 'committing',
         maybeError: Option.none(),
-        maybeRetryAfter: Option.none(),
       }).run(
         CommitCapture.make({
           captureId: maybeCaptureId.value,
@@ -1775,7 +1853,6 @@ export const CapturePageNoDeps = CapturePageDef.make({
         ...$.model,
         phase: 'result',
         maybeResult: Option.some(result),
-        maybeCapture: Option.some(result.capture),
         maybeError:
           result.failure === null
             ? Option.none()
@@ -1839,10 +1916,15 @@ export const CapturePageNoDeps = CapturePageDef.make({
         })),
       ),
 
-    ToggledWeekday: ($, { index, kind, day }) =>
+    ToggledWeekdays: ($, { index, kind, days }) =>
       $.set(
         updateCard($.model, index, card => {
+          // A weekdays frequency keeps at least one day: pressing the last
+          // pressed chip changes nothing.
+          if (days.length === 0) return card
+
           const draft = card.draft
+          const ordered = [...days].sort((left, right) => left - right)
 
           if (kind === 'habit' && isHabitCaptureDraft(draft)) {
             const current = draft.frequency
@@ -1854,9 +1936,7 @@ export const CapturePageNoDeps = CapturePageDef.make({
             return {
               ...card,
               draft: Struct.assign(draft, {
-                frequency: weekdaysHabitFrequency(
-                  toggleWeekday(current.days, day),
-                ),
+                frequency: weekdaysHabitFrequency(ordered),
               }),
             }
           }
@@ -1871,10 +1951,7 @@ export const CapturePageNoDeps = CapturePageDef.make({
             return {
               ...card,
               draft: Struct.assign(draft, {
-                repeat: weeklyReminderRepeat(
-                  toggleWeekday(current.days, day),
-                  current.time,
-                ),
+                repeat: weeklyReminderRepeat(ordered, current.time),
               }),
             }
           }
@@ -1935,19 +2012,37 @@ export const CapturePageNoDeps = CapturePageDef.make({
     },
 
     ClickedDeleteHistory: ($, { captureId }) =>
-      $.run(DeleteCapture.make({ captureId })),
+      $.evolve({ maybeDeleteTarget: Option.some(captureId) }),
+
+    RequestedCloseDelete: $ => $.evolve({ maybeDeleteTarget: Option.none() }),
+
+    ConfirmedDeleteHistory: $ => {
+      const maybeTarget = $.model.maybeDeleteTarget
+
+      if (Option.isNone(maybeTarget)) return $.model
+
+      return $.set({
+        ...$.model,
+        maybeDeleteTarget: Option.none(),
+      }).run(DeleteCapture.make({ captureId: maybeTarget.value }))
+    },
 
     CompletedDeleteHistory: ($, { captureId }) =>
       $.set({
         ...$.model,
         maybeHistoryError: Option.none(),
+        maybeDeleteTarget: Option.none(),
         expandedHistoryId: Option.contains($.model.expandedHistoryId, captureId)
           ? Option.none()
           : $.model.expandedHistoryId,
       }),
 
     FailedDeleteHistory: ($, { message }) =>
-      $.set({ ...$.model, maybeHistoryError: Option.some(message) }),
+      $.set({
+        ...$.model,
+        maybeHistoryError: Option.some(message),
+        maybeDeleteTarget: Option.none(),
+      }),
 
     RequestedOpenPicker: ($, picker) =>
       $.evolve({ maybePicker: Option.some(picker) }),
@@ -1986,49 +2081,32 @@ export const CapturePageNoDeps = CapturePageDef.make({
         maybePicker: Option.none(),
       })
     },
-
-    IgnoredInput: $ => $.model,
   },
 
   head: () => [Head.title('کپچر | تالی')],
 
-  view: (h, model) => {
-    const digits = digitsOf(h.props)
-    const history = h.queries.history
+  // Typing restarts a 400 ms timer; only a pause writes the draft cache.
+  subscriptions: ({ model }) => [
+    Subscription.make('capture-draft', model.text, text =>
+      text === ''
+        ? Stream.empty
+        : Stream.tick('400 millis').pipe(
+            Stream.take(1),
+            Stream.map(() => CaptureMessage.CachedDraft({ text })),
+          ),
+    ),
+  ],
 
-    return AsyncResult.match(h.queries.mirror, {
-      onInitial: () =>
-        captureView(
-          h,
-          model,
-          digits,
-          true,
-          history,
-          h.props.timeZone,
-          h.props.today,
-        ),
-      onFailure: () =>
-        captureView(
-          h,
-          model,
-          digits,
-          true,
-          history,
-          h.props.timeZone,
-          h.props.today,
-        ),
-      onSuccess: ({ value }) =>
-        captureView(
-          h,
-          model,
-          digits,
-          value.isOnline,
-          history,
-          h.props.timeZone,
-          h.props.today,
-        ),
-    })
-  },
+  view: (h, model) =>
+    captureView(
+      h,
+      model,
+      digitsOf(h.props),
+      isOnlineOf(h.queries.mirror),
+      h.queries.history,
+      h.props.timeZone,
+      h.props.today,
+    ),
 })
 
 export const CapturePage = Component.provide(CapturePageNoDeps, [

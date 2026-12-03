@@ -23,17 +23,22 @@ export const jsonResponse = (
   })
 
 /** Stub `fetch` with one response (or a thrown error) and return the mock. */
-export const stubFetch = (response: Response | Error) => {
+export const stubFetch = (
+  response: Response | Error | (() => Response | Error),
+) => {
   const fetchMock = vi.fn(
     async (
       _input: RequestInfo | URL,
       _init?: RequestInit,
     ): Promise<Response> => {
-      if (response instanceof Error) {
-        throw response
+      const next = response instanceof Function ? response() : response
+
+      if (next instanceof Error) {
+        throw next
       }
 
-      return response
+      // A Response body can be read once, so every request gets its own copy.
+      return next.clone()
     },
   )
 

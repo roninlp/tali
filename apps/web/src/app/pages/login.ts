@@ -1,6 +1,7 @@
-import { Effect, Option, Schema } from 'effect'
-import { Command, Component, Head, UiSchema } from 'effect/ui'
+import { Effect, Option, Redacted, Schema } from 'effect'
+import { Command, Component, Head, UiSchema, Validation } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+import { Form, fieldValidationProps } from 'effect/ui/kit'
 
 import { Email } from '@tali/domain'
 
@@ -11,6 +12,7 @@ import { AppRoute } from '../routes'
 import { SessionStore } from '../session'
 import { AuthCard, AuthFooterLink } from '../ui/auth-card'
 import { actionButton } from '../ui/button'
+import { InlineAlert } from '../ui/feedback'
 import { textField } from '../ui/field'
 
 /**
@@ -21,9 +23,45 @@ import { textField } from '../ui/field'
  * The page emits `SignedIn`; the root owns the session from then on.
  */
 
+const LoginValidation = Validation.make({
+  email: {
+    required: 'ایمیل را وارد کنید.',
+    rules: [Validation.Rule.fromSchema(Email, 'ایمیل معتبر وارد کنید.')],
+  },
+  password: {
+    value: Schema.Redacted(Schema.String),
+    required: 'گذرواژه را وارد کنید.',
+  },
+})
+
+const fieldError = (field: Validation.Field<unknown>): string | undefined =>
+  'errors' in field ? field.errors[0] : undefined
+
+type FieldState = {
+  invalid?: boolean
+  error?: string
+}
+
+/** `invalid` and `error` for `textField`, absent values omitted. */
+const fieldProps = (field: Validation.Field<unknown>) => {
+  const { invalid } = fieldValidationProps(field)
+  const error = fieldError(field)
+  const props: FieldState = {}
+
+  if (invalid !== undefined) {
+    props.invalid = invalid
+  }
+
+  if (error !== undefined) {
+    props.error = error
+  }
+
+  return props
+}
+
 export const LoginMessage = UiSchema.TaggedEnum({
   UpdatedEmail: { value: Schema.String },
-  UpdatedPassword: { value: Schema.String },
+  UpdatedPassword: { value: Schema.Redacted(Schema.String) },
   SubmittedForm: {},
   SucceededSignIn: { session: Session },
   FailedSignIn: { message: Schema.String },
@@ -84,8 +122,7 @@ export class SignIn extends Command.Service<SignIn>()('auth/SignIn', {
 const LoginForm = Html.component({
   name: 'LoginForm',
   model: Schema.Struct({
-    email: Schema.String,
-    password: Schema.String,
+    form: LoginValidation.State,
     maybeError: Schema.Option(Schema.String),
     submitting: Schema.Boolean,
   }),
@@ -94,34 +131,43 @@ const LoginForm = Html.component({
   restore: false,
 }).make({
   init: () => ({
-    email: '',
-    password: '',
+    form: LoginValidation.init({
+      email: '',
+      password: Redacted.make(''),
+    }),
     maybeError: Option.none(),
     submitting: false,
   }),
 
   update: {
-    UpdatedEmail: ($, { value }) => $.evolve({ email: value }),
-    UpdatedPassword: ($, { value }) => $.evolve({ password: value }),
+    UpdatedEmail: ($, { value }) =>
+      $.evolve({ form: LoginValidation.change($.model.form, 'email', value) }),
+
+    UpdatedPassword: ($, { value }) =>
+      $.evolve({
+        form: LoginValidation.change($.model.form, 'password', value),
+      }),
 
     SubmittedForm: $ => {
       if ($.model.submitting) {
         return $.model
       }
 
-      if ($.model.email.trim() === '' || $.model.password === '') {
-        return $.evolve({
-          maybeError: Option.some('ایمیل و گذرواژه را وارد کنید.'),
-        })
+      const form = LoginValidation.submit($.model.form)
+      const validated = LoginValidation.validate(form)
+
+      if (validated.invalid) {
+        return $.evolve({ form })
       }
 
       return $.evolve({
+        form,
         submitting: true,
         maybeError: Option.none(),
       }).run(
         SignIn.make({
-          email: $.model.email.trim(),
-          password: $.model.password,
+          email: form.values.email.trim(),
+          password: Redacted.value(form.values.password),
         }),
       )
     },
@@ -137,52 +183,50 @@ const LoginForm = Html.component({
 
   view: (h, model) => {
     const maybeError = Option.getOrUndefined(model.maybeError)
+    const validated = LoginValidation.validate(model.form)
+    const email = validated.fields.email
+    const password = validated.fields.password
 
     return AuthCard(h, {
       title: 'ورود به تالی',
       subtitle: 'برنامه‌ریز مشترک خانه‌ی شما.',
       children: [
-        h.form
-          .class('grid gap-3.5')
-          .on('submit', LoginMessage.SubmittedForm())
-          .children(
-            textField(h, {
-              key: 'login-email',
-              id: 'login-email',
-              label: 'ایمیل',
-              type: 'email',
-              name: 'email',
-              autoComplete: 'email',
-              dir: 'ltr',
-              value: model.email,
-              disabled: model.submitting,
-              invalid: maybeError !== undefined,
-              onUpdate: value => LoginMessage.UpdatedEmail({ value }),
-            }),
-            textField(h, {
-              key: 'login-password',
-              id: 'login-password',
-              label: 'گذرواژه',
-              type: 'password',
-              name: 'password',
-              autoComplete: 'current-password',
-              value: model.password,
-              disabled: model.submitting,
-              invalid: maybeError !== undefined,
-              onUpdate: value => LoginMessage.UpdatedPassword({ value }),
-            }),
-            maybeError === undefined
-              ? undefined
-              : h.div
-                  .attr('role', 'alert')
-                  .class('notice notice-error text-sm leading-7')
-                  .children(h.span.children(maybeError)),
-            actionButton(h, {
-              type: 'submit',
-              loading: model.submitting,
-              class: 'w-full',
-            }).children('ورود'),
-          ),
+        Form(h, {
+          key: 'login-form',
+          onEmit: { Submitted: () => LoginMessage.SubmittedForm() },
+          view: form =>
+            form.root(h.form.class('grid gap-3.5')).children(
+              textField(h, {
+                key: 'login-email',
+                id: 'login-email',
+                label: 'ایمیل',
+                type: 'email',
+                name: 'email',
+                autoComplete: 'email',
+                dir: 'ltr',
+                value: model.form.values.email,
+                ...fieldProps(email),
+                onUpdate: value => LoginMessage.UpdatedEmail({ value }),
+              }),
+              textField(h, {
+                key: 'login-password',
+                id: 'login-password',
+                label: 'گذرواژه',
+                type: 'password',
+                autoComplete: 'current-password',
+                value: Redacted.value(model.form.values.password),
+                ...fieldProps(password),
+                onUpdate: value =>
+                  LoginMessage.UpdatedPassword({ value: Redacted.make(value) }),
+              }),
+              InlineAlert(h, maybeError),
+              actionButton(h, {
+                type: 'submit',
+                loading: model.submitting,
+                class: 'w-full',
+              }).children('ورود'),
+            ),
+        }),
         AuthFooterLink(h, {
           href: AppRoute.Register.href(),
           text: 'حساب ندارید؟',

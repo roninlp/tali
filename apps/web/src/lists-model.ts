@@ -265,6 +265,36 @@ export const movedOrder = (
   return ids
 }
 
+/**
+ * Move `movedId` to the slot `targetId` holds, keeping every other id's
+ * relative order.
+ *
+ * The detail view renders a `bottom` list as open rows then checked rows, so
+ * `SortableList` reports indexes into that grouped sequence while the write
+ * needs manual order. Callers pass the ids at the two reported positions and
+ * get the new manual order.
+ */
+export const reorderedIds = (
+  manualIds: ReadonlyArray<string>,
+  movedId: string,
+  targetId: string,
+): ReadonlyArray<string> => {
+  const from = manualIds.indexOf(movedId)
+
+  const to = manualIds.indexOf(targetId)
+
+  if (from < 0 || to < 0 || from === to) {
+    return manualIds
+  }
+
+  const ids = [...manualIds]
+
+  ids.splice(from, 1)
+  ids.splice(to, 0, movedId)
+
+  return ids
+}
+
 /** Move a dragged item before/after a target (target `drop` position). */
 export const droppedOrder = (
   items: ReadonlyArray<ListItemRow>,

@@ -21,9 +21,9 @@ import { SessionStore } from './session'
  */
 const devTools = import.meta.env.DEV
   ? Layer.unwrap(
-      Effect.promise(() =>
+      Effect.tryPromise(() =>
         import('./devtools').then(module => module.devToolsLayer(true)),
-      ),
+      ).pipe(Effect.orElseSucceed(() => Layer.empty)),
     )
   : Layer.empty
 

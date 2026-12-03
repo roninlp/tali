@@ -79,10 +79,12 @@ export class SessionStore extends Context.Service<
               ),
             ),
 
-        signOut: authApi.logout().pipe(
-          Effect.catchCause(() => Effect.succeed({ ok: false } as const)),
-          Effect.andThen(Effect.sync(() => clearCachedSession())),
-        ),
+        signOut: authApi
+          .logout()
+          .pipe(
+            Effect.ignoreCause,
+            Effect.andThen(Effect.sync(() => clearCachedSession())),
+          ),
       }
     },
   )

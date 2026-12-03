@@ -8,15 +8,16 @@ import {
   Subscription,
   UiSchema,
 } from 'effect/ui'
-import { Html } from 'effect/ui/html'
+import { Html, HtmlSubscription } from 'effect/ui/html'
 import {
-  AlertDialog,
   Button,
   Collapsible,
   Dialog,
+  DialogTrigger,
   Form,
   Select,
   Switch,
+  Toggle,
 } from 'effect/ui/kit'
 
 import { NoteId, buildVariantInsensitivePattern, uuidV7 } from '@tali/domain'
@@ -58,6 +59,7 @@ import { noteSections, sortTrashedNoteRows } from '../../page/notes-model'
 import { MirrorQuery, Sync, SyncWriteError } from '../data/sync'
 import { AppRoute } from '../routes'
 import { actionButton } from '../ui/button'
+import { ConfirmDialog } from '../ui/confirm'
 import { EmptyState, InlineAlert } from '../ui/feedback'
 import { formError, textAreaField, textField } from '../ui/field'
 import { checkIcon, chevronDownIcon, plusIcon, searchIcon } from '../ui/icons'
@@ -527,6 +529,13 @@ const searchGate = (query: string): string | undefined => {
     : trimmed
 }
 
+const liveRegion = <M>(h: Html.H<M>, text: string) =>
+  h.p
+    .attr('role', 'status')
+    .attr('aria-live', 'polite')
+    .class('sr-only')
+    .children(text)
+
 const tagNameOf = (tags: ReadonlyArray<TagRow>, tagId: string): string =>
   Option.match(
     Array.findFirst(tags, tag => tag.id === tagId),
@@ -773,23 +782,19 @@ const noteRow = <M>(
             .class('m-0 text-sm leading-7 break-words text-base-content/70')
             .children(note.excerpt),
       h.div.class('flex flex-wrap items-center gap-1').children(
-        actionButton(h, {
-          onClick: handlers.onTogglePinned(!note.isPinned),
-          variant: note.isPinned ? 'primary' : 'ghost',
-          size: 'xs',
+        Toggle(h, {
+          props: { pressed: note.isPinned },
+          onToggle: ({ pressed }) => handlers.onTogglePinned(pressed),
         })
-          .attr('aria-pressed', note.isPinned ? 'true' : 'false')
-          .attr('aria-label', note.isPinned ? 'برداشتن پین' : 'پین کردن')
+          .class('btn btn-xs btn-ghost aria-pressed:btn-primary')
+          .attr('aria-label', 'پین')
           .children(note.isPinned ? 'پین‌شده' : 'پین'),
-        actionButton(h, {
-          onClick: handlers.onToggleArchived(!note.isArchived),
-          variant: 'ghost',
-          size: 'xs',
+        Toggle(h, {
+          props: { pressed: note.isArchived },
+          onToggle: ({ pressed }) => handlers.onToggleArchived(pressed),
         })
-          .attr(
-            'aria-label',
-            note.isArchived ? 'بازگردانی از آرشیو' : 'آرشیو کردن',
-          )
+          .class('btn btn-xs btn-ghost aria-pressed:btn-primary')
+          .attr('aria-label', 'آرشیو')
           .children(note.isArchived ? 'بازگردانی' : 'آرشیو'),
         actionButton(h, {
           onClick: handlers.onRequestTrash(),
@@ -868,9 +873,7 @@ const searchResults = <M>(
         .class('m-0 list-none divide-y divide-base-300 p-0')
         .children(
           config.hits.length === 0
-            ? h.li
-                .class('py-3 text-sm leading-7 text-base-content/70')
-                .children('چیزی پیدا نشد.')
+            ? h.li.children(EmptyState(h, 'چیزی پیدا نشد.'))
             : Array.map(config.hits, hit =>
                 h.li
                   .key(hit.id)
@@ -904,59 +907,6 @@ const searchResults = <M>(
     )
 }
 
-const confirmTrash = <M>(
-  h: Html.H<M>,
-  config: {
-    readonly open: boolean
-    readonly onClose: () => M
-    readonly onConfirm: () => M
-  },
-) =>
-  AlertDialog(h, {
-    key: 'notes-trash-confirm',
-    props: { open: config.open },
-    onEmit: {
-      RequestedOpen: () => undefined,
-      RequestedClose: () => config.onClose(),
-      Settled: () => undefined,
-    },
-    view: alertDialog =>
-      alertDialog.portal(h.div)?.children(
-        alertDialog.backdrop(h.div.class('bg-base-content/30')),
-        alertDialog
-          .viewport(
-            h.div.class('fixed inset-0 z-[70] grid place-items-center p-4'),
-          )
-          .children(
-            alertDialog
-              .popup(h.div.class('float-card grid w-full max-w-sm gap-3'))
-              .children(
-                alertDialog
-                  .title(h.h2.class('m-0 text-base font-semibold'))
-                  .children('انتقال به سطل زباله'),
-                alertDialog
-                  .description(
-                    h.p.class('m-0 text-sm leading-7 text-base-content/70'),
-                  )
-                  .children(
-                    'این یادداشت به سطل زباله می‌رود و تا ۳۰ روز قابل بازگردانی است.',
-                  ),
-                h.div.class('flex flex-wrap justify-end gap-2').children(
-                  Button(h, {
-                    element: alertDialog.close(h.button),
-                  })
-                    .class('btn btn-ghost')
-                    .children('انصراف'),
-                  actionButton(h, {
-                    onClick: config.onConfirm(),
-                    variant: 'error',
-                  }).children('انتقال به سطل'),
-                ),
-              ),
-          ),
-      ) ?? h.div,
-  })
-
 const createNoteDialog = <M>(
   h: Html.H<M>,
   config: {
@@ -973,7 +923,7 @@ const createNoteDialog = <M>(
 ) =>
   Dialog(h, {
     key: 'notes-create',
-    props: { open: config.open },
+    props: { open: config.open, id: 'notes-create' },
     onEmit: {
       RequestedOpen: () => undefined,
       RequestedClose: () => config.onClose(),
@@ -1207,11 +1157,12 @@ export const NotesPageNoDeps = NotesIndexDef.make({
         subtitle:
           'جست‌وجو، پین، آرشیو و برچسب — همه روی همین دستگاه اول ذخیره می‌شوند.',
         actions: h.div.class('flex flex-wrap items-center gap-2').children(
-          actionButton(h, {
-            onClick: NotesMessage.RequestedCreateNote(),
-            variant: 'primary',
-            class: 'gap-1.5',
-          }).children(plusIcon(h, 'size-4'), 'یادداشت تازه'),
+          DialogTrigger(h, {
+            props: { open: model.isCreateOpen, popupId: 'notes-create' },
+            onPress: NotesMessage.RequestedCreateNote(),
+          })
+            .class('btn btn-primary gap-1.5')
+            .children(plusIcon(h, 'size-4'), 'یادداشت تازه'),
           h.a
             .attr('href', AppRoute.NotesTrash.href())
             .class('btn btn-ghost gap-1.5')
@@ -1319,18 +1270,10 @@ export const NotesPageNoDeps = NotesIndexDef.make({
                 }),
             query === ''
               ? value.mirror.notes.length === 0
-                ? h.section
-                    .class('panel grid gap-1.5 p-4 sm:p-5')
-                    .children(
-                      h.p
-                        .class('m-0 text-sm leading-8 font-semibold')
-                        .children('هنوز یادداشتی ندارید.'),
-                      h.p
-                        .class('m-0 text-sm leading-7 text-base-content/70')
-                        .children(
-                          'از دکمه‌ی «یادداشت تازه» شروع کنید؛ همان لحظه باز می‌شود.',
-                        ),
-                    )
+                ? EmptyState(
+                    h,
+                    'هنوز یادداشتی ندارید. از دکمه‌ی «یادداشت تازه» شروع کنید؛ همان لحظه باز می‌شود.',
+                  )
                 : h.div.class('grid gap-4').children(
                     sections.pinned.length === 0
                       ? undefined
@@ -1439,10 +1382,20 @@ export const NotesPageNoDeps = NotesIndexDef.make({
                     }),
                   )
               : undefined,
-            confirmTrash(h, {
-              open: Option.isSome(model.maybeTrashTarget),
-              onClose: () => NotesMessage.RequestedCloseTrash(),
-              onConfirm: () => NotesMessage.ConfirmedTrashNote(),
+            ConfirmDialog(h, {
+              key: 'notes-trash-confirm',
+              props: {
+                open: Option.isSome(model.maybeTrashTarget),
+                title: 'انتقال به سطل زباله',
+                body: 'این یادداشت به سطل زباله می‌رود و تا ۳۰ روز قابل بازگردانی است.',
+                confirmLabel: 'انتقال به سطل',
+                cancelLabel: 'انصراف',
+                danger: true,
+              },
+              onEmit: {
+                Confirmed: () => NotesMessage.ConfirmedTrashNote(),
+                Cancelled: () => NotesMessage.RequestedCloseTrash(),
+              },
             }),
             createNoteDialog(h, {
               open: model.isCreateOpen,
@@ -1455,11 +1408,7 @@ export const NotesPageNoDeps = NotesIndexDef.make({
               onText: text => NotesMessage.UpdatedCreateText({ text }),
               onSubmit: () => NotesMessage.SubmittedCreateNote(),
             }),
-            h.p
-              .attr('role', 'status')
-              .attr('aria-live', 'polite')
-              .class('sr-only')
-              .children(model.announcement),
+            liveRegion(h, model.announcement),
           )
         },
       }),
@@ -1489,20 +1438,16 @@ export const NotePageMessage = UiSchema.TaggedEnum({
   FailedLoadNote: { message: Schema.String },
   UpdatedNoteTitle: { title: Schema.String },
   UpdatedNoteText: { text: Schema.String },
-  TickedNoteSave: { revision: Schema.Int },
-  TickedNoteDraft: { revision: Schema.Int },
   CompletedSaveNote: {
     noteId: Schema.String,
     title: Schema.String,
     text: Schema.String,
-    generation: Schema.Int,
   },
   FailedSaveNote: {
     noteId: Schema.String,
-    generation: Schema.Int,
     message: Schema.String,
   },
-  CompletedSaveNoteDraft: { noteId: Schema.String, revision: Schema.Int },
+  CompletedSaveNoteDraft: { noteId: Schema.String },
   FailedSaveNoteDraft: { message: Schema.String },
   CompletedClearNoteDraft: { noteId: Schema.String },
   FailedClearNoteDraft: { message: Schema.String },
@@ -1647,15 +1592,21 @@ export class LoadNote extends Command.Service<LoadNote>()('notes/LoadNote', {
   )
 }
 
-/** Commit the editor's title and body. */
+const NOTE_SAVE_DELAY = Duration.millis(700)
+
+const NOTE_DRAFT_DELAY = Duration.millis(120)
+
+/** Commit the editor's title and body after the debounce, or at once. */
 export class SaveNote extends Command.Service<SaveNote>()('notes/SaveNote', {
   args: {
     noteId: Schema.String,
     title: Schema.String,
     text: Schema.String,
-    generation: Schema.Int,
+    immediate: Schema.Boolean,
   },
   success: NotePageMessage,
+  mode: 'switch',
+  group: ['noteId'],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -1665,48 +1616,49 @@ export class SaveNote extends Command.Service<SaveNote>()('notes/SaveNote', {
         noteId,
         title,
         text,
-        generation,
+        immediate,
       }: {
         readonly noteId: string
         readonly title: string
         readonly text: string
-        readonly generation: number
-      }) =>
-        sync
+        readonly immediate: boolean
+      }) => {
+        const save = sync
           .write((store, now) =>
             saveNoteContentInMirror(store, noteId, { title, text }, now),
           )
           .pipe(
             Effect.match({
               onSuccess: () =>
-                NotePageMessage.CompletedSaveNote({
-                  noteId,
-                  title,
-                  text,
-                  generation,
-                }),
+                NotePageMessage.CompletedSaveNote({ noteId, title, text }),
               onFailure: error =>
                 NotePageMessage.FailedSaveNote({
                   noteId,
-                  generation,
                   message: error.message,
                 }),
             }),
           )
+
+        return immediate
+          ? save
+          : Effect.sleep(NOTE_SAVE_DELAY).pipe(Effect.andThen(save))
+      }
     }),
   )
 }
 
-/** Persist the crash draft 120 ms after typing stops, or clear it. */
+/** Persist the crash draft 120 ms after typing stops, or at once. */
 export class SaveDraft extends Command.Service<SaveDraft>()('notes/SaveDraft', {
   args: {
     noteId: Schema.String,
     text: Schema.String,
     savedText: Schema.String,
     version: Schema.Int,
-    revision: Schema.Int,
+    immediate: Schema.Boolean,
   },
   success: NotePageMessage,
+  mode: 'switch',
+  group: ['noteId'],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -1717,15 +1669,15 @@ export class SaveDraft extends Command.Service<SaveDraft>()('notes/SaveDraft', {
         text,
         savedText,
         version,
-        revision,
+        immediate,
       }: {
         readonly noteId: string
         readonly text: string
         readonly savedText: string
         readonly version: number
-        readonly revision: number
-      }) =>
-        sync
+        readonly immediate: boolean
+      }) => {
+        const persist = sync
           .write(async (store, now) => {
             if (text === savedText) {
               await clearNoteDraft(store, noteId)
@@ -1745,16 +1697,18 @@ export class SaveDraft extends Command.Service<SaveDraft>()('notes/SaveDraft', {
           .pipe(
             Effect.match({
               onSuccess: () =>
-                NotePageMessage.CompletedSaveNoteDraft({
-                  noteId,
-                  revision,
-                }),
+                NotePageMessage.CompletedSaveNoteDraft({ noteId }),
               onFailure: error =>
                 NotePageMessage.FailedSaveNoteDraft({
                   message: error.message,
                 }),
             }),
           )
+
+        return immediate
+          ? persist
+          : Effect.sleep(NOTE_DRAFT_DELAY).pipe(Effect.andThen(persist))
+      }
     }),
   )
 }
@@ -1873,39 +1827,12 @@ export class TrashEditedNote extends Command.Service<TrashEditedNote>()(
   )
 }
 
-const NOTE_SAVE_DELAY = Duration.millis(700)
-
-const NOTE_DRAFT_DELAY = Duration.millis(120)
-
-const noteSaveTick = (revision: number) =>
-  Stream.fromEffect(
-    Effect.sleep(NOTE_SAVE_DELAY).pipe(
-      Effect.as(NotePageMessage.TickedNoteSave({ revision })),
-    ),
-  )
-
-const noteDraftTick = (revision: number) =>
-  Stream.fromEffect(
-    Effect.sleep(NOTE_DRAFT_DELAY).pipe(
-      Effect.as(NotePageMessage.TickedNoteDraft({ revision })),
-    ),
-  )
-
 const pageHideEvents = (): Stream.Stream<NotePageMessage> => {
   if (typeof window === 'undefined') {
     return Stream.empty
   }
 
-  const hide = Stream.fromEventListener<Event>(window, 'pagehide')
-
-  const visibility =
-    typeof document === 'undefined'
-      ? Stream.empty
-      : Stream.fromEventListener<Event>(document, 'visibilitychange').pipe(
-          Stream.filter(() => document.visibilityState === 'hidden'),
-        )
-
-  return Stream.merge(hide, visibility).pipe(
+  return Stream.fromEventListener<Event>(window, 'pagehide').pipe(
     Stream.as(NotePageMessage.FlushedNoteOnHide()),
   )
 }
@@ -1919,9 +1846,6 @@ const NotePageDef = Html.component({
     isLoadPending: Schema.Boolean,
     maybeLoadHint: Schema.Option(Schema.String),
     saveState: Schema.Literals(['idle', 'saving', 'saved', 'error']),
-    saveGeneration: Schema.Int,
-    draftRevision: Schema.Int,
-    saveRevision: Schema.Int,
     title: Schema.String,
     text: Schema.String,
     savedTitle: Schema.String,
@@ -1985,9 +1909,6 @@ export const NotePageNoDeps = NotePageDef.make({
     isLoadPending: false,
     maybeLoadHint: Option.none(),
     saveState: 'idle',
-    saveGeneration: 0,
-    draftRevision: 0,
-    saveRevision: 0,
     title: '',
     text: '',
     savedTitle: '',
@@ -2101,14 +2022,22 @@ export const NotePageNoDeps = NotePageDef.make({
             visibility: note.visibility,
             isOwner: note.isOwner,
             saveState: 'idle',
-            saveGeneration: 0,
-            draftRevision: note.isDraftApplied ? $.model.draftRevision + 1 : 0,
-            saveRevision: note.isDraftApplied ? $.model.saveRevision + 1 : 0,
           })
 
-          return note.shouldClearDraft
+          const scheduled = note.shouldClearDraft
             ? next.run(ClearDraft.make({ noteId }))
             : next
+
+          return note.isDraftApplied
+            ? scheduled.run(
+                SaveNote.make({
+                  noteId,
+                  title: note.title,
+                  text: note.text,
+                  immediate: true,
+                }),
+              )
+            : scheduled
         },
       })
     },
@@ -2132,11 +2061,14 @@ export const NotePageNoDeps = NotePageDef.make({
         return $.model
       }
 
-      return $.evolve({
-        title,
-        saveRevision: $.model.saveRevision + 1,
-        saveState: 'saving',
-      })
+      return $.evolve({ title, saveState: 'saving' }).run(
+        SaveNote.make({
+          noteId: $.props.noteId,
+          title,
+          text: $.model.text,
+          immediate: false,
+        }),
+      )
     },
 
     UpdatedNoteText: ($, { text }) => {
@@ -2144,66 +2076,25 @@ export const NotePageNoDeps = NotePageDef.make({
         return $.model
       }
 
-      return $.evolve({
-        text,
-        draftRevision: $.model.draftRevision + 1,
-        saveRevision: $.model.saveRevision + 1,
-      })
-    },
-
-    TickedNoteDraft: ($, { revision }) => {
-      if (
-        revision !== $.model.draftRevision ||
-        $.model.loadState !== 'ready' ||
-        $.model.isTrashed
-      ) {
-        return $.model
-      }
-
-      return $.run(
+      return $.evolve({ text, saveState: 'saving' }).run(
         SaveDraft.make({
           noteId: $.props.noteId,
-          text: $.model.text,
+          text,
           savedText: $.model.savedText,
           version: $.model.baseVersion,
-          revision,
+          immediate: false,
         }),
-      )
-    },
-
-    TickedNoteSave: ($, { revision }) => {
-      if (
-        revision !== $.model.saveRevision ||
-        $.model.loadState !== 'ready' ||
-        $.model.isTrashed
-      ) {
-        return $.model
-      }
-
-      if (
-        $.model.title === $.model.savedTitle &&
-        $.model.text === $.model.savedText
-      ) {
-        return $.evolve({ saveState: 'saved' })
-      }
-
-      const generation = $.model.saveGeneration + 1
-
-      return $.evolve({
-        saveGeneration: generation,
-        saveState: 'saving',
-      }).run(
         SaveNote.make({
           noteId: $.props.noteId,
           title: $.model.title,
-          text: $.model.text,
-          generation,
+          text,
+          immediate: false,
         }),
       )
     },
 
-    CompletedSaveNote: ($, { noteId, title, text, generation }) => {
-      if (noteId !== $.props.noteId || generation !== $.model.saveGeneration) {
+    CompletedSaveNote: ($, { noteId, title, text }) => {
+      if (noteId !== $.props.noteId) {
         return $.model
       }
 
@@ -2216,10 +2107,8 @@ export const NotePageNoDeps = NotePageDef.make({
       })
     },
 
-    FailedSaveNote: ($, { noteId, generation }) =>
-      noteId === $.props.noteId && generation === $.model.saveGeneration
-        ? $.evolve({ saveState: 'error' })
-        : $.model,
+    FailedSaveNote: ($, { noteId }) =>
+      noteId === $.props.noteId ? $.evolve({ saveState: 'error' }) : $.model,
 
     CompletedSaveNoteDraft: $ => $.model,
     FailedSaveNoteDraft: $ => $.model,
@@ -2498,12 +2387,7 @@ export const NotePageNoDeps = NotePageDef.make({
         return $.model
       }
 
-      const generation = $.model.saveGeneration + 1
-
-      const next = $.evolve({
-        saveGeneration: generation,
-        saveState: 'saving',
-      })
+      const next = $.evolve({ saveState: 'saving' })
 
       return needsDraft
         ? next.run(
@@ -2512,13 +2396,13 @@ export const NotePageNoDeps = NotePageDef.make({
               text: $.model.text,
               savedText: $.model.savedText,
               version: $.model.baseVersion,
-              revision: $.model.draftRevision,
+              immediate: true,
             }),
             SaveNote.make({
               noteId: $.props.noteId,
               title: $.model.title,
               text: $.model.text,
-              generation,
+              immediate: true,
             }),
           )
         : next.run(
@@ -2526,29 +2410,20 @@ export const NotePageNoDeps = NotePageDef.make({
               noteId: $.props.noteId,
               title: $.model.title,
               text: $.model.text,
-              generation,
+              immediate: true,
             }),
           )
     },
   },
 
   subscriptions: ({ model }) => [
-    model.loadState === 'ready' && !model.isTrashed && model.saveRevision > 0
-      ? Subscription.make(
-          'notes-save',
-          [model.saveRevision, model.loadState, model.isTrashed],
-          ([revision]) => noteSaveTick(revision),
-        )
-      : undefined,
-    model.loadState === 'ready' && !model.isTrashed && model.draftRevision > 0
-      ? Subscription.make(
-          'notes-draft',
-          [model.draftRevision, model.loadState, model.isTrashed],
-          ([revision]) => noteDraftTick(revision),
-        )
+    model.loadState === 'ready' && !model.isTrashed
+      ? Subscription.make('notes-pagehide', pageHideEvents())
       : undefined,
     model.loadState === 'ready' && !model.isTrashed
-      ? Subscription.make('notes-flush', pageHideEvents())
+      ? HtmlSubscription.onVisibility(visible =>
+          visible ? undefined : NotePageMessage.FlushedNoteOnHide(),
+        )
       : undefined,
   ],
 
@@ -2592,22 +2467,19 @@ export const NotePageNoDeps = NotePageDef.make({
         ),
       h.h1.class('sr-only').children('یادداشت'),
       model.loadState === 'missing'
-        ? h.section
-            .class('panel grid gap-3 p-4 sm:p-5')
-            .children(
-              h.p
-                .class('m-0 text-sm leading-8')
-                .children(
-                  Option.getOrElse(
-                    model.maybeLoadHint,
-                    () => 'این یادداشت پیدا نشد.',
-                  ),
-                ),
-              h.a
-                .attr('href', AppRoute.Notes.href())
-                .class('btn btn-ghost w-fit')
-                .children('بازگشت'),
-            )
+        ? h.div.class('grid gap-3').children(
+            EmptyState(
+              h,
+              Option.getOrElse(
+                model.maybeLoadHint,
+                () => 'این یادداشت پیدا نشد.',
+              ),
+            ),
+            h.a
+              .attr('href', AppRoute.Notes.href())
+              .class('btn btn-ghost w-fit')
+              .children('بازگشت'),
+          )
         : undefined,
       model.loadState === 'loading'
         ? h.p
@@ -2792,16 +2664,22 @@ export const NotePageNoDeps = NotePageDef.make({
                 }).children('انتقال به سطل زباله'),
               ),
             ),
-            confirmTrash(h, {
-              open: model.isTrashConfirmOpen,
-              onClose: () => NotePageMessage.RequestedCloseTrash(),
-              onConfirm: () => NotePageMessage.ConfirmedTrashNote(),
+            ConfirmDialog(h, {
+              key: 'note-trash-confirm',
+              props: {
+                open: model.isTrashConfirmOpen,
+                title: 'انتقال به سطل زباله',
+                body: 'این یادداشت به سطل زباله می‌رود و تا ۳۰ روز قابل بازگردانی است.',
+                confirmLabel: 'انتقال به سطل',
+                cancelLabel: 'انصراف',
+                danger: true,
+              },
+              onEmit: {
+                Confirmed: () => NotePageMessage.ConfirmedTrashNote(),
+                Cancelled: () => NotePageMessage.RequestedCloseTrash(),
+              },
             }),
-            h.p
-              .attr('role', 'status')
-              .attr('aria-live', 'polite')
-              .class('sr-only')
-              .children(model.announcement),
+            liveRegion(h, model.announcement),
           )
         : undefined,
     )
@@ -3047,11 +2925,7 @@ export const NotesTrashPageNoDeps = NotesTrashDef.make({
               )
         },
       }),
-      h.p
-        .attr('role', 'status')
-        .attr('aria-live', 'polite')
-        .class('sr-only')
-        .children(model.announcement),
+      liveRegion(h, model.announcement),
     ),
 })
 

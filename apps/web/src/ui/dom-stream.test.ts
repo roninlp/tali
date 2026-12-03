@@ -1,8 +1,8 @@
-import { Deferred, Effect, Fiber, Stream } from 'effect'
+import { Effect, Fiber, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { describe, expect, test } from 'vite-plus/test'
 
-import { clockEvents, eventStream } from './dom-stream'
+import { clockEvents } from './dom-stream'
 
 const runWithTestClock = <A, E>(
   effect: Effect.Effect<A, E, TestClock.TestClock>,
@@ -90,55 +90,5 @@ describe('clockEvents', () => {
     )
 
     expect(messages).toStrictEqual([{ now: 0, kind: 'tick' }])
-  })
-})
-
-describe('eventStream', () => {
-  test('emits every value the subscription callback pushes', async () => {
-    const values = await Effect.runPromise(
-      Effect.gen(function* () {
-        const handoff = yield* Deferred.make<(value: number) => void>()
-
-        const collected = yield* eventStream<number>(emit => {
-          Deferred.doneUnsafe(handoff, Effect.succeed(emit))
-
-          return () => {}
-        }).pipe(Stream.take(2), Stream.runCollect, Effect.forkChild)
-
-        const emit = yield* Deferred.await(handoff)
-        emit(1)
-        emit(2)
-
-        return yield* Fiber.join(collected)
-      }),
-    )
-
-    expect(values).toStrictEqual([1, 2])
-  })
-
-  test('runs the returned unsubscribe when its scope closes', async () => {
-    const state = { isUnsubscribed: false }
-
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const handoff = yield* Deferred.make<(value: number) => void>()
-
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            yield* eventStream<number>(emit => {
-              Deferred.doneUnsafe(handoff, Effect.succeed(emit))
-
-              return () => {
-                state.isUnsubscribed = true
-              }
-            }).pipe(Stream.runDrain, Effect.forkScoped)
-
-            yield* Deferred.await(handoff)
-          }),
-        )
-      }),
-    )
-
-    expect(state.isUnsubscribed).toBe(true)
   })
 })

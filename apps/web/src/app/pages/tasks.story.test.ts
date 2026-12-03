@@ -192,7 +192,7 @@ describe('TasksPage', () => {
       story.resolve(SaveTaskView, TasksMessage.CompletedSaveTaskView())
 
       story
-        .send(TasksMessage.ToggledFilterTag({ tagId: TAG_ID }))
+        .send(TasksMessage.ToggledFilterTags({ tagIds: [TAG_ID] }))
         .expectExact(SaveTaskView)
 
       assert.deepStrictEqual(story.model.filters.tagIds, [TAG_ID])
@@ -240,6 +240,19 @@ describe('TasksPage', () => {
     }),
   )
 
+  it.effect('opens and closes the completion history', () =>
+    Effect.gen(function* () {
+      const story = yield* Story.make(TasksPageNoDeps, props)
+      story.loaded('mirror', snapshotOf(mirror))
+
+      assert.strictEqual(story.model.isHistoryOpen, false)
+
+      story.send(TasksMessage.ToggledHistory({ open: true }))
+
+      assert.strictEqual(story.model.isHistoryOpen, true)
+    }),
+  )
+
   it.effect('reads a saved view for one account out of the cache', () =>
     Effect.gen(function* () {
       yield* Effect.sync(() => {
@@ -283,7 +296,7 @@ describe('TasksPage', () => {
         .send(TasksMessage.UpdatedCreateTitle({ value: '  خرید شیر  ' }))
         .send(TasksMessage.SelectedCreatePriority({ value: 'high' }))
         .send(TasksMessage.SelectedCreateProject({ value: '' }))
-        .send(TasksMessage.ToggledCreateTag({ tagId: TAG_ID }))
+        .send(TasksMessage.ToggledCreateTags({ tagIds: [TAG_ID] }))
         .send(
           TasksMessage.PickedTaskDate({
             target: 'create',
@@ -419,6 +432,10 @@ describe('Tasks Scene', () => {
         .expect(HtmlLocator.role('textbox', { name: 'عنوان' }))
         .toExist()
         .expect(HtmlLocator.role('radio', { name: 'بالا' }))
+        .toExist()
+        .expect(HtmlLocator.role('group', { name: 'برچسب‌ها' }))
+        .toExist()
+        .expect(HtmlLocator.role('checkbox', { name: 'فوری' }))
         .toExist()
     }),
   )

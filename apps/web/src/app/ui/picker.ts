@@ -1,16 +1,18 @@
-import { Schema } from 'effect'
-import { UiSchema, type View } from 'effect/ui'
-import { Html } from 'effect/ui/html'
+import { Schema, Stream } from 'effect'
+import { Command, Subscription, UiSchema, type View } from 'effect/ui'
+import { Html, HtmlCommand } from 'effect/ui/html'
 import { Button, Dialog, DialogDismissReason, NumberField } from 'effect/ui/kit'
 
 import {
   JALALI_MONTHS,
   JALALI_WEEKDAYS,
+  addJalaliDays,
   addJalaliMonths,
   formatJalaliDate,
   jalaliDate,
   jalaliMonthGrid,
   localizeDigits,
+  startOfJalaliWeek,
   toIsoDate,
   toJalaliDate,
   toJalaliFields,
@@ -61,14 +63,36 @@ export const JalaliPickerModel = Schema.Struct({
   viewMonth: Schema.Int,
   dateValue: Schema.String,
   timeValue: Schema.String,
+  /**
+   * The day the roving tab stop follows, as an ISO date. Empty until a day
+   * takes focus; the view then falls back to the selected day, today, or the
+   * first day of the month.
+   */
+  focusedDay: Schema.String,
 })
 
 export type JalaliPickerModel = typeof JalaliPickerModel.Type
+
+/** The keyboard moves the day grid understands, already resolved for RTL. */
+export const PickerDayMove = Schema.Literals([
+  'previousDay',
+  'nextDay',
+  'previousWeek',
+  'nextWeek',
+  'startOfWeek',
+  'endOfWeek',
+])
+
+export type PickerDayMove = typeof PickerDayMove.Type
 
 export const PickerMessage = UiSchema.TaggedEnum({
   ClickedPreviousMonth: {},
   ClickedNextMonth: {},
   ClickedDay: { date: Schema.String },
+  FocusedDay: { date: Schema.String },
+  BlurredDay: {},
+  ResetFromProps: {},
+  PressedDayKey: { move: PickerDayMove },
   UpdatedHour: { value: Schema.NullOr(Schema.Int) },
   UpdatedMinute: { value: Schema.NullOr(Schema.Int) },
   ClickedToday: {},
@@ -222,6 +246,111 @@ const shiftedMonth = (model: JalaliPickerModel, delta: number) => {
   return { viewYear: fields.year, viewMonth: fields.month }
 }
 
+const MONTH_TITLE_ID = 'picker-month-title'
+
+/** Persian weeks start on Saturday; the header and the grid share this. */
+const WEEK_START = 'saturday' as const
+
+const PickerDayRef = Html.ref('PickerDay', 'button')
+
+const monthGridOf = (model: JalaliPickerModel) =>
+  jalaliMonthGrid(model.viewYear, model.viewMonth, { weekStart: WEEK_START })
+
+const gridDaySet = (model: JalaliPickerModel): ReadonlySet<string> => {
+  const days = monthGridOf(model).weeks.flatMap(week =>
+    week.days.map(day => toIsoDate(day.date)),
+  )
+
+  return new Set(days)
+}
+
+const firstDayOfView = (model: JalaliPickerModel): string =>
+  toIsoDate(jalaliDate(model.viewYear, model.viewMonth, 1))
+
+/**
+ * The one day in the Tab order: the day that took focus, else the selected
+ * day, else today, else the first day of the month.
+ */
+const gridAnchor = (model: JalaliPickerModel, today: string): string => {
+  const days = gridDaySet(model)
+
+  if (model.focusedDay !== '' && days.has(model.focusedDay)) {
+    return model.focusedDay
+  }
+
+  if (model.dateValue !== '' && days.has(model.dateValue)) {
+    return model.dateValue
+  }
+
+  if (today !== '' && days.has(today)) {
+    return today
+  }
+
+  return firstDayOfView(model)
+}
+
+const moveDay = (iso: string, move: PickerDayMove): string => {
+  const date = toJalaliDate(iso)
+
+  switch (move) {
+    case 'previousDay':
+      return toIsoDate(addJalaliDays(date, -1))
+    case 'nextDay':
+      return toIsoDate(addJalaliDays(date, 1))
+    case 'previousWeek':
+      return toIsoDate(addJalaliDays(date, -7))
+    case 'nextWeek':
+      return toIsoDate(addJalaliDays(date, 7))
+    case 'startOfWeek':
+      return toIsoDate(startOfJalaliWeek(date, WEEK_START))
+    case 'endOfWeek':
+      return toIsoDate(addJalaliDays(startOfJalaliWeek(date, WEEK_START), 6))
+  }
+}
+
+/**
+ * The app renders `<html dir="rtl">`, so the left arrow moves forward and the
+ * right arrow back, as the kit's calendar does. `PageUp`/`PageDown` are left
+ * to the caller, which routes them to the existing month messages.
+ */
+const dayMoveOf = (key: string, shift: boolean): PickerDayMove | undefined => {
+  if (shift) {
+    return undefined
+  }
+
+  switch (key) {
+    case 'ArrowLeft':
+      return 'nextDay'
+    case 'ArrowRight':
+      return 'previousDay'
+    case 'ArrowUp':
+      return 'previousWeek'
+    case 'ArrowDown':
+      return 'nextWeek'
+    case 'Home':
+      return 'startOfWeek'
+    case 'End':
+      return 'endOfWeek'
+    default:
+      return undefined
+  }
+}
+
+const focusDayCommand = (iso: string) =>
+  HtmlCommand.Focus.make({
+    ref: PickerDayRef.at(iso),
+    options: { preventScroll: true },
+  }).pipe(Command.asNoop)
+
+/** The month move plus the day focus it carries when the grid had focus. */
+const shiftedMonthState = (model: JalaliPickerModel, delta: number) => ({
+  ...shiftedMonth(model, delta),
+  focusedDay:
+    model.focusedDay === ''
+      ? ''
+      : toIsoDate(addJalaliMonths(toJalaliDate(model.focusedDay), delta)),
+})
+
 // VIEW
 
 const PANEL_CLASS =
@@ -250,58 +379,91 @@ const dayClass = (
     isToday && !isSelected ? 'ring-1 ring-primary/45' : undefined,
   )
 
-const weekdayRow = (h: Html.H<PickerMessage>) =>
-  h.div.class('grid grid-cols-7 gap-1 px-0.5').children(
-    WEEKDAY_ORDER.map(index => {
-      const label = JALALI_WEEKDAYS[index] ?? ''
+const weekdayHeaders = (h: Html.H<PickerMessage>) =>
+  h.thead(
+    h.tr(
+      WEEKDAY_ORDER.map(index => {
+        const label = JALALI_WEEKDAYS[index] ?? ''
 
-      return h.span
-        .key(`weekday-${index}`)
-        .attr('aria-hidden', 'true')
-        .class(
-          'py-1 text-center text-[0.66rem] font-medium text-base-content/70',
-        )
-        .children(label.slice(0, 1))
-    }),
+        return h.th
+          .key(`weekday-${index}`)
+          .attr('scope', 'col')
+          .attr('abbr', label)
+          .class(
+            'py-1 text-center text-[0.66rem] font-medium text-base-content/70',
+          )
+          .children(label.slice(0, 1))
+      }),
+    ),
   )
+
+const dayKeyMessage = (payload: Html.KeyPayload): PickerMessage | undefined => {
+  if (payload.alt || payload.ctrl || payload.meta) {
+    return undefined
+  }
+
+  if (payload.key === 'PageUp') {
+    return PickerMessage.ClickedPreviousMonth()
+  }
+
+  if (payload.key === 'PageDown') {
+    return PickerMessage.ClickedNextMonth()
+  }
+
+  const move = dayMoveOf(payload.key, payload.shift)
+
+  return move === undefined ? undefined : PickerMessage.PressedDayKey({ move })
+}
 
 const monthGridView = (
   h: Html.H<PickerMessage>,
   model: JalaliPickerModel,
   today: string,
 ) => {
-  const grid = jalaliMonthGrid(model.viewYear, model.viewMonth)
+  const grid = monthGridOf(model)
+  const tabStop = gridAnchor(model, today)
 
   const weeks = grid.weeks.map((week, weekIndex) =>
-    h.div
-      .key(`week-${weekIndex}`)
-      .class('grid grid-cols-7 gap-1')
-      .children(
-        week.days.map(day => {
-          const iso = toIsoDate(day.date)
-          const isSelected = iso === model.dateValue
-          const isToday = iso === today
+    h.tr.key(`week-${weekIndex}`).children(
+      week.days.map(day => {
+        const iso = toIsoDate(day.date)
+        const isSelected = iso === model.dateValue
+        const isToday = iso === today
+        const isFocused = iso === model.focusedDay
+        const isTabStop = iso === tabStop
 
-          return Button(h, {
-            onPress: PickerMessage.ClickedDay({ date: iso }),
-          })
-            .key(iso)
-            .attr('aria-label', formatJalaliDate(day.date, { style: 'long' }))
-            .attr('aria-current', isToday ? 'date' : undefined)
-            .attr('data-selected', isSelected ? 'true' : 'false')
-            .attr('data-today', isToday ? 'true' : 'false')
-            .attr('data-outside', day.inMonth ? 'false' : 'true')
-            .class(dayClass(isSelected, isToday, day.inMonth))
-            .children(localizeDigits(toJalaliFields(day.date).day))
-        }),
-      ),
+        return h.td
+          .attr('role', 'gridcell')
+          .attr('aria-selected', isSelected ? 'true' : 'false')
+          .class('p-0 text-center')
+          .children(
+            Button(h, {
+              onPress: PickerMessage.ClickedDay({ date: iso }),
+            })
+              .key(iso)
+              .ref(PickerDayRef.at(iso))
+              .attr('aria-label', formatJalaliDate(day.date, { style: 'long' }))
+              .attr('tabindex', isTabStop ? '0' : '-1')
+              .attr('aria-current', isToday ? 'date' : undefined)
+              .attr('data-selected', isSelected ? 'true' : 'false')
+              .attr('data-today', isToday ? 'true' : 'false')
+              .attr('data-outside', day.inMonth ? 'false' : 'true')
+              .attr('data-focused', isFocused ? 'true' : 'false')
+              .class(dayClass(isSelected, isToday, day.inMonth))
+              .on('focus', PickerMessage.FocusedDay({ date: iso }))
+              .on('blur', PickerMessage.BlurredDay())
+              .on('keydown', dayKeyMessage, { preventDefault: true })
+              .children(localizeDigits(toJalaliFields(day.date).day)),
+          )
+      }),
+    ),
   )
 
-  return h.div
+  return h.table
     .attr('role', 'grid')
-    .attr('aria-label', monthTitle(model.viewYear, model.viewMonth))
-    .class('grid grid-cols-1 gap-1')
-    .children(weekdayRow(h), weeks)
+    .attr('aria-labelledby', MONTH_TITLE_ID)
+    .class('w-full border-separate border-spacing-1')
+    .children(weekdayHeaders(h), h.tbody(weeks))
 }
 
 const monthNavView = (h: Html.H<PickerMessage>, model: JalaliPickerModel) =>
@@ -314,8 +476,10 @@ const monthNavView = (h: Html.H<PickerMessage>, model: JalaliPickerModel) =>
       class: NAV_BUTTON_CLASS,
       onClick: PickerMessage.ClickedPreviousMonth(),
     }).children(chevronRightIcon(h, 'size-4')),
-    h.span
-      .class('text-[0.85rem] font-semibold tabular-nums')
+    h.h3
+      .attr('id', MONTH_TITLE_ID)
+      .attr('aria-live', 'polite')
+      .class('m-0 text-[0.85rem] font-semibold tabular-nums')
       .children(monthTitle(model.viewYear, model.viewMonth)),
     actionButton(h, {
       variant: 'ghost',
@@ -344,6 +508,7 @@ const numberFieldRow = (
       value: config.value,
       min: config.min,
       max: config.max,
+      locale: 'fa-IR',
     },
     onEmit: {
       Updated: ({ value }) => config.onEmit(value),
@@ -357,7 +522,9 @@ const numberFieldRow = (
         numberField.group(h.div.class('flex items-center gap-1')).children(
           numberField
             .decrement({
-              element: h.button.class('btn btn-ghost btn-sm btn-square'),
+              element: h.button
+                .attr('aria-label', 'کاهش')
+                .class('btn btn-ghost btn-sm btn-square'),
             })
             .children('−'),
           numberField.input(
@@ -367,7 +534,9 @@ const numberFieldRow = (
           ),
           numberField
             .increment({
-              element: h.button.class('btn btn-ghost btn-sm btn-square'),
+              element: h.button
+                .attr('aria-label', 'افزایش')
+                .class('btn btn-ghost btn-sm btn-square'),
             })
             .children('+'),
         ),
@@ -466,30 +635,76 @@ const JalaliPickerDef = Html.component({
  * })
  * ```
  */
+const initialPickerModel = (props: JalaliPickerProps): JalaliPickerModel => {
+  const values = seedValues(props)
+
+  const anchor =
+    values.dateValue === '' && isValidIsoDate(props.today)
+      ? props.today
+      : values.dateValue
+
+  const fields = jalaliMonthOf(anchor)
+
+  return {
+    viewYear: fields.year,
+    viewMonth: fields.month,
+    dateValue: values.dateValue,
+    timeValue: values.timeValue,
+    focusedDay: '',
+  }
+}
+
 export const JalaliPicker = JalaliPickerDef.make({
-  init: ($): JalaliPickerModel => {
-    const values = seedValues($.props)
+  init: ($): JalaliPickerModel => initialPickerModel($.props),
 
-    const anchor =
-      values.dateValue === '' && isValidIsoDate($.props.today)
-        ? $.props.today
-        : values.dateValue
-
-    const fields = jalaliMonthOf(anchor)
-
-    return {
-      viewYear: fields.year,
-      viewMonth: fields.month,
-      dateValue: values.dateValue,
-      timeValue: values.timeValue,
-    }
-  },
+  // The consumer keys the picker by its target, not by `open`, so exiting
+  // still animates. Reopening the same target must not resurrect the draft
+  // from the previous open, so a change of `open` to true re-seeds it.
+  subscriptions: ({ props }) => [
+    Subscription.make('picker-open', props.open, open =>
+      open ? Stream.make(PickerMessage.ResetFromProps()) : Stream.empty,
+    ),
+  ],
 
   update: {
-    ClickedPreviousMonth: $ => $.evolve(shiftedMonth($.model, -1)),
-    ClickedNextMonth: $ => $.evolve(shiftedMonth($.model, 1)),
+    ResetFromProps: $ => $.set(initialPickerModel($.props)),
 
-    ClickedDay: ($, { date }) => $.evolve({ dateValue: date }),
+    ClickedPreviousMonth: $ => {
+      const next = shiftedMonthState($.model, -1)
+      const update = $.evolve(next)
+
+      return next.focusedDay === ''
+        ? update
+        : update.run(focusDayCommand(next.focusedDay))
+    },
+
+    ClickedNextMonth: $ => {
+      const next = shiftedMonthState($.model, 1)
+      const update = $.evolve(next)
+
+      return next.focusedDay === ''
+        ? update
+        : update.run(focusDayCommand(next.focusedDay))
+    },
+
+    ClickedDay: ($, { date }) =>
+      $.evolve({ dateValue: date, focusedDay: date }),
+
+    FocusedDay: ($, { date }) => $.evolve({ focusedDay: date }),
+
+    BlurredDay: $ =>
+      $.model.focusedDay === '' ? $.model : $.evolve({ focusedDay: '' }),
+
+    PressedDayKey: ($, { move }) => {
+      const target = moveDay(gridAnchor($.model, $.props.today), move)
+      const fields = jalaliMonthOf(target)
+
+      return $.evolve({
+        focusedDay: target,
+        viewYear: fields.year,
+        viewMonth: fields.month,
+      }).run(focusDayCommand(target))
+    },
 
     UpdatedHour: ($, { value }) => {
       if (value === null) {
@@ -633,7 +848,7 @@ export const pickerTrigger = <Message>(
 
   const icon = config.icon ?? calendarIcon
 
-  const trigger = actionButton(h, {
+  let trigger = actionButton(h, {
     variant: 'outline',
     disabled: config.disabled === true,
     ariaLabel: hasValue ? `${config.label}، ${display}` : config.label,
@@ -645,27 +860,33 @@ export const pickerTrigger = <Message>(
   })
 
   if (config.id !== undefined) {
-    trigger.attr('id', config.id)
+    trigger = trigger.attr('id', config.id)
   }
 
   return h.div
     .class('grid min-w-0 gap-1')
     .children(
-      h.label
-        .attr('for', config.id)
-        .class('text-[0.76rem] leading-6 text-base-content/70')
-        .children(config.label),
-      trigger.children(
-        h.span
-          .class(
-            classNames(
-              'truncate text-[0.84rem]',
-              hasValue ? 'text-base-content' : 'text-base-content/70',
-            ),
-          )
-          .children(display),
-        icon(h, 'size-4 shrink-0 text-base-content/70'),
-      ),
+      config.id === undefined
+        ? h.span
+            .class('text-[0.76rem] leading-6 text-base-content/70')
+            .children(config.label)
+        : h.label
+            .attr('for', config.id)
+            .class('text-[0.76rem] leading-6 text-base-content/70')
+            .children(config.label),
+      trigger
+        .attr('aria-haspopup', 'dialog')
+        .children(
+          h.span
+            .class(
+              classNames(
+                'truncate text-[0.84rem]',
+                hasValue ? 'text-base-content' : 'text-base-content/70',
+              ),
+            )
+            .children(display),
+          icon(h, 'size-4 shrink-0 text-base-content/70'),
+        ),
       config.hint === undefined
         ? undefined
         : h.span

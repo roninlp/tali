@@ -1,7 +1,7 @@
 import { Effect, Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { Menu, MenuEvents } from 'effect/ui/kit'
+import { Menu, MenuEvents, RadioGroup, RadioGroupEvents } from 'effect/ui/kit'
 import { Story } from 'effect/ui/testing'
 
 import { assert, it } from '@effect/vitest'
@@ -165,6 +165,63 @@ it.effect('creates a task from the floating create dialog', () =>
     assert.strictEqual(story.model.isSaving, false)
     assert.strictEqual(story.model.task.title, '')
   }),
+)
+
+it.effect('keeps the habit frequency draft in sync with its controls', () =>
+  Effect.gen(function* () {
+    const story = yield* loadedStory
+
+    story
+      .send(TodayMessage.PickedHabitMode({ mode: 'weekly' }))
+      .send(TodayMessage.PickedHabitTimes({ value: 5 }))
+      .send(TodayMessage.ToggledHabitWeekdays({ days: [6, 1] }))
+
+    assert.strictEqual(story.model.habit.mode, 'weekly')
+    assert.strictEqual(story.model.habit.timesPerWeek, 5)
+    assert.deepStrictEqual(story.model.habit.weekdays, [6, 1])
+
+    story.send(TodayMessage.ToggledHabitWeekdays({ days: [] }))
+
+    assert.deepStrictEqual(
+      story.model.habit.weekdays,
+      [6, 1],
+      'the last weekday cannot be cleared',
+    )
+  }),
+)
+
+it.effect(
+  'renders the habit form with its choice groups and weekly stepper',
+  () =>
+    Effect.gen(function* () {
+      const scene = yield* HtmlScene.make(TodayPageNoDeps, { preferences })
+
+      scene.loaded('mirror', snapshot)
+      scene.loaded('server', Option.none())
+
+      scene
+        .childEmit(
+          Menu,
+          'today-create-menu',
+          MenuEvents.Picked({ value: 'habit' }),
+        )
+        .expect(HtmlLocator.role('heading', { name: 'عادت تازه' }))
+      scene.expect(HtmlLocator.role('radiogroup', { name: 'فراوانی' }))
+      scene.childEmit(
+        RadioGroup,
+        'habit-mode',
+        RadioGroupEvents.Picked({ value: 'weekdays' }),
+      )
+      scene.expect(HtmlLocator.role('group', { name: 'روزها' }))
+      scene.childEmit(
+        RadioGroup,
+        'habit-mode',
+        RadioGroupEvents.Picked({ value: 'weekly' }),
+      )
+      scene
+        .expect(HtmlLocator.role('textbox', { name: 'تعداد در هفته' }))
+        .toExist()
+    }),
 )
 
 it.effect('renders the dashboard and opens the create menu', () =>

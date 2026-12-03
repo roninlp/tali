@@ -1,5 +1,7 @@
 import { Effect, Option } from 'effect'
 import { Component } from 'effect/ui'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Collapsible, CollapsibleEvents } from 'effect/ui/kit'
 import { Story } from 'effect/ui/testing'
 
 import { assert, it } from '@effect/vitest'
@@ -10,12 +12,17 @@ import {
   TimestampUtc,
   UserId,
   eventCaptureDraft,
+  habitCaptureDraft,
   isEventCaptureDraft,
+  isHabitCaptureDraft,
   isTaskCaptureDraft,
   isTimedEventTiming,
+  isWeekdaysHabitFrequency,
   needsInput,
   taskCaptureDraft,
   timedEventTiming,
+  weekdaysHabitFrequency,
+  weeklyHabitFrequency,
 } from '@tali/domain'
 
 import { saveCaptureText } from '../../lib/capture-draft-cache'
@@ -131,6 +138,18 @@ const cardOf = (draft: CaptureDraft = taskDraft): CaptureCard => ({
   isDiscarded: false,
 })
 
+const habitDaysOf = (
+  card: CaptureCard | undefined,
+): ReadonlyArray<number> | undefined => {
+  if (card === undefined || !isHabitCaptureDraft(card.draft)) return undefined
+
+  const frequency = card.draft.frequency
+
+  return frequency !== undefined && isWeekdaysHabitFrequency(frequency)
+    ? frequency.days
+    : undefined
+}
+
 it.effect('restores the cached draft and persists each edit', () =>
   Effect.gen(function* () {
     saveCaptureText(USER_ID, 'فردا دکتر')
@@ -143,6 +162,7 @@ it.effect('restores the cached draft and persists each edit', () =>
       .loaded('mirror', onlineSnapshot())
       .loaded('history', [])
       .send(CaptureMessage.UpdatedText({ value: 'فردا ساعت ۵ دکتر' }))
+      .send(CaptureMessage.CachedDraft({ text: 'فردا ساعت ۵ دکتر' }))
       .expectExact(
         CacheCaptureText.make({
           userId: USER_ID,
@@ -389,7 +409,7 @@ it.effect('a failed Dissect stays on the composer with its error', () =>
   }),
 )
 
-it.effect('a failed history delete surfaces the error', () =>
+it.effect('a history delete asks for confirmation before it runs', () =>
   Effect.gen(function* () {
     saveCaptureText(USER_ID, '')
 
@@ -400,6 +420,20 @@ it.effect('a failed history delete surfaces the error', () =>
       .loaded('mirror', onlineSnapshot())
       .loaded('history', [failed])
       .send(CaptureMessage.ClickedDeleteHistory({ captureId: failed.id }))
+      .expectNone()
+
+    assert.deepStrictEqual(
+      story.model.maybeDeleteTarget,
+      Option.some(failed.id),
+    )
+
+    story.send(CaptureMessage.RequestedCloseDelete()).expectNone()
+
+    assert.deepStrictEqual(story.model.maybeDeleteTarget, Option.none())
+
+    story
+      .send(CaptureMessage.ClickedDeleteHistory({ captureId: failed.id }))
+      .send(CaptureMessage.ConfirmedDeleteHistory())
       .expectExact(DeleteCapture.make({ captureId: failed.id }))
       .resolve(
         DeleteCapture,
@@ -409,5 +443,141 @@ it.effect('a failed history delete surfaces the error', () =>
       )
 
     assert.match(Option.getOrThrow(story.model.maybeHistoryError), /ارتباط/)
+    assert.deepStrictEqual(story.model.maybeDeleteTarget, Option.none())
+  }),
+)
+
+it.effect('the review card draws the kit controls for one card', () =>
+  Effect.gen(function* () {
+    saveCaptureText(USER_ID, '')
+
+    const scene = yield* HtmlScene.make(CapturePageNoDeps, PROPS)
+
+    scene
+      .loaded('mirror', onlineSnapshot())
+      .loaded('history', [])
+      .type(HtmlLocator.label('چه چیزی در ذهن داری؟'), 'هر هفته ورزش')
+      .click(HtmlLocator.role('button', { name: 'تجزیه' }))
+      .resolve(
+        DissectCapture,
+        CaptureMessage.CompletedDissect({
+          capture: captureOf({
+            drafts: [
+              habitCaptureDraft({
+                title: 'ورزش',
+                sourceQuote: 'هر شنبه ورزش',
+                frequency: weekdaysHabitFrequency([6, 1]),
+                missing: [],
+              }),
+              habitCaptureDraft({
+                title: 'مطالعه',
+                sourceQuote: 'هفته‌ای سه بار مطالعه',
+                frequency: weeklyHabitFrequency(3),
+                missing: [],
+              }),
+            ],
+          }),
+        }),
+      )
+      .expect(HtmlLocator.role('radiogroup'))
+      .toHaveCount(2)
+      .expect(HtmlLocator.role('group', { name: 'روزهای هفته' }))
+      .toExist()
+      .expect(HtmlLocator.role('textbox', { name: 'بار در هفته' }))
+      .toExist()
+  }),
+)
+
+it.effect('a history row asks to expand when its trigger toggles', () =>
+  Effect.gen(function* () {
+    saveCaptureText(USER_ID, '')
+
+    const scene = yield* HtmlScene.make(CapturePageNoDeps, PROPS)
+    const failed = captureOf({ status: 'failed', drafts: [] })
+
+    scene
+      .loaded('mirror', onlineSnapshot())
+      .loaded('history', [failed])
+      .expect(HtmlLocator.role('button', { name: /خرید نان/, expanded: false }))
+      .toExist()
+      .childEmit(
+        Collapsible,
+        `history-${failed.id}`,
+        CollapsibleEvents.Toggled({ open: true, reason: 'trigger-press' }),
+      )
+      .expect(HtmlLocator.role('button', { name: /خرید نان/, expanded: true }))
+      .toExist()
+  }),
+)
+
+it.effect('a weekday toggle keeps at least one day', () =>
+  Effect.gen(function* () {
+    saveCaptureText(USER_ID, '')
+
+    const story = yield* Story.make(CapturePageNoDeps, PROPS)
+
+    const habit = habitCaptureDraft({
+      title: 'ورزش',
+      sourceQuote: 'هر شنبه و دوشنبه ورزش',
+      frequency: weekdaysHabitFrequency([6, 1]),
+      missing: [],
+    })
+
+    story
+      .loaded('mirror', onlineSnapshot())
+      .loaded('history', [])
+      .given({
+        ...story.model,
+        phase: 'review',
+        cards: [cardOf(habit)],
+        maybeCaptureId: Option.some(captureOf().id),
+      })
+      .send(
+        CaptureMessage.ToggledWeekdays({
+          index: 0,
+          kind: 'habit',
+          days: [],
+        }),
+      )
+
+    const unchanged = story.model.cards[0]
+
+    assert.deepStrictEqual(habitDaysOf(unchanged), [6, 1])
+
+    story.send(
+      CaptureMessage.ToggledWeekdays({
+        index: 0,
+        kind: 'habit',
+        days: [3, 6],
+      }),
+    )
+
+    assert.deepStrictEqual(habitDaysOf(story.model.cards[0]), [3, 6])
+  }),
+)
+
+it.effect('a rate-limited Dissect names the retry delay', () =>
+  Effect.gen(function* () {
+    saveCaptureText(USER_ID, '')
+
+    const story = yield* Story.make(CapturePageNoDeps, PROPS)
+
+    story
+      .loaded('mirror', onlineSnapshot())
+      .loaded('history', [])
+      .given({ ...story.model, text: 'فردا دکتر', phase: 'dissecting' })
+      .send(
+        CaptureMessage.FailedDissect({
+          message: 'محدودیت درخواست.',
+          maybeRetryAfter: Option.some(30),
+        }),
+      )
+      .expectNone()
+
+    const message = Option.getOrThrow(story.model.maybeError)
+
+    assert.match(message, /محدودیت درخواست/)
+    assert.match(message, /۳۰/)
+    assert.strictEqual(story.model.phase, 'idle')
   }),
 )

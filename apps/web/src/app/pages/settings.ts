@@ -1,14 +1,34 @@
-import { Effect, Layer, Option, Predicate, Schema } from 'effect'
+import {
+  Effect,
+  Equal,
+  Layer,
+  Option,
+  Predicate,
+  Redacted,
+  Schema,
+} from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component, Head, UiSchema, type View } from 'effect/ui'
+import {
+  Command,
+  Component,
+  Head,
+  UiSchema,
+  Validation,
+  type View,
+} from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { makeRadioGroup, makeSelect } from 'effect/ui/kit'
+import {
+  Fieldset,
+  Form,
+  fieldValidationProps,
+  makeRadioGroup,
+  makeSelect,
+} from 'effect/ui/kit'
 
-import { Email } from '@tali/domain'
+import { Email, PASSWORD_MIN_LENGTH, TimeZone } from '@tali/domain'
 
 import { authApi } from '../../lib/auth-api'
 import { authErrorMessage } from '../../lib/auth-copy'
-import { passwordProblem } from '../../lib/login-key'
 import {
   DEFAULT_DIGITS,
   DEFAULT_TIME_ZONE,
@@ -45,7 +65,7 @@ import {
   sunIcon,
 } from '../ui/icons'
 import { PageHeader } from '../ui/page'
-import { PushDiagnosticsRows } from './push-health'
+import { PushDiagnosticsRows } from '../ui/push-diagnostics'
 
 /**
  * `/settings`, ported to an Effect UI component.
@@ -58,6 +78,79 @@ import { PushDiagnosticsRows } from './push-health'
  * recipe as login (ADR-0001), so the API never sees a password.
  */
 
+const invalidTimeZoneMessage =
+  'منطقه‌ی زمانی معتبر نیست؛ مثل Asia/Tehran وارد کنید.'
+
+const PASSWORD_TOO_SHORT = 'گذرواژه باید حداقل ۱۲ نویسه باشد.'
+
+export const DisplayPreferencesValidation = Validation.make({
+  timeZone: {
+    required: invalidTimeZoneMessage,
+    rules: [Validation.Rule.fromSchema(TimeZone, invalidTimeZoneMessage)],
+  },
+})
+
+export const PasswordValidation = Validation.make({
+  currentPassword: {
+    value: Schema.Redacted(Schema.String),
+    required: 'گذرواژه‌ی فعلی را وارد کنید.',
+  },
+  newPassword: {
+    value: Schema.Redacted(Schema.String),
+    required: PASSWORD_TOO_SHORT,
+    rules: [
+      [
+        password => Redacted.value(password).length >= PASSWORD_MIN_LENGTH,
+        PASSWORD_TOO_SHORT,
+      ],
+    ],
+  },
+  confirmPassword: {
+    value: Schema.Redacted(Schema.String),
+    required: 'گذرواژه‌ی تازه و تکرار آن یکسان نیست.',
+    rules: [
+      [
+        (confirm, values) => Equal.equals(confirm, values.newPassword),
+        'گذرواژه‌ی تازه و تکرار آن یکسان نیست.',
+      ],
+    ],
+  },
+})
+
+type PasswordFormState = ReturnType<typeof PasswordValidation.init>
+
+const fieldError = (field: Validation.Field<unknown>): string | undefined =>
+  'errors' in field ? field.errors[0] : undefined
+
+type FieldState = {
+  invalid?: boolean
+  error?: string
+}
+
+/** `invalid` and `error` for `textField`, absent values omitted. */
+const fieldProps = (field: Validation.Field<unknown>) => {
+  const { invalid } = fieldValidationProps(field)
+  const error = fieldError(field)
+  const props: FieldState = {}
+
+  if (invalid !== undefined) {
+    props.invalid = invalid
+  }
+
+  if (error !== undefined) {
+    props.error = error
+  }
+
+  return props
+}
+
+const emptyPasswordForm = (): PasswordFormState =>
+  PasswordValidation.init({
+    currentPassword: Redacted.make(''),
+    newPassword: Redacted.make(''),
+    confirmPassword: Redacted.make(''),
+  })
+
 const SettingsProps = Schema.Struct({
   themeChoice: ThemeChoice,
   mode: ThemeMode,
@@ -66,7 +159,7 @@ const SettingsProps = Schema.Struct({
 export type SettingsProps = typeof SettingsProps.Type
 
 const SettingsModel = Schema.Struct({
-  timeZone: Schema.String,
+  displayForm: DisplayPreferencesValidation.State,
   weekStart: WeekStart,
   digits: Digits,
   source: PreferencesSource,
@@ -75,9 +168,7 @@ const SettingsModel = Schema.Struct({
   isSaving: Schema.Boolean,
   hasSaved: Schema.Boolean,
   maybeDisplayError: Schema.Option(Schema.String),
-  currentPassword: Schema.String,
-  newPassword: Schema.String,
-  confirmPassword: Schema.String,
+  passwordForm: PasswordValidation.State,
   isChangingPassword: Schema.Boolean,
   hasChangedPassword: Schema.Boolean,
   maybePasswordError: Schema.Option(Schema.String),
@@ -102,9 +193,9 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   FailedSavePreferences: { message: Schema.String },
   ClickedRefreshPreferences: {},
   RefreshedPreferences: {},
-  UpdatedCurrentPassword: { value: Schema.String },
-  UpdatedNewPassword: { value: Schema.String },
-  UpdatedConfirmPassword: { value: Schema.String },
+  UpdatedCurrentPassword: { value: Schema.Redacted(Schema.String) },
+  UpdatedNewPassword: { value: Schema.Redacted(Schema.String) },
+  UpdatedConfirmPassword: { value: Schema.Redacted(Schema.String) },
   SubmittedPassword: {},
   SucceededChangePassword: {},
   FailedChangePassword: { message: Schema.String },
@@ -363,19 +454,6 @@ const SOURCE_COPY: Readonly<
   },
 }
 
-const invalidTimeZoneMessage =
-  'منطقه‌ی زمانی معتبر نیست؛ مثل Asia/Tehran وارد کنید.'
-
-const isIanaTimeZone = (value: string): boolean => {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: value })
-
-    return true
-  } catch {
-    return false
-  }
-}
-
 const defaultDisplayFields = (): DisplayFields =>
   DisplayFields.make({
     timeZone: DEFAULT_TIME_ZONE,
@@ -394,26 +472,6 @@ const confirmedDisplayFields = (
   AsyncResult.isSuccess(result)
     ? displayFieldsOf(result.value)
     : defaultDisplayFields()
-
-const passwordValidationProblem = (
-  model: SettingsModel,
-): Option.Option<string> => {
-  if (model.currentPassword === '') {
-    return Option.some('گذرواژه‌ی فعلی را وارد کنید.')
-  }
-
-  const problem = passwordProblem(model.newPassword)
-
-  if (problem !== undefined) {
-    return Option.some(problem)
-  }
-
-  if (model.newPassword !== model.confirmPassword) {
-    return Option.some('گذرواژه‌ی تازه و تکرار آن یکسان نیست.')
-  }
-
-  return Option.none()
-}
 
 const MODE_ICONS: Readonly<
   Record<ThemeMode, <M>(h: Html.H<M>, className: string) => View.Content<M>>
@@ -468,7 +526,9 @@ const SettingsPageDef = Html.component({
   },
 }).make({
   init: () => ({
-    timeZone: DEFAULT_TIME_ZONE,
+    displayForm: DisplayPreferencesValidation.init({
+      timeZone: DEFAULT_TIME_ZONE,
+    }),
     weekStart: DEFAULT_WEEK_START,
     digits: DEFAULT_DIGITS,
     source: 'Default',
@@ -477,9 +537,7 @@ const SettingsPageDef = Html.component({
     isSaving: false,
     hasSaved: false,
     maybeDisplayError: Option.none(),
-    currentPassword: '',
-    newPassword: '',
-    confirmPassword: '',
+    passwordForm: emptyPasswordForm(),
     isChangingPassword: false,
     hasChangedPassword: false,
     maybePasswordError: Option.none(),
@@ -493,7 +551,9 @@ const SettingsPageDef = Html.component({
 
     LoadedPreferences: ($, { preferences }) =>
       $.evolve({
-        timeZone: preferences.timeZone,
+        displayForm: DisplayPreferencesValidation.init({
+          timeZone: preferences.timeZone,
+        }),
         weekStart: preferences.weekStart,
         digits: preferences.digits,
         source: 'Server',
@@ -506,7 +566,11 @@ const SettingsPageDef = Html.component({
 
     UpdatedTimeZone: ($, { value }) =>
       $.evolve({
-        timeZone: value,
+        displayForm: DisplayPreferencesValidation.change(
+          $.model.displayForm,
+          'timeZone',
+          value,
+        ),
         hasSaved: false,
         maybeDisplayError: Option.none(),
       }),
@@ -538,27 +602,39 @@ const SettingsPageDef = Html.component({
         return $.model
       }
 
-      const timeZone = $.model.timeZone.trim()
+      const timeZone = $.model.displayForm.values.timeZone.trim()
 
-      if (!isIanaTimeZone(timeZone)) {
+      const trimmed =
+        timeZone === $.model.displayForm.values.timeZone
+          ? $.model.displayForm
+          : DisplayPreferencesValidation.change(
+              $.model.displayForm,
+              'timeZone',
+              timeZone,
+            )
+
+      const form = DisplayPreferencesValidation.submit(trimmed)
+      const validated = DisplayPreferencesValidation.validate(form)
+
+      if (validated.invalid) {
         return $.evolve({
-          timeZone,
+          displayForm: form,
           hasSaved: false,
-          maybeDisplayError: Option.some(invalidTimeZoneMessage),
+          maybeDisplayError: Option.none(),
         })
       }
 
       const patch = changedDisplayFields(
         confirmedDisplayFields($.queries.preferences),
         {
-          timeZone,
+          timeZone: form.values.timeZone,
           weekStart: $.model.weekStart,
           digits: $.model.digits,
         },
       )
 
       return $.evolve({
-        timeZone,
+        displayForm: form,
         isSaving: true,
         hasSaved: false,
         maybeDisplayError: Option.none(),
@@ -567,7 +643,9 @@ const SettingsPageDef = Html.component({
 
     SavedPreferences: ($, { preferences }) =>
       $.evolve({
-        timeZone: preferences.timeZone,
+        displayForm: DisplayPreferencesValidation.init({
+          timeZone: preferences.timeZone,
+        }),
         weekStart: preferences.weekStart,
         digits: preferences.digits,
         source: 'Server',
@@ -589,41 +667,60 @@ const SettingsPageDef = Html.component({
     RefreshedPreferences: $ => $.model,
 
     UpdatedCurrentPassword: ($, { value }) =>
-      $.evolve({ currentPassword: value }),
+      $.evolve({
+        passwordForm: PasswordValidation.change(
+          $.model.passwordForm,
+          'currentPassword',
+          value,
+        ),
+      }),
 
-    UpdatedNewPassword: ($, { value }) => $.evolve({ newPassword: value }),
+    UpdatedNewPassword: ($, { value }) =>
+      $.evolve({
+        passwordForm: PasswordValidation.change(
+          $.model.passwordForm,
+          'newPassword',
+          value,
+        ),
+      }),
 
     UpdatedConfirmPassword: ($, { value }) =>
-      $.evolve({ confirmPassword: value }),
+      $.evolve({
+        passwordForm: PasswordValidation.change(
+          $.model.passwordForm,
+          'confirmPassword',
+          value,
+        ),
+      }),
 
     SubmittedPassword: $ => {
       if ($.model.isChangingPassword) {
         return $.model
       }
 
-      const maybeProblem = passwordValidationProblem($.model)
+      const form = PasswordValidation.submit($.model.passwordForm)
+      const validated = PasswordValidation.validate(form)
 
-      if (Option.isSome(maybeProblem)) {
-        return $.evolve({ maybePasswordError: maybeProblem })
+      if (validated.invalid) {
+        return $.evolve({ passwordForm: form })
       }
 
       return $.evolve({
+        passwordForm: form,
         isChangingPassword: true,
         hasChangedPassword: false,
         maybePasswordError: Option.none(),
       }).run(
         ChangePassword.make({
-          currentPassword: $.model.currentPassword,
-          newPassword: $.model.newPassword,
+          currentPassword: Redacted.value(form.values.currentPassword),
+          newPassword: Redacted.value(form.values.newPassword),
         }),
       )
     },
 
     SucceededChangePassword: $ =>
       $.evolve({
-        currentPassword: '',
-        newPassword: '',
-        confirmPassword: '',
+        passwordForm: emptyPasswordForm(),
         isChangingPassword: false,
         hasChangedPassword: true,
         maybePasswordError: Option.none(),
@@ -648,6 +745,16 @@ const SettingsPageDef = Html.component({
 
   view: (h, model) => {
     const source = SOURCE_COPY[model.source]
+
+    const validatedDisplay = DisplayPreferencesValidation.validate(
+      model.displayForm,
+    )
+
+    const timeZone = validatedDisplay.fields.timeZone
+    const validatedPassword = PasswordValidation.validate(model.passwordForm)
+    const currentPassword = validatedPassword.fields.currentPassword
+    const newPassword = validatedPassword.fields.newPassword
+    const confirmPassword = validatedPassword.fields.confirmPassword
 
     return h.div.class('page-wrap grid gap-5').children(
       PageHeader(h, {
@@ -687,6 +794,7 @@ const SettingsPageDef = Html.component({
                 ),
             ),
           ThemeChoiceRadioGroup(h, {
+            key: 'settings-theme',
             props: {
               value:
                 h.props.themeChoice === 'auto' ? null : h.props.themeChoice,
@@ -698,41 +806,48 @@ const SettingsPageDef = Html.component({
                 SettingsMessage.PickedTheme({ choice: value }),
             },
             view: group =>
-              group.root(h.div.class('grid gap-3 sm:grid-cols-2')).children(
-                HOUSE_THEME_ITEMS.map(item =>
-                  group
-                    .radio({ element: h.button, value: item.value })
-                    .class(
-                      'panel flex flex-col gap-2 p-3 text-start aria-checked:border-primary aria-checked:ring-2 aria-checked:ring-primary/30',
-                    )
-                    .children(
-                      h.span
-                        .class(
-                          'flex h-12 items-center gap-1 rounded-xl border border-base-300 p-1',
-                        )
-                        .children(
-                          item.swatch.map(color =>
-                            h.span
-                              .class('h-full flex-1 rounded-lg')
-                              .style({ backgroundColor: color }),
+              group
+                .root(
+                  h.div
+                    .attr('aria-labelledby', 'settings-theme-title')
+                    .class('grid gap-3 sm:grid-cols-2'),
+                )
+                .children(
+                  HOUSE_THEME_ITEMS.map(item =>
+                    group
+                      .radio({ element: h.button, value: item.value })
+                      .class(
+                        'panel flex flex-col gap-2 p-3 text-start data-checked:border-primary data-checked:ring-2 data-checked:ring-primary/30',
+                      )
+                      .children(
+                        h.span
+                          .class(
+                            'flex h-12 items-center gap-1 rounded-xl border border-base-300 p-1',
+                          )
+                          .children(
+                            item.swatch.map(color =>
+                              h.span
+                                .class('h-full flex-1 rounded-lg')
+                                .style({ backgroundColor: color }),
+                            ),
                           ),
-                        ),
-                      h.span
-                        .class('flex items-center justify-between gap-2')
-                        .children(
-                          h.span
-                            .class('text-sm font-medium')
-                            .children(item.label),
-                          group
-                            .indicator({ element: h.span, value: item.value })
-                            ?.class('text-primary')
-                            .children(checkIcon(h, 'size-4')),
-                        ),
-                    ),
+                        h.span
+                          .class('flex items-center justify-between gap-2')
+                          .children(
+                            h.span
+                              .class('text-sm font-medium')
+                              .children(item.label),
+                            group
+                              .indicator({ element: h.span, value: item.value })
+                              ?.class('text-primary')
+                              .children(checkIcon(h, 'size-4')),
+                          ),
+                      ),
+                  ),
                 ),
-              ),
           }),
           ModeRadioGroup(h, {
+            key: 'settings-mode',
             props: {
               value: h.props.mode,
               items: MODE_ITEMS.map(item => ({ value: item.value })),
@@ -744,7 +859,11 @@ const SettingsPageDef = Html.component({
             },
             view: group =>
               group
-                .root(h.div.class('segmented w-full max-w-md'))
+                .root(
+                  h.div
+                    .attr('aria-labelledby', 'settings-theme-title')
+                    .class('segmented w-full max-w-md'),
+                )
                 .children(
                   MODE_ITEMS.map(item =>
                     group
@@ -763,257 +882,332 @@ const SettingsPageDef = Html.component({
         .attr('aria-labelledby', 'settings-display-title')
         .class('panel grid gap-4 p-4 sm:p-5')
         .children(
-          h.header
-            .class('grid gap-1.5')
-            .children(
-              sourceBadge(h, model.source, 'نمایش'),
-              h.p
-                .class('m-0 text-sm leading-7 text-base-content/70')
-                .children(
-                  'تقویم شمسی، شروع هفته و شکل اعداد را اینجا تغییر دهید.',
-                ),
-              h.p
-                .class('m-0 text-[0.72rem] leading-6 text-base-content/70')
-                .children(source.hint),
-            ),
-          h.form
-            .class('grid gap-3')
-            .on('submit', SettingsMessage.SubmittedDisplayPreferences())
-            .children(
-              h.div.class('grid gap-1.5').children(
-                textField(h, {
-                  key: 'settings-timezone',
-                  id: 'settings-timezone',
-                  label: 'منطقه‌ی زمانی (IANA)',
-                  hint: 'مثل Asia/Tehran',
-                  name: 'timeZone',
-                  dir: 'ltr',
-                  autoComplete: 'off',
-                  listId: 'settings-timezone-options',
-                  value: model.timeZone,
-                  disabled: model.isSaving,
-                  onUpdate: value => SettingsMessage.UpdatedTimeZone({ value }),
+          Form(h, {
+            key: 'settings-display',
+            onEmit: {
+              Submitted: () => SettingsMessage.SubmittedDisplayPreferences(),
+            },
+            view: form =>
+              form.root(h.form.class('grid gap-3')).children(
+                Fieldset(h, {
+                  props: { disabled: model.isSaving },
+                  view: fieldset =>
+                    fieldset.root(h.fieldset.class('grid gap-4')).children(
+                      fieldset
+                        .legend(h.header.class('grid gap-1.5'))
+                        .children(
+                          sourceBadge(h, model.source, 'نمایش'),
+                          h.p
+                            .class('m-0 text-sm leading-7 text-base-content/70')
+                            .children(
+                              'تقویم شمسی، شروع هفته و شکل اعداد را اینجا تغییر دهید.',
+                            ),
+                          h.p
+                            .class(
+                              'm-0 text-[0.72rem] leading-6 text-base-content/70',
+                            )
+                            .children(source.hint),
+                        ),
+                      h.div.class('grid gap-1.5').children(
+                        textField(h, {
+                          key: 'settings-timezone',
+                          id: 'settings-timezone',
+                          label: 'منطقه‌ی زمانی (IANA)',
+                          hint: 'مثل Asia/Tehran',
+                          name: 'timeZone',
+                          dir: 'ltr',
+                          autoComplete: 'off',
+                          listId: 'settings-timezone-options',
+                          value: model.displayForm.values.timeZone,
+                          ...fieldProps(timeZone),
+                          onUpdate: value =>
+                            SettingsMessage.UpdatedTimeZone({ value }),
+                        }),
+                        h.datalist
+                          .attr('id', 'settings-timezone-options')
+                          .children(
+                            TIME_ZONE_SUGGESTIONS.map(zone =>
+                              h.option.attr('value', zone),
+                            ),
+                          ),
+                      ),
+                      WeekStartSelect(h, {
+                        key: 'settings-week-start',
+                        props: {
+                          open: model.isWeekStartOpen,
+                          id: 'settings-week-start',
+                          value: model.weekStart,
+                          items: WEEK_START_OPTIONS,
+                          disabled: fieldset.disabled,
+                        },
+                        onEmit: {
+                          RequestedOpen: () =>
+                            SettingsMessage.RequestedOpenWeekStart(),
+                          RequestedClose: () =>
+                            SettingsMessage.RequestedCloseWeekStart(),
+                          Picked: ({ value }) =>
+                            Option.match(
+                              Schema.decodeUnknownOption(WeekStart)(value),
+                              {
+                                onNone: () => undefined,
+                                onSome: weekStart =>
+                                  SettingsMessage.PickedWeekStart({
+                                    weekStart,
+                                  }),
+                              },
+                            ),
+                          Settled: () => undefined,
+                        },
+                        view: select =>
+                          h.div.class('grid gap-1.5').children(
+                            select
+                              .label(h.div)
+                              .class('text-sm font-medium text-base-content/70')
+                              .children('شروع هفته'),
+                            select
+                              .trigger(
+                                h.button
+                                  .attr('type', 'button')
+                                  .class(
+                                    'btn btn-outline w-full justify-between',
+                                  ),
+                              )
+                              .children(
+                                select.value(h.span),
+                                select
+                                  .icon(h.span)
+                                  .children(chevronDownIcon(h, 'size-4')),
+                              ),
+                            select.positioner(h.div).children(
+                              select
+                                .popup(h.div)
+                                .class('float-card w-full p-1')
+                                .children(
+                                  WEEK_START_OPTIONS.map(item =>
+                                    select
+                                      .item({
+                                        element: h.div,
+                                        value: item.value,
+                                      })
+                                      .class('menu-option')
+                                      .children(
+                                        select
+                                          .itemText(h.div)
+                                          .children(item.label),
+                                        select
+                                          .itemIndicator({
+                                            element: h.span,
+                                            value: item.value,
+                                          })
+                                          ?.children(checkIcon(h, 'size-4')),
+                                      ),
+                                  ),
+                                ),
+                            ),
+                          ),
+                      }),
+                      DigitsSelect(h, {
+                        key: 'settings-digits',
+                        props: {
+                          open: model.isDigitsOpen,
+                          id: 'settings-digits',
+                          value: model.digits,
+                          items: DIGITS_OPTIONS,
+                          disabled: fieldset.disabled,
+                        },
+                        onEmit: {
+                          RequestedOpen: () =>
+                            SettingsMessage.RequestedOpenDigits(),
+                          RequestedClose: () =>
+                            SettingsMessage.RequestedCloseDigits(),
+                          Picked: ({ value }) =>
+                            Option.match(
+                              Schema.decodeUnknownOption(Digits)(value),
+                              {
+                                onNone: () => undefined,
+                                onSome: digits =>
+                                  SettingsMessage.PickedDigits({ digits }),
+                              },
+                            ),
+                          Settled: () => undefined,
+                        },
+                        view: select =>
+                          h.div.class('grid gap-1.5').children(
+                            select
+                              .label(h.div)
+                              .class('text-sm font-medium text-base-content/70')
+                              .children('شکل اعداد'),
+                            select
+                              .trigger(
+                                h.button
+                                  .attr('type', 'button')
+                                  .class(
+                                    'btn btn-outline w-full justify-between',
+                                  ),
+                              )
+                              .children(
+                                select.value(h.span),
+                                select
+                                  .icon(h.span)
+                                  .children(chevronDownIcon(h, 'size-4')),
+                              ),
+                            select.positioner(h.div).children(
+                              select
+                                .popup(h.div)
+                                .class('float-card w-full p-1')
+                                .children(
+                                  DIGITS_OPTIONS.map(item =>
+                                    select
+                                      .item({
+                                        element: h.div,
+                                        value: item.value,
+                                      })
+                                      .class('menu-option')
+                                      .children(
+                                        select
+                                          .itemText(h.div)
+                                          .children(item.label),
+                                        select
+                                          .itemIndicator({
+                                            element: h.span,
+                                            value: item.value,
+                                          })
+                                          ?.children(checkIcon(h, 'size-4')),
+                                      ),
+                                  ),
+                                ),
+                            ),
+                          ),
+                      }),
+                      InlineAlert(
+                        h,
+                        Option.getOrUndefined(model.maybeDisplayError),
+                      ),
+                      model.hasSaved
+                        ? h.div
+                            .attr('role', 'status')
+                            .class(
+                              'notice notice-success items-start gap-2 text-sm leading-7',
+                            )
+                            .children(
+                              h.span.children('تنظیمات نمایش ذخیره شد.'),
+                            )
+                        : undefined,
+                      h.div.class('flex flex-wrap gap-2').children(
+                        actionButton(h, {
+                          type: 'submit',
+                          loading: model.isSaving,
+                          class: 'flex-1',
+                        }).children('ذخیره‌ی تنظیمات نمایش'),
+                        actionButton(h, {
+                          variant: 'ghost',
+                          disabled: model.isSaving,
+                          onClick: SettingsMessage.ClickedRefreshPreferences(),
+                        }).children('تازه‌سازی'),
+                      ),
+                    ),
                 }),
-                h.datalist
-                  .attr('id', 'settings-timezone-options')
-                  .children(
-                    TIME_ZONE_SUGGESTIONS.map(zone =>
-                      h.option.attr('value', zone),
-                    ),
-                  ),
               ),
-              WeekStartSelect(h, {
-                props: {
-                  open: model.isWeekStartOpen,
-                  id: 'settings-week-start',
-                  value: model.weekStart,
-                  items: WEEK_START_OPTIONS,
-                  disabled: model.isSaving,
-                },
-                onEmit: {
-                  RequestedOpen: () => SettingsMessage.RequestedOpenWeekStart(),
-                  RequestedClose: () =>
-                    SettingsMessage.RequestedCloseWeekStart(),
-                  Picked: ({ value }) =>
-                    Option.match(Schema.decodeUnknownOption(WeekStart)(value), {
-                      onNone: () => undefined,
-                      onSome: weekStart =>
-                        SettingsMessage.PickedWeekStart({ weekStart }),
-                    }),
-                  Settled: () => undefined,
-                },
-                view: select =>
-                  h.div.class('grid gap-1.5').children(
-                    select
-                      .label(h.div)
-                      .class('text-sm font-medium text-base-content/70')
-                      .children('شروع هفته'),
-                    select
-                      .trigger(
-                        h.button
-                          .attr('type', 'button')
-                          .class('btn btn-outline w-full justify-between'),
-                      )
-                      .children(
-                        select.value(h.span),
-                        select
-                          .icon(h.span)
-                          .children(chevronDownIcon(h, 'size-4')),
-                      ),
-                    select.positioner(h.div).children(
-                      select
-                        .popup(h.div)
-                        .class('float-card w-full p-1')
-                        .children(
-                          WEEK_START_OPTIONS.map(item =>
-                            select
-                              .item({ element: h.div, value: item.value })
-                              .class('menu-option')
-                              .children(
-                                select.itemText(h.div).children(item.label),
-                                select
-                                  .itemIndicator({
-                                    element: h.span,
-                                    value: item.value,
-                                  })
-                                  ?.children(checkIcon(h, 'size-4')),
-                              ),
-                          ),
-                        ),
-                    ),
-                  ),
-              }),
-              DigitsSelect(h, {
-                props: {
-                  open: model.isDigitsOpen,
-                  id: 'settings-digits',
-                  value: model.digits,
-                  items: DIGITS_OPTIONS,
-                  disabled: model.isSaving,
-                },
-                onEmit: {
-                  RequestedOpen: () => SettingsMessage.RequestedOpenDigits(),
-                  RequestedClose: () => SettingsMessage.RequestedCloseDigits(),
-                  Picked: ({ value }) =>
-                    Option.match(Schema.decodeUnknownOption(Digits)(value), {
-                      onNone: () => undefined,
-                      onSome: digits =>
-                        SettingsMessage.PickedDigits({ digits }),
-                    }),
-                  Settled: () => undefined,
-                },
-                view: select =>
-                  h.div.class('grid gap-1.5').children(
-                    select
-                      .label(h.div)
-                      .class('text-sm font-medium text-base-content/70')
-                      .children('شکل اعداد'),
-                    select
-                      .trigger(
-                        h.button
-                          .attr('type', 'button')
-                          .class('btn btn-outline w-full justify-between'),
-                      )
-                      .children(
-                        select.value(h.span),
-                        select
-                          .icon(h.span)
-                          .children(chevronDownIcon(h, 'size-4')),
-                      ),
-                    select.positioner(h.div).children(
-                      select
-                        .popup(h.div)
-                        .class('float-card w-full p-1')
-                        .children(
-                          DIGITS_OPTIONS.map(item =>
-                            select
-                              .item({ element: h.div, value: item.value })
-                              .class('menu-option')
-                              .children(
-                                select.itemText(h.div).children(item.label),
-                                select
-                                  .itemIndicator({
-                                    element: h.span,
-                                    value: item.value,
-                                  })
-                                  ?.children(checkIcon(h, 'size-4')),
-                              ),
-                          ),
-                        ),
-                    ),
-                  ),
-              }),
-              InlineAlert(h, Option.getOrUndefined(model.maybeDisplayError)),
-              model.hasSaved
-                ? h.div
-                    .attr('role', 'status')
-                    .class(
-                      'notice notice-success items-start gap-2 text-sm leading-7',
-                    )
-                    .children(h.span.children('تنظیمات نمایش ذخیره شد.'))
-                : undefined,
-              h.div.class('flex flex-wrap gap-2').children(
-                actionButton(h, {
-                  type: 'submit',
-                  loading: model.isSaving,
-                  class: 'flex-1',
-                }).children('ذخیره‌ی تنظیمات نمایش'),
-                actionButton(h, {
-                  variant: 'ghost',
-                  disabled: model.isSaving,
-                  onClick: SettingsMessage.ClickedRefreshPreferences(),
-                }).children('تازه‌سازی'),
-              ),
-            ),
+          }),
         ),
 
-      h.form
-        .attr('aria-labelledby', 'settings-password-title')
-        .class('panel grid grid-cols-1 gap-4 p-4 sm:p-5')
-        .on('submit', SettingsMessage.SubmittedPassword())
-        .children(
-          h.header
-            .class('grid gap-1.5')
+      Form(h, {
+        key: 'settings-password',
+        onEmit: {
+          Submitted: () => SettingsMessage.SubmittedPassword(),
+        },
+        view: form =>
+          form
+            .root(
+              h.form
+                .attr('aria-labelledby', 'settings-password-title')
+                .class('panel grid grid-cols-1 gap-4 p-4 sm:p-5'),
+            )
             .children(
-              h.h2
-                .attr('id', 'settings-password-title')
-                .class('m-0 text-[0.95rem] font-semibold')
-                .children('گذرواژه'),
-              h.p
-                .class('m-0 text-sm leading-7 text-base-content/70')
-                .children(
-                  'گذرواژه فقط در همین مرورگر به کلید ورود تبدیل می‌شود و به سرور نمی‌رسد.',
-                ),
+              Fieldset(h, {
+                props: { disabled: model.isChangingPassword },
+                view: fieldset =>
+                  fieldset
+                    .root(h.fieldset.class('grid grid-cols-1 gap-4'))
+                    .children(
+                      fieldset
+                        .legend(h.header.class('grid gap-1.5'))
+                        .children(
+                          h.h2
+                            .attr('id', 'settings-password-title')
+                            .class('m-0 text-[0.95rem] font-semibold')
+                            .children('گذرواژه'),
+                          h.p
+                            .class('m-0 text-sm leading-7 text-base-content/70')
+                            .children(
+                              'گذرواژه فقط در همین مرورگر به کلید ورود تبدیل می‌شود و به سرور نمی‌رسد.',
+                            ),
+                        ),
+                      textField(h, {
+                        key: 'settings-current',
+                        id: 'settings-current',
+                        label: 'گذرواژه‌ی فعلی',
+                        type: 'password',
+                        autoComplete: 'current-password',
+                        value: Redacted.value(
+                          model.passwordForm.values.currentPassword,
+                        ),
+                        ...fieldProps(currentPassword),
+                        onUpdate: value =>
+                          SettingsMessage.UpdatedCurrentPassword({
+                            value: Redacted.make(value),
+                          }),
+                      }),
+                      textField(h, {
+                        key: 'settings-new',
+                        id: 'settings-new',
+                        label: 'گذرواژه‌ی تازه',
+                        hint: 'حداقل ۱۲ نویسه',
+                        type: 'password',
+                        autoComplete: 'new-password',
+                        value: Redacted.value(
+                          model.passwordForm.values.newPassword,
+                        ),
+                        ...fieldProps(newPassword),
+                        onUpdate: value =>
+                          SettingsMessage.UpdatedNewPassword({
+                            value: Redacted.make(value),
+                          }),
+                      }),
+                      textField(h, {
+                        key: 'settings-confirm',
+                        id: 'settings-confirm',
+                        label: 'تکرار گذرواژه‌ی تازه',
+                        type: 'password',
+                        autoComplete: 'new-password',
+                        value: Redacted.value(
+                          model.passwordForm.values.confirmPassword,
+                        ),
+                        ...fieldProps(confirmPassword),
+                        onUpdate: value =>
+                          SettingsMessage.UpdatedConfirmPassword({
+                            value: Redacted.make(value),
+                          }),
+                      }),
+                      InlineAlert(
+                        h,
+                        Option.getOrUndefined(model.maybePasswordError),
+                      ),
+                      model.hasChangedPassword
+                        ? h.div
+                            .attr('role', 'status')
+                            .class('notice notice-success text-sm leading-7')
+                            .children(h.span.children('گذرواژه تغییر کرد.'))
+                        : undefined,
+                      actionButton(h, {
+                        type: 'submit',
+                        loading: model.isChangingPassword,
+                        class: 'w-full',
+                      }).children('تغییر گذرواژه'),
+                    ),
+              }),
             ),
-          textField(h, {
-            key: 'settings-current',
-            id: 'settings-current',
-            label: 'گذرواژه‌ی فعلی',
-            type: 'password',
-            name: 'currentPassword',
-            autoComplete: 'current-password',
-            value: model.currentPassword,
-            disabled: model.isChangingPassword,
-            onUpdate: value =>
-              SettingsMessage.UpdatedCurrentPassword({ value }),
-          }),
-          textField(h, {
-            key: 'settings-new',
-            id: 'settings-new',
-            label: 'گذرواژه‌ی تازه',
-            hint: 'حداقل ۱۲ نویسه',
-            type: 'password',
-            name: 'newPassword',
-            autoComplete: 'new-password',
-            value: model.newPassword,
-            disabled: model.isChangingPassword,
-            onUpdate: value => SettingsMessage.UpdatedNewPassword({ value }),
-          }),
-          textField(h, {
-            key: 'settings-confirm',
-            id: 'settings-confirm',
-            label: 'تکرار گذرواژه‌ی تازه',
-            type: 'password',
-            name: 'confirmPassword',
-            autoComplete: 'new-password',
-            value: model.confirmPassword,
-            disabled: model.isChangingPassword,
-            onUpdate: value =>
-              SettingsMessage.UpdatedConfirmPassword({ value }),
-          }),
-          InlineAlert(h, Option.getOrUndefined(model.maybePasswordError)),
-          model.hasChangedPassword
-            ? h.div
-                .attr('role', 'status')
-                .class('notice notice-success text-sm leading-7')
-                .children(h.span.children('گذرواژه تغییر کرد.'))
-            : undefined,
-          actionButton(h, {
-            type: 'submit',
-            loading: model.isChangingPassword,
-            class: 'w-full',
-          }).children('تغییر گذرواژه'),
-        ),
+      }),
 
       h.section
         .attr('aria-labelledby', 'settings-push-title')

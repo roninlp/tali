@@ -1,31 +1,14 @@
-import { Clock, Duration, Effect, Queue, Stream } from 'effect'
+import { Clock, Duration, Stream } from 'effect'
 
 /**
- * DOM event subscriptions as Streams, the one adapter every Subscription entry
- * that listens to the browser goes through.
+ * DOM event subscriptions as Streams.
  *
- * A page declares its Subscription entries as `Stream<Message>`; the browser
- * speaks callbacks. `eventStream` bridges the two by running the subscribe
- * callback on acquire and its returned unsubscribe on release, so a route
- * change adds and removes listeners exactly once. The clock, connectivity, and
- * tab-visibility listeners are the same shape on every screen, so they get a
- * named helper here instead of a private copy per module.
+ * The clock, connectivity, and tab-visibility listeners are the same shape on
+ * every screen, so a screen gets a named helper here instead of a private copy
+ * per module. Connectivity and visibility come from the host's
+ * `HtmlSubscription` entries inside a component; the helpers below are for the
+ * app-level services that have no component to declare them.
  */
-
-/** Wrap an `addEventListener`-style subscription as a Stream of its events. */
-export const eventStream = <A>(
-  subscribe: (emit: (value: A) => void) => () => void,
-): Stream.Stream<A> =>
-  Stream.callback<A>(queue =>
-    Effect.acquireRelease(
-      Effect.sync(() =>
-        subscribe(value => {
-          Queue.offerUnsafe(queue, value)
-        }),
-      ),
-      unsubscribe => Effect.sync(unsubscribe),
-    ).pipe(Effect.flatMap(() => Effect.never)),
-  )
 
 const DEFAULT_CLOCK_INTERVAL_MS = 60_000
 
@@ -56,38 +39,3 @@ export const clockEvents = <M>(
     Stream.map(toMessage),
   )
 }
-
-/** The browser going online or offline, as the caller's two Messages. */
-export const onlineEvents = <M>(
-  config: Readonly<{
-    onOnline: () => M
-    onOffline: () => M
-  }>,
-): Stream.Stream<M> =>
-  eventStream(emit => {
-    const onOnline = () => emit(config.onOnline())
-    const onOffline = () => emit(config.onOffline())
-
-    window.addEventListener('online', onOnline)
-    window.addEventListener('offline', onOffline)
-
-    return () => {
-      window.removeEventListener('online', onOnline)
-      window.removeEventListener('offline', onOffline)
-    }
-  })
-
-/** Every tab visibility change, reported as whether the page is visible. */
-export const visibilityEvents = <M>(
-  toMessage: (isVisible: boolean) => M,
-): Stream.Stream<M> =>
-  eventStream(emit => {
-    const onVisibilityChange = () =>
-      emit(toMessage(document.visibilityState !== 'hidden'))
-
-    document.addEventListener('visibilitychange', onVisibilityChange)
-
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-    }
-  })

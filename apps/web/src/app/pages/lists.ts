@@ -3,13 +3,16 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Head, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import {
-  AlertDialog,
   Button,
   Checkbox,
   Dialog,
+  DialogTrigger,
+  Form,
   Menu,
   Progress,
   RadioGroup,
+  SortableList,
+  makeRadioGroup,
 } from 'effect/ui/kit'
 
 import { localizeDigits, uuidV7 } from '@tali/domain'
@@ -39,8 +42,8 @@ import {
   listItemsFor,
   listSummaries,
   manualOrder,
-  movedOrder,
   nextItemOrder,
+  reorderedIds,
   writtenByOther,
   UPDATED_BY_OTHER_LABEL,
 } from '../../lists-model'
@@ -48,6 +51,7 @@ import { pendingIdsOf } from '../../mirror'
 import { MirrorQuery, Sync, type SyncSnapshot } from '../data/sync'
 import { AppRoute } from '../routes'
 import { actionButton } from '../ui/button'
+import { ConfirmDialog } from '../ui/confirm'
 import { EmptyState, InlineAlert } from '../ui/feedback'
 import { textField } from '../ui/field'
 import { PageHeader } from '../ui/page'
@@ -605,8 +609,6 @@ const VISIBILITY_OPTIONS: ReadonlyArray<{
 ]
 
 const ITEM_ACTIONS = [
-  { value: 'up', label: 'بالا' },
-  { value: 'down', label: 'پایین' },
   { value: 'edit', label: 'ویرایش' },
   { value: 'delete', label: 'حذف' },
 ]
@@ -617,13 +619,16 @@ const DIALOG_VIEWPORT_CLASS =
   'fixed inset-0 z-[80] grid place-items-center bg-black/40 p-4'
 
 const SWATCH_CLASS =
-  'size-9 flex-none cursor-pointer rounded-full p-0 ring-1 ring-base-300 ring-inset transition-shadow aria-pressed:ring-2 aria-pressed:ring-base-content'
+  'size-9 flex-none cursor-pointer rounded-full p-0 ring-1 ring-base-300 ring-inset transition-shadow aria-checked:ring-2 aria-checked:ring-base-content'
 
 const ICON_CHOICE_CLASS =
-  'inline-flex size-10 flex-none items-center justify-center rounded-full border border-base-300 bg-base-100 p-0 text-[1.05rem] text-base-content/70 transition-colors hover:border-base-content/25 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary'
+  'inline-flex size-10 flex-none items-center justify-center rounded-full border border-base-300 bg-base-100 p-0 text-[1.05rem] text-base-content/70 transition-colors hover:border-base-content/25 aria-checked:border-primary aria-checked:bg-primary/10 aria-checked:text-primary'
 
 const SEGMENTED_OPTION_CLASS =
   'segmented-option aria-checked:bg-base-100 aria-checked:font-semibold aria-checked:text-base-content aria-checked:shadow-panel'
+
+const DRAG_HANDLE_CLASS =
+  'btn btn-ghost btn-xs btn-square cursor-grab text-base-content/40 hover:text-base-content/70'
 
 const deleteQuestion = (title: string, includesItems: boolean): string =>
   includesItems
@@ -642,6 +647,13 @@ const errorBadge = <M>(h: Html.H<M>) =>
 const loadingState = <M>(h: Html.H<M>, text: string) =>
   EmptyState(h, text).attr('role', 'status')
 
+const liveRegion = <M>(h: Html.H<M>, text: string) =>
+  h.p
+    .attr('role', 'status')
+    .attr('aria-live', 'polite')
+    .class('sr-only')
+    .children(text)
+
 const failureState = <M>(h: Html.H<M>, maybeMessage: string | undefined) =>
   h.p
     .attr('role', 'alert')
@@ -650,75 +662,119 @@ const failureState = <M>(h: Html.H<M>, maybeMessage: string | undefined) =>
 
 // ── Shared form pieces ────────────────────────────────────────────────────
 
+const COLOR_ITEMS = Array.map(COLOR_CHOICES, value => ({ value }))
+
+const ICON_ITEMS = Array.map(ICON_CHOICES, value => ({ value }))
+
 const swatchPicker = <M>(
   h: Html.H<M>,
-  selected: string,
-  onSelect: (color: string) => M,
+  config: {
+    readonly key: string
+    readonly selected: string
+    readonly disabled?: boolean
+    readonly onSelect: (color: string) => M
+  },
 ) =>
   h.fieldset.class('m-0 grid gap-1.5 border-0 p-0').children(
     h.legend
       .class('p-0 text-sm font-medium text-base-content/70')
       .children('رنگ'),
-    h.div.class('flex flex-wrap gap-2').children(
-      COLOR_CHOICES.map(color =>
-        h.button
-          .attr('type', 'button')
-          .class(SWATCH_CLASS)
-          .attr('aria-label', `رنگ ${color}`)
-          .attr('aria-pressed', selected === color ? 'true' : 'false')
-          .attr('style', `background: ${color}`)
-          .on('click', onSelect(color)),
-      ),
-    ),
+    RadioGroup(h, {
+      key: config.key,
+      props: {
+        value: config.selected,
+        items: COLOR_ITEMS,
+        disabled: config.disabled,
+      },
+      onEmit: {
+        Picked: ({ value }) => config.onSelect(value),
+      },
+      view: group =>
+        group
+          .root(h.div.class('flex flex-wrap gap-2').attr('aria-label', 'رنگ'))
+          .children(
+            COLOR_CHOICES.map(color =>
+              group.radio({
+                element: h.button
+                  .class(SWATCH_CLASS)
+                  .attr('aria-label', `رنگ ${color}`)
+                  .attr('style', `background: ${color}`),
+                value: color,
+              }),
+            ),
+          ),
+    }),
   )
 
 const iconPicker = <M>(
   h: Html.H<M>,
-  selected: string,
-  onSelect: (icon: string) => M,
+  config: {
+    readonly key: string
+    readonly selected: string
+    readonly disabled?: boolean
+    readonly onSelect: (icon: string) => M
+  },
 ) =>
   h.fieldset.class('m-0 grid gap-1.5 border-0 p-0').children(
     h.legend
       .class('p-0 text-sm font-medium text-base-content/70')
       .children('نماد'),
-    h.div.class('flex flex-wrap gap-1.5').children(
-      ICON_CHOICES.map(icon =>
-        h.button
-          .attr('type', 'button')
-          .class(ICON_CHOICE_CLASS)
-          .attr('aria-label', `نماد ${icon}`)
-          .attr('aria-pressed', selected === icon ? 'true' : 'false')
-          .on('click', onSelect(icon))
-          .children(icon),
-      ),
-    ),
+    RadioGroup(h, {
+      key: config.key,
+      props: {
+        value: config.selected,
+        items: ICON_ITEMS,
+        disabled: config.disabled,
+      },
+      onEmit: {
+        Picked: ({ value }) => config.onSelect(value),
+      },
+      view: group =>
+        group
+          .root(
+            h.div.class('flex flex-wrap gap-1.5').attr('aria-label', 'نماد'),
+          )
+          .children(
+            ICON_CHOICES.map(icon =>
+              group
+                .radio({
+                  element: h.button
+                    .class(ICON_CHOICE_CLASS)
+                    .attr('aria-label', `نماد ${icon}`),
+                  value: icon,
+                })
+                .children(icon),
+            ),
+          ),
+    }),
   )
 
-const asSort = Schema.decodeUnknownOption(ListSort)
+const SortRadioGroup = makeRadioGroup({ value: ListSort })
 
-const asPlacement = Schema.decodeUnknownOption(CheckedPlacement)
+const PlacementRadioGroup = makeRadioGroup({ value: CheckedPlacement })
 
-const asVisibility = Schema.decodeUnknownOption(ListVisibility)
+const VisibilityRadioGroup = makeRadioGroup({ value: ListVisibility })
 
-const segmentedField = (
+const segmentedField = <Value extends string>(
   h: Html.H<ListDetailMessage>,
+  Radio: ReturnType<typeof makeRadioGroup<Value>>,
   config: {
     readonly key: string
     readonly label: string
-    readonly value: string
+    readonly value: Value
     readonly items: ReadonlyArray<{
-      readonly value: string
+      readonly value: Value
       readonly label: string
     }>
     readonly disabled?: boolean
-    readonly onPick: (value: string) => ListDetailMessage
+    readonly onPick: (value: Value) => ListDetailMessage
   },
 ) =>
   h.div.class('grid gap-1.5').children(
     h.span
       .class('text-sm font-medium text-base-content/70')
       .children(config.label),
-    RadioGroup(h, {
+    Radio(h, {
       key: config.key,
       props: {
         value: config.value,
@@ -814,7 +870,7 @@ const listCard = (
 const createListDialog = (h: Html.H<ListsMessage>, model: ListsModel) =>
   Dialog(h, {
     key: 'lists-create-dialog',
-    props: { open: model.isCreateOpen },
+    props: { open: model.isCreateOpen, id: 'lists-create' },
     onEmit: {
       RequestedOpen: () => ListsMessage.RequestedOpenCreate(),
       RequestedClose: () => ListsMessage.RequestedCloseCreate(),
@@ -835,122 +891,74 @@ const createListDialog = (h: Html.H<ListsMessage>, model: ListsModel) =>
                 .children(
                   'عنوان، رنگ و نماد را انتخاب کنید. هر تغییر اول روی همین دستگاه ذخیره می‌شود.',
                 ),
-              h.form
-                .class('grid gap-3')
-                .on('submit', ListsMessage.SubmittedCreateList())
-                .children(
-                  textField(h, {
-                    key: 'lists-title',
-                    id: 'lists-title',
-                    label: 'عنوان',
-                    value: model.indexTitle,
-                    placeholder: 'مثلاً خرید هفتگی',
-                    autoComplete: 'off',
-                    disabled: model.isCreating,
-                    required: true,
-                    onUpdate: value =>
-                      ListsMessage.UpdatedIndexTitle({ value }),
-                  }),
-                  h.div.class('grid gap-3 sm:grid-cols-2').children(
-                    swatchPicker(h, model.indexColor, color =>
-                      ListsMessage.SelectedIndexColor({ color }),
-                    ),
-                    iconPicker(h, model.indexIcon, icon =>
-                      ListsMessage.SelectedIndexIcon({ icon }),
-                    ),
-                  ),
-                  Checkbox(h, {
-                    key: 'lists-private-check',
-                    props: {
-                      checked: model.indexVisibility === 'private',
+              Form(h, {
+                onEmit: { Submitted: () => ListsMessage.SubmittedCreateList() },
+                view: form =>
+                  form.root(h.form.class('grid gap-3')).children(
+                    textField(h, {
+                      key: 'lists-title',
+                      id: 'lists-title',
+                      label: 'عنوان',
+                      value: model.indexTitle,
+                      placeholder: 'مثلاً خرید هفتگی',
+                      autoComplete: 'off',
                       disabled: model.isCreating,
-                    },
-                    onEmit: {
-                      Toggled: ({ checked }) =>
-                        ListsMessage.ToggledIndexVisibility({
-                          isPrivate: checked,
-                        }),
-                    },
-                    view: checkbox =>
-                      h.label
-                        .class('flex items-center gap-2 text-sm')
-                        .children(
-                          checkbox
-                            .root(h.button.class('form-check'))
-                            .children(checkbox.indicator(h.span)),
-                          'فقط خودم ببینم (خصوصی)',
-                        ),
-                  }),
-                  InlineAlert(h, Option.getOrUndefined(model.maybeError)),
-                  h.div.class('flex justify-end gap-2').children(
-                    Button(h, {
-                      element: dialog.close(h.button.class('btn btn-ghost')),
-                    }).children('انصراف'),
-                    actionButton(h, {
-                      type: 'submit',
-                      loading: model.isCreating,
-                      disabled: model.indexTitle.trim() === '',
-                    }).children('ساختن فهرست'),
+                      required: true,
+                      onUpdate: value =>
+                        ListsMessage.UpdatedIndexTitle({ value }),
+                    }),
+                    h.div.class('grid gap-3 sm:grid-cols-2').children(
+                      swatchPicker(h, {
+                        key: 'lists-create-color',
+                        selected: model.indexColor,
+                        disabled: model.isCreating,
+                        onSelect: color =>
+                          ListsMessage.SelectedIndexColor({ color }),
+                      }),
+                      iconPicker(h, {
+                        key: 'lists-create-icon',
+                        selected: model.indexIcon,
+                        disabled: model.isCreating,
+                        onSelect: icon =>
+                          ListsMessage.SelectedIndexIcon({ icon }),
+                      }),
+                    ),
+                    Checkbox(h, {
+                      key: 'lists-private-check',
+                      props: {
+                        checked: model.indexVisibility === 'private',
+                        disabled: model.isCreating,
+                      },
+                      onEmit: {
+                        Toggled: ({ checked }) =>
+                          ListsMessage.ToggledIndexVisibility({
+                            isPrivate: checked,
+                          }),
+                      },
+                      view: checkbox =>
+                        h.label
+                          .class('flex items-center gap-2 text-sm')
+                          .children(
+                            checkbox
+                              .root(h.button.class('form-check'))
+                              .children(checkbox.indicator(h.span)),
+                            'فقط خودم ببینم (خصوصی)',
+                          ),
+                    }),
+                    InlineAlert(h, Option.getOrUndefined(model.maybeError)),
+                    h.div.class('flex justify-end gap-2').children(
+                      Button(h, {
+                        element: dialog.close(h.button.class('btn btn-ghost')),
+                      }).children('انصراف'),
+                      actionButton(h, {
+                        type: 'submit',
+                        loading: model.isCreating,
+                        disabled: model.indexTitle.trim() === '',
+                      }).children('ساختن فهرست'),
+                    ),
                   ),
-                ),
+              }),
             ),
-          ),
-        ),
-      ),
-  })
-
-const deleteListDialog = <M>(
-  h: Html.H<M>,
-  pending: PendingDelete | undefined,
-  onClose: M,
-  onConfirm: M,
-) =>
-  AlertDialog(h, {
-    key: 'lists-delete-dialog',
-    props: { open: pending !== undefined },
-    onEmit: {
-      RequestedOpen: () => undefined,
-      RequestedClose: () => onClose,
-      Settled: () => undefined,
-    },
-    view: alertDialog =>
-      h.div.children(
-        alertDialog.portal(h.div)?.children(
-          alertDialog.viewport(h.div.class(DIALOG_VIEWPORT_CLASS)).children(
-            alertDialog
-              .popup(
-                h.div.class(
-                  'panel grid w-[22rem] max-w-[calc(100vw-2rem)] gap-3 p-5',
-                ),
-              )
-              .children(
-                alertDialog
-                  .title(h.h2.class('m-0 text-base font-bold'))
-                  .children('حذف فهرست'),
-                alertDialog
-                  .description(
-                    h.p.class('m-0 text-sm leading-7 text-base-content/70'),
-                  )
-                  .children(
-                    pending === undefined
-                      ? ''
-                      : deleteQuestion(
-                          pending.title,
-                          pending.scope === 'index',
-                        ),
-                  ),
-                h.div.class('flex justify-start gap-2').children(
-                  alertDialog
-                    .initialFocus(
-                      alertDialog.close(h.button.class('btn btn-ghost')),
-                    )
-                    .children('انصراف'),
-                  actionButton(h, {
-                    variant: 'error',
-                    onClick: onConfirm,
-                  }).children('حذف'),
-                ),
-              ),
           ),
         ),
       ),
@@ -983,14 +991,19 @@ const listsIndexView = (
       item => item.hasSyncError,
     )
 
+  const maybePendingDelete = Option.getOrUndefined(model.maybePendingDelete)
+
   return h.div.class('page-wrap grid gap-4').children(
     PageHeader(h, {
       title: 'فهرست‌ها',
       subtitle:
         'فهرست خرید، کارهای خانه یا هر چک‌لیست مشترک. هر تغییر اول روی همین دستگاه ذخیره می‌شود.',
-      actions: actionButton(h, {
-        onClick: ListsMessage.RequestedOpenCreate(),
-      }).children('فهرست تازه'),
+      actions: DialogTrigger(h, {
+        props: { open: model.isCreateOpen, popupId: 'lists-create' },
+        onPress: ListsMessage.RequestedOpenCreate(),
+      })
+        .class('btn btn-primary')
+        .children('فهرست تازه'),
     }),
     snapshot.isOnline
       ? undefined
@@ -1039,17 +1052,28 @@ const listsIndexView = (
           ),
     ),
     createListDialog(h, model),
-    deleteListDialog(
-      h,
-      Option.getOrUndefined(model.maybePendingDelete),
-      ListsMessage.RequestedCloseDelete(),
-      ListsMessage.ConfirmedDeleteList(),
-    ),
-    h.p
-      .class('sr-only')
-      .attr('role', 'status')
-      .attr('aria-live', 'polite')
-      .children(model.announcement),
+    ConfirmDialog(h, {
+      key: 'lists-delete-dialog',
+      props: {
+        open: maybePendingDelete !== undefined,
+        title: 'حذف فهرست',
+        body:
+          maybePendingDelete === undefined
+            ? ''
+            : deleteQuestion(
+                maybePendingDelete.title,
+                maybePendingDelete.scope === 'index',
+              ),
+        confirmLabel: 'حذف',
+        cancelLabel: 'انصراف',
+        danger: true,
+      },
+      onEmit: {
+        Confirmed: () => ListsMessage.ConfirmedDeleteList(),
+        Cancelled: () => ListsMessage.RequestedCloseDelete(),
+      },
+    }),
+    liveRegion(h, model.announcement),
   )
 }
 
@@ -1062,7 +1086,7 @@ const editListDialog = (
 ) =>
   Dialog(h, {
     key: 'list-edit-dialog',
-    props: { open: model.isEditOpen },
+    props: { open: model.isEditOpen, id: 'list-edit' },
     onEmit: {
       RequestedOpen: () => undefined,
       RequestedClose: () => ListDetailMessage.RequestedCloseEdit(),
@@ -1076,81 +1100,84 @@ const editListDialog = (
               dialog
                 .title(h.h2.class('m-0 text-lg font-bold'))
                 .children('ویرایش فهرست'),
-              h.form
-                .class('grid gap-3')
-                .on('submit', ListDetailMessage.SubmittedSaveList())
-                .children(
-                  textField(h, {
-                    key: 'list-title',
-                    id: 'list-title',
-                    label: 'عنوان فهرست',
-                    value: model.editTitle,
-                    disabled: model.isSaving,
-                    required: true,
-                    onUpdate: value =>
-                      ListDetailMessage.UpdatedEditTitle({ value }),
-                  }),
-                  h.div.class('grid gap-3 sm:grid-cols-2').children(
-                    swatchPicker(h, model.editColor, color =>
-                      ListDetailMessage.SelectedEditColor({ color }),
-                    ),
-                    iconPicker(h, model.editIcon, icon =>
-                      ListDetailMessage.SelectedEditIcon({ icon }),
-                    ),
-                  ),
-                  h.div.class('grid gap-3 sm:grid-cols-3').children(
-                    segmentedField(h, {
-                      key: 'list-sort',
-                      label: 'مرتب‌سازی',
-                      value: model.editSort,
-                      items: SORT_OPTIONS,
+              Form(h, {
+                onEmit: {
+                  Submitted: () => ListDetailMessage.SubmittedSaveList(),
+                },
+                view: form =>
+                  form.root(h.form.class('grid gap-3')).children(
+                    textField(h, {
+                      key: 'list-title',
+                      id: 'list-title',
+                      label: 'عنوان فهرست',
+                      value: model.editTitle,
                       disabled: model.isSaving,
-                      onPick: sort =>
-                        ListDetailMessage.SelectedEditSort({
-                          sort: Option.getOrElse(asSort(sort), () => 'manual'),
-                        }),
+                      required: true,
+                      onUpdate: value =>
+                        ListDetailMessage.UpdatedEditTitle({ value }),
                     }),
-                    segmentedField(h, {
-                      key: 'list-placement',
-                      label: 'جای موارد تیک‌خورده',
-                      value: model.editPlacement,
-                      items: PLACEMENT_OPTIONS,
-                      disabled: model.isSaving,
-                      onPick: placement =>
-                        ListDetailMessage.SelectedEditPlacement({
-                          placement: Option.getOrElse(
-                            asPlacement(placement),
-                            () => 'bottom',
-                          ),
-                        }),
-                    }),
-                    segmentedField(h, {
-                      key: 'list-visibility',
-                      label: 'دسترسی',
-                      value: model.editVisibility,
-                      items: VISIBILITY_OPTIONS,
-                      disabled: model.isSaving || !isOwner,
-                      onPick: visibility =>
-                        ListDetailMessage.SelectedEditVisibility({
-                          visibility: Option.getOrElse(
-                            asVisibility(visibility),
-                            () => 'shared',
-                          ),
-                        }),
-                    }),
+                    h.div.class('grid gap-3 sm:grid-cols-2').children(
+                      swatchPicker(h, {
+                        key: 'lists-edit-color',
+                        selected: model.editColor,
+                        disabled: model.isSaving,
+                        onSelect: color =>
+                          ListDetailMessage.SelectedEditColor({ color }),
+                      }),
+                      iconPicker(h, {
+                        key: 'lists-edit-icon',
+                        selected: model.editIcon,
+                        disabled: model.isSaving,
+                        onSelect: icon =>
+                          ListDetailMessage.SelectedEditIcon({ icon }),
+                      }),
+                    ),
+                    h.div.class('grid gap-3 sm:grid-cols-3').children(
+                      segmentedField(h, SortRadioGroup, {
+                        key: 'list-sort',
+                        label: 'مرتب‌سازی',
+                        value: model.editSort,
+                        items: SORT_OPTIONS,
+                        disabled: model.isSaving,
+                        onPick: sort =>
+                          ListDetailMessage.SelectedEditSort({ sort }),
+                      }),
+                      segmentedField(h, PlacementRadioGroup, {
+                        key: 'list-placement',
+                        label: 'جای موارد تیک‌خورده',
+                        value: model.editPlacement,
+                        items: PLACEMENT_OPTIONS,
+                        disabled: model.isSaving,
+                        onPick: placement =>
+                          ListDetailMessage.SelectedEditPlacement({
+                            placement,
+                          }),
+                      }),
+                      segmentedField(h, VisibilityRadioGroup, {
+                        key: 'list-visibility',
+                        label: 'دسترسی',
+                        value: model.editVisibility,
+                        items: VISIBILITY_OPTIONS,
+                        disabled: model.isSaving || !isOwner,
+                        onPick: visibility =>
+                          ListDetailMessage.SelectedEditVisibility({
+                            visibility,
+                          }),
+                      }),
+                    ),
+                    InlineAlert(h, Option.getOrUndefined(model.maybeEditError)),
+                    h.div.class('flex justify-end gap-2').children(
+                      Button(h, {
+                        element: dialog.close(h.button.class('btn btn-ghost')),
+                      }).children('انصراف'),
+                      actionButton(h, {
+                        type: 'submit',
+                        loading: model.isSaving,
+                        disabled: model.editTitle.trim() === '',
+                      }).children('ذخیره‌ی فهرست'),
+                    ),
                   ),
-                  InlineAlert(h, Option.getOrUndefined(model.maybeEditError)),
-                  h.div.class('flex justify-end gap-2').children(
-                    Button(h, {
-                      element: dialog.close(h.button.class('btn btn-ghost')),
-                    }).children('انصراف'),
-                    actionButton(h, {
-                      type: 'submit',
-                      loading: model.isSaving,
-                      disabled: model.editTitle.trim() === '',
-                    }).children('ذخیره‌ی فهرست'),
-                  ),
-                ),
+              }),
             ),
           ),
         ),
@@ -1177,33 +1204,36 @@ const editItemDialog = (h: Html.H<ListDetailMessage>, model: ListDetailModel) =>
                   dialog
                     .title(h.h2.class('m-0 text-lg font-bold'))
                     .children('ویرایش مورد'),
-                  h.form
-                    .class('grid gap-3')
-                    .on('submit', ListDetailMessage.SubmittedUpdateItem())
-                    .children(
-                      textField(h, {
-                        key: `list-item-name-${editor.itemId}`,
-                        id: 'list-item-name',
-                        label: 'نام مورد',
-                        value: editor.name,
-                        disabled: model.isUpdatingItem,
-                        required: true,
-                        onUpdate: value =>
-                          ListDetailMessage.UpdatedItemName({ value }),
-                      }),
-                      h.div.class('flex justify-end gap-2').children(
-                        Button(h, {
-                          element: dialog.close(
-                            h.button.class('btn btn-ghost'),
-                          ),
-                        }).children('انصراف'),
-                        actionButton(h, {
-                          type: 'submit',
-                          loading: model.isUpdatingItem,
-                          disabled: editor.name.trim() === '',
-                        }).children('ذخیره‌ی مورد'),
+                  Form(h, {
+                    onEmit: {
+                      Submitted: () => ListDetailMessage.SubmittedUpdateItem(),
+                    },
+                    view: form =>
+                      form.root(h.form.class('grid gap-3')).children(
+                        textField(h, {
+                          key: `list-item-name-${editor.itemId}`,
+                          id: 'list-item-name',
+                          label: 'نام مورد',
+                          value: editor.name,
+                          disabled: model.isUpdatingItem,
+                          required: true,
+                          onUpdate: value =>
+                            ListDetailMessage.UpdatedItemName({ value }),
+                        }),
+                        h.div.class('flex justify-end gap-2').children(
+                          Button(h, {
+                            element: dialog.close(
+                              h.button.class('btn btn-ghost'),
+                            ),
+                          }).children('انصراف'),
+                          actionButton(h, {
+                            type: 'submit',
+                            loading: model.isUpdatingItem,
+                            disabled: editor.name.trim() === '',
+                          }).children('ذخیره‌ی مورد'),
+                        ),
                       ),
-                    ),
+                  }),
                 ),
               ),
             ),
@@ -1215,31 +1245,8 @@ const itemMenu = (
   h: Html.H<ListDetailMessage>,
   model: ListDetailModel,
   item: ListItemRow,
-  isManual: boolean,
-  manualIds: ReadonlyArray<string>,
-  items: ReadonlyArray<ListItemRow>,
 ) => {
-  const manualIndex = manualIds.indexOf(item.id)
-
-  const reorderMessage = (direction: -1 | 1) => {
-    const orderedIds = movedOrder(items, item.id, direction)
-
-    const unchanged = orderedIds.every((id, index) => id === manualIds[index])
-
-    return unchanged
-      ? undefined
-      : ListDetailMessage.ReorderedItems({ orderedIds })
-  }
-
   const onPick = (value: string): ListDetailMessage | undefined => {
-    if (value === 'up') {
-      return reorderMessage(-1)
-    }
-
-    if (value === 'down') {
-      return reorderMessage(1)
-    }
-
     if (value === 'edit') {
       return ListDetailMessage.RequestedEditItem({
         itemId: item.id,
@@ -1257,29 +1264,11 @@ const itemMenu = (
     return undefined
   }
 
-  const actions = ITEM_ACTIONS.map(action => {
-    if (action.value === 'up') {
-      return { ...action, disabled: !isManual || manualIndex <= 0 }
-    }
-
-    if (action.value === 'down') {
-      return {
-        ...action,
-        disabled:
-          !isManual ||
-          manualIndex === -1 ||
-          manualIndex >= manualIds.length - 1,
-      }
-    }
-
-    return action
-  })
-
   return Menu(h, {
     key: `${item.id}-actions`,
     props: {
       open: Option.contains(model.maybeItemMenu, item.id),
-      items: actions,
+      items: ITEM_ACTIONS,
       modal: false,
     },
     onEmit: {
@@ -1301,7 +1290,7 @@ const itemMenu = (
           .children('⋮'),
         menu.positioner(h.div).children(
           menu.popup(h.div.class('float-card w-44 p-1')).children(
-            actions.map(action =>
+            ITEM_ACTIONS.map(action =>
               menu
                 .item({
                   element: h.div.class('menu-option'),
@@ -1315,22 +1304,37 @@ const itemMenu = (
   })
 }
 
+type SortableListParts = Parameters<
+  Parameters<typeof SortableList>[1]['view']
+>[0]
+
 const itemRow = (
   h: Html.H<ListDetailMessage>,
   model: ListDetailModel,
   item: ListItemRow,
-  isManual: boolean,
   isPending: boolean,
   maybeUserId: Option.Option<string>,
-  manualIds: ReadonlyArray<string>,
-  items: ReadonlyArray<ListItemRow>,
-) =>
-  h.li
-    .key(item.id)
+  sortable: SortableListParts | undefined,
+) => {
+  const row =
+    sortable === undefined
+      ? h.li.key(item.id)
+      : sortable.item({ element: h.li, id: item.id })
+
+  return row
     .class(
       'flex min-w-0 items-start gap-2.5 px-4 py-3 transition-colors hover:bg-base-content/[0.03]',
     )
     .children(
+      sortable === undefined
+        ? undefined
+        : sortable
+            .handle({
+              element: h.button.class(DRAG_HANDLE_CLASS),
+              id: item.id,
+            })
+            .attr('aria-label', `جابه‌جایی ${item.name}`)
+            .children('⠿'),
       Checkbox(h, {
         key: `${item.id}-check`,
         props: { checked: item.done },
@@ -1382,7 +1386,7 @@ const itemRow = (
                 : undefined,
             ),
         ),
-      itemMenu(h, model, item, isManual, manualIds, items),
+      itemMenu(h, model, item),
       actionButton(h, {
         onClick: ListDetailMessage.ClickedDeleteItem({
           itemId: item.id,
@@ -1393,6 +1397,7 @@ const itemRow = (
         ariaLabel: `حذف ${item.name}`,
       }).children('حذف'),
     )
+}
 
 const progressBar = (
   h: Html.H<ListDetailMessage>,
@@ -1464,6 +1469,19 @@ const detailBody = (
   const hasSyncError =
     list.hasSyncError || Array.some(items, item => item.hasSyncError)
 
+  const maybePendingDelete = Option.getOrUndefined(model.maybePendingDelete)
+
+  const visibleIds = Array.map(itemsView.visible, item => item.id)
+
+  const nameOf = (id: string): string =>
+    Option.match(
+      Array.findFirst(itemsView.visible, item => item.id === id),
+      {
+        onNone: () => '',
+        onSome: item => item.name,
+      },
+    )
+
   return h.div.class('grid min-w-0 gap-4').children(
     PageHeader(h, {
       title: list.title,
@@ -1471,10 +1489,9 @@ const detailBody = (
         itemsView.doneCount,
       )} انجام‌شده${list.visibility === 'private' ? ' · خصوصی' : ''}`,
       actions: h.div.class('flex flex-wrap items-center gap-1.5').children(
-        actionButton(h, {
-          size: 'sm',
-          variant: 'soft',
-          onClick: ListDetailMessage.RequestedOpenEdit({
+        DialogTrigger(h, {
+          props: { open: model.isEditOpen, popupId: 'list-edit' },
+          onPress: ListDetailMessage.RequestedOpenEdit({
             title: list.title,
             color: list.color,
             icon: list.icon,
@@ -1482,7 +1499,9 @@ const detailBody = (
             checkedPlacement: list.checkedPlacement,
             visibility: list.visibility,
           }),
-        }).children('ویرایش فهرست'),
+        })
+          .class('btn btn-soft btn-sm')
+          .children('ویرایش فهرست'),
         actionButton(h, {
           size: 'sm',
           variant: 'error',
@@ -1521,32 +1540,34 @@ const detailBody = (
           .class('m-0 text-lg font-bold')
           .attr('id', 'lists-entry-title')
           .children('افزودن مورد'),
-        h.form
-          .class('flex min-w-0 items-center gap-2')
-          .on(
-            'submit',
-            ListDetailMessage.SubmittedAddItem({
-              order: nextItemOrder(items),
-            }),
-          )
-          .children(
-            textField(h, {
-              key: 'lists-item-draft',
-              id: 'lists-item-draft',
-              label: 'نام مورد تازه',
-              value: model.itemDraft,
-              placeholder: 'مورد تازه… (Enter برای مورد بعد)',
-              autoComplete: 'off',
-              disabled: model.isAddingItem,
-              class: 'min-w-0 flex-1',
-              onUpdate: value => ListDetailMessage.UpdatedItemDraft({ value }),
-            }),
-            actionButton(h, {
-              type: 'submit',
-              loading: model.isAddingItem,
-              disabled: model.itemDraft.trim() === '',
-            }).children('افزودن'),
-          ),
+        Form(h, {
+          onEmit: {
+            Submitted: () =>
+              ListDetailMessage.SubmittedAddItem({
+                order: nextItemOrder(items),
+              }),
+          },
+          view: form =>
+            form.root(h.form.class('flex min-w-0 items-center gap-2')).children(
+              textField(h, {
+                key: 'lists-item-draft',
+                id: 'lists-item-draft',
+                label: 'نام مورد تازه',
+                value: model.itemDraft,
+                placeholder: 'مورد تازه… (Enter برای مورد بعد)',
+                autoComplete: 'off',
+                disabled: model.isAddingItem,
+                class: 'min-w-0 flex-1',
+                onUpdate: value =>
+                  ListDetailMessage.UpdatedItemDraft({ value }),
+              }),
+              actionButton(h, {
+                type: 'submit',
+                loading: model.isAddingItem,
+                disabled: model.itemDraft.trim() === '',
+              }).children('افزودن'),
+            ),
+        }),
         h.p
           .class('soft-note m-0')
           .children(
@@ -1556,46 +1577,109 @@ const detailBody = (
     itemsView.visible.length === 0
       ? EmptyState(h, 'هنوز موردی ندارد. اولین مورد را از کادر بالا اضافه کنید.')
       : h.div.class('grid gap-2').children(
-          h.ul
-            .class(
-              'panel m-0 list-none divide-y divide-base-300 overflow-hidden p-0',
-            )
-            .attr('aria-label', 'موارد فهرست')
-            .children(
-              itemsView.visible.map(item =>
-                itemRow(
-                  h,
-                  model,
-                  item,
-                  list.sort === 'manual',
-                  pendingItemSet.has(item.id),
-                  maybeUserId,
-                  manualIds,
-                  items,
+          list.sort === 'manual'
+            ? SortableList(h, {
+                key: 'list-items-sortable',
+                props: { items: visibleIds },
+                onEmit: ({ from, to }) => {
+                  const movedId = visibleIds[from]
+
+                  const targetId = visibleIds[to]
+
+                  if (
+                    movedId === undefined ||
+                    targetId === undefined ||
+                    movedId === targetId
+                  ) {
+                    return undefined
+                  }
+
+                  return ListDetailMessage.ReorderedItems({
+                    orderedIds: reorderedIds(manualIds, movedId, targetId),
+                  })
+                },
+                view: sortable =>
+                  h.div(
+                    sortable
+                      .list(
+                        h.ul
+                          .class(
+                            'panel m-0 list-none divide-y divide-base-300 overflow-hidden p-0',
+                          )
+                          .attr('aria-label', 'موارد فهرست'),
+                      )
+                      .children(
+                        itemsView.visible.map(item =>
+                          itemRow(
+                            h,
+                            model,
+                            item,
+                            pendingItemSet.has(item.id),
+                            maybeUserId,
+                            sortable,
+                          ),
+                        ),
+                      ),
+                    sortable
+                      .status(h.p.class('sr-only'))
+                      .children(
+                        sortable.announcement === undefined
+                          ? ''
+                          : `${nameOf(sortable.announcement.id)} — جای ${localizeDigits(
+                              sortable.announcement.position,
+                            )} از ${localizeDigits(sortable.announcement.count)}`,
+                      ),
+                  ),
+              })
+            : h.ul
+                .class(
+                  'panel m-0 list-none divide-y divide-base-300 overflow-hidden p-0',
+                )
+                .attr('aria-label', 'موارد فهرست')
+                .children(
+                  itemsView.visible.map(item =>
+                    itemRow(
+                      h,
+                      model,
+                      item,
+                      pendingItemSet.has(item.id),
+                      maybeUserId,
+                      undefined,
+                    ),
+                  ),
                 ),
-              ),
-            ),
           list.sort === 'manual'
             ? h.p
                 .class('soft-note m-0')
                 .children(
-                  'برای جابه‌جایی دستی، از منوی هر مورد بالا یا پایین را بزنید.',
+                  'برای جابه‌جایی، دسته‌ی هر مورد را بکشید یا با کلیدهای بالا و پایین جابه‌جا کنید.',
                 )
             : undefined,
         ),
     editListDialog(h, model, isOwner),
     editItemDialog(h, model),
-    deleteListDialog(
-      h,
-      Option.getOrUndefined(model.maybePendingDelete),
-      ListDetailMessage.RequestedCloseDelete(),
-      ListDetailMessage.ConfirmedDeleteList(),
-    ),
-    h.p
-      .class('sr-only')
-      .attr('role', 'status')
-      .attr('aria-live', 'polite')
-      .children(model.announcement),
+    ConfirmDialog(h, {
+      key: 'list-delete-dialog',
+      props: {
+        open: maybePendingDelete !== undefined,
+        title: 'حذف فهرست',
+        body:
+          maybePendingDelete === undefined
+            ? ''
+            : deleteQuestion(
+                maybePendingDelete.title,
+                maybePendingDelete.scope === 'index',
+              ),
+        confirmLabel: 'حذف',
+        cancelLabel: 'انصراف',
+        danger: true,
+      },
+      onEmit: {
+        Confirmed: () => ListDetailMessage.ConfirmedDeleteList(),
+        Cancelled: () => ListDetailMessage.RequestedCloseDelete(),
+      },
+    }),
+    liveRegion(h, model.announcement),
   )
 }
 
@@ -1608,7 +1692,6 @@ const listDetailView = (
   const maybeList = findListRow(snapshot.mirror.lists, listId)
 
   return h.div.class('page-wrap grid gap-4').children(
-    h.h1.class('sr-only').children('فهرست'),
     h.div.class('flex flex-wrap gap-1.5').children(backLink(h)),
     Option.match(maybeList, {
       onNone: () =>
@@ -1710,15 +1793,9 @@ export const ListsPageNoDeps = ListsPageDef.make({
 
     UpdatedIndexTitle: ($, { value }) => $.evolve({ indexTitle: value }),
 
-    SelectedIndexColor: ($, { color }) =>
-      Array.contains(COLOR_CHOICES, color)
-        ? $.evolve({ indexColor: color })
-        : $.model,
+    SelectedIndexColor: ($, { color }) => $.evolve({ indexColor: color }),
 
-    SelectedIndexIcon: ($, { icon }) =>
-      Array.contains(ICON_CHOICES, icon)
-        ? $.evolve({ indexIcon: icon })
-        : $.model,
+    SelectedIndexIcon: ($, { icon }) => $.evolve({ indexIcon: icon }),
 
     ToggledIndexVisibility: ($, { isPrivate }) =>
       $.evolve({ indexVisibility: isPrivate ? 'private' : 'shared' }),
@@ -1861,15 +1938,9 @@ export const ListPageNoDeps = ListPageDef.make({
 
     UpdatedEditTitle: ($, { value }) => $.evolve({ editTitle: value }),
 
-    SelectedEditColor: ($, { color }) =>
-      Array.contains(COLOR_CHOICES, color)
-        ? $.evolve({ editColor: color })
-        : $.model,
+    SelectedEditColor: ($, { color }) => $.evolve({ editColor: color }),
 
-    SelectedEditIcon: ($, { icon }) =>
-      Array.contains(ICON_CHOICES, icon)
-        ? $.evolve({ editIcon: icon })
-        : $.model,
+    SelectedEditIcon: ($, { icon }) => $.evolve({ editIcon: icon }),
 
     SelectedEditSort: ($, { sort }) => $.evolve({ editSort: sort }),
 

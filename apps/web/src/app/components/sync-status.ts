@@ -14,49 +14,58 @@ import { MirrorQuery, type SyncSnapshot } from '../data/sync'
 
 const faNumber = new Intl.NumberFormat('fa-IR')
 
-const toneOf = (snapshot: SyncSnapshot): 'success' | 'warning' | 'error' => {
-  if (snapshot.status === 'failed') return 'error'
+type SyncTone = 'success' | 'warning' | 'error'
 
-  if (snapshot.isHalted || snapshot.failed > 0) return 'error'
-
-  if (!snapshot.isOnline) return 'warning'
-
-  if (snapshot.pending > 0) return 'warning'
-
-  return 'success'
+const DOT_CLASS: Readonly<Record<SyncTone, string>> = {
+  success: 'bg-success',
+  warning: 'bg-warning',
+  error: 'bg-error',
 }
 
-const labelOf = (snapshot: SyncSnapshot): string => {
+type SyncDescription = Readonly<{
+  tone: SyncTone
+  label: string
+}>
+
+const describe = (snapshot: SyncSnapshot): SyncDescription => {
   if (snapshot.status === 'idle' || snapshot.status === 'opening') {
-    return 'در حال آماده‌سازی…'
+    return { tone: 'warning', label: 'در حال آماده‌سازی…' }
   }
 
-  if (snapshot.status === 'failed') return 'حافظه‌ی محلی در دسترس نیست'
+  if (snapshot.status === 'failed') {
+    return { tone: 'error', label: 'حافظه‌ی محلی در دسترس نیست' }
+  }
 
-  if (snapshot.isHalted) return 'نشست منقضی شد'
+  if (snapshot.isHalted) {
+    return { tone: 'error', label: 'نشست منقضی شد' }
+  }
 
   if (snapshot.failed > 0) {
-    return `${faNumber.format(snapshot.failed)} تغییر ذخیره نشد`
+    return {
+      tone: 'error',
+      label: `${faNumber.format(snapshot.failed)} تغییر ذخیره نشد`,
+    }
   }
 
-  if (!snapshot.isOnline) return 'آفلاین'
+  if (!snapshot.isOnline) {
+    return { tone: 'warning', label: 'آفلاین' }
+  }
 
   if (snapshot.pending > 0) {
-    return `${faNumber.format(snapshot.pending)} تغییر در انتظار ارسال`
+    return {
+      tone: 'warning',
+      label: `${faNumber.format(snapshot.pending)} تغییر در انتظار ارسال`,
+    }
   }
 
-  return snapshot.hasHousehold ? 'همگام' : 'حافظه‌ی محلی فعال'
+  return {
+    tone: 'success',
+    label: snapshot.hasHousehold ? 'همگام' : 'حافظه‌ی محلی فعال',
+  }
 }
 
-const dotClass = (snapshot: SyncSnapshot): string => {
-  const tone = toneOf(snapshot)
-
-  if (tone === 'error') return 'bg-error'
-
-  if (tone === 'warning') return 'bg-warning'
-
-  return 'bg-success'
-}
+const PILL_CLASS =
+  'badge badge-sm h-7 gap-1.5 border-base-300 bg-base-100 px-2.5 text-[0.72rem] whitespace-nowrap text-base-content/70'
 
 const SyncPill = Html.component({
   name: 'SyncPill',
@@ -73,32 +82,40 @@ const SyncPill = Html.component({
       onInitial: () =>
         h.span
           .attr('role', 'status')
-          .class(
-            'badge badge-sm h-7 gap-1.5 border-base-300 bg-base-100 px-2.5 text-[0.72rem] whitespace-nowrap text-base-content/70',
-          )
+          .class(PILL_CLASS)
           .children(
             h.span
               .attr('aria-hidden', 'true')
               .class('size-1.5 rounded-full bg-base-content/30'),
             'در حال آماده‌سازی…',
           ),
-      onFailure: () => h.span.class('sr-only').children(''),
-      onSuccess: ({ value }) =>
+      onFailure: () =>
         h.span
           .attr('role', 'status')
-          .attr('aria-live', 'polite')
-          .attr('data-sync-tone', toneOf(value))
-          .attr('title', Option.getOrUndefined(value.maybeError))
-          .class(
-            'badge badge-sm h-7 gap-1.5 border-base-300 bg-base-100 px-2.5 text-[0.72rem] whitespace-nowrap text-base-content/70',
-          )
+          .attr('data-sync-tone', 'error')
+          .class(PILL_CLASS)
           .children(
             h.span
               .attr('aria-hidden', 'true')
-              .class(`size-1.5 rounded-full ${dotClass(value)}`),
-            labelOf(value),
-            value.isSyncing ? '…' : undefined,
+              .class('size-1.5 rounded-full bg-error'),
+            'حافظه‌ی محلی در دسترس نیست',
           ),
+      onSuccess: ({ value }) => {
+        const { tone, label } = describe(value)
+
+        return h.span
+          .attr('role', 'status')
+          .attr('data-sync-tone', tone)
+          .attr('title', Option.getOrUndefined(value.maybeError))
+          .class(PILL_CLASS)
+          .children(
+            h.span
+              .attr('aria-hidden', 'true')
+              .class(`size-1.5 rounded-full ${DOT_CLASS[tone]}`),
+            label,
+            value.isSyncing ? '…' : undefined,
+          )
+      },
     }),
 })
 

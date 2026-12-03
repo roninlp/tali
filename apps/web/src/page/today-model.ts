@@ -1,20 +1,13 @@
 import { Array, Option, Schema } from 'effect'
-import { UiSchema } from 'effect/ui'
 
 import {
-  DEFAULT_TIME_ZONE,
   JALALI_MONTHS,
   JALALI_WEEKDAYS,
-  addJalaliDays,
   formatJalaliDate,
   jalaliWeek,
   localizeDigits,
-  moveDashboardSection,
   normalizeDashboardSectionOrder,
-  resolveTimeZone,
-  taskBucketBounds,
   taskBucketOf,
-  toIsoDate,
   toJalaliDate,
   toJalaliFields,
 } from '@tali/domain'
@@ -30,6 +23,19 @@ import {
   sortTasks,
   taskRowFromServer,
 } from '../mirror'
+import {
+  boundsFor,
+  dueLabel,
+  shiftLocalDate,
+  validTimeZone,
+} from './tasks-model'
+
+/**
+ * The date and due-label helpers are the task board's: both pages read the
+ * same rows through the same Jalali formatting. Re-exported here so the
+ * dashboard keeps one import boundary.
+ */
+export { boundsFor, dueLabel, shiftLocalDate, validTimeZone }
 
 /**
  * The Today dashboard's pure client model, ported from
@@ -76,19 +82,6 @@ export const HabitWindow = Schema.Literals([7, 30, 90])
 
 export type HabitWindow = typeof HabitWindow.Type
 
-export const TodayFetchState = UiSchema.TaggedEnum({
-  Idle: {},
-  Ready: {},
-  Offline: {},
-  Error: {},
-})
-
-export type TodayFetchState = typeof TodayFetchState.Type
-
-export const TodaySource = Schema.Literals(['server', 'mirror'])
-
-export type TodaySource = typeof TodaySource.Type
-
 export interface TodayCounts {
   readonly tasks: number
   readonly overdue: number
@@ -102,25 +95,11 @@ export interface TodayView {
   readonly tasks: ReadonlyArray<TaskRow>
   readonly notes: ReadonlyArray<NoteRow>
   readonly counts: TodayCounts
-  readonly source: TodaySource
 }
 
 export const sectionOrderOf = (
   order: ReadonlyArray<string>,
 ): ReadonlyArray<DashboardSection> => normalizeDashboardSectionOrder(order)
-
-export const moveSection = (
-  order: ReadonlyArray<string>,
-  section: DashboardSection,
-  direction: DashboardSectionMove,
-): ReadonlyArray<DashboardSection> =>
-  moveDashboardSection(order, section, direction)
-
-/** The dashboard's name for the shared zone resolver (domain `resolveTimeZone`). */
-export const validTimeZone = resolveTimeZone
-
-export const boundsFor = (timeZone: string, now: number): TaskBucketBounds =>
-  taskBucketBounds(validTimeZone(timeZone), new Date(now))
 
 const placementOf = (task: TaskRow, bounds: TaskBucketBounds) =>
   taskBucketOf(
@@ -162,7 +141,6 @@ export const fromServerToday = (model: TodayReadModel): TodayView => {
     tasks,
     notes: sortNotes(notes),
     counts: model.counts,
-    source: 'server',
   }
 }
 
@@ -194,7 +172,6 @@ export const fromMirrorToday = (
     tasks: sortTasks(tasks),
     notes: sortNotes(notes),
     counts: countsOf(tasks, notes, bounds),
-    source: 'mirror',
   }
 }
 
@@ -251,7 +228,6 @@ export const overlayPendingToday = (
     tasks: sortTasks(tasks),
     notes: sortNotes(pinnedNotes),
     counts: countsOf(tasks, pinnedNotes, bounds),
-    source: 'server',
   }
 }
 
@@ -330,43 +306,6 @@ export const weekDaysFor = (
 export const formatTodayHeading = (today: string, digits: Digits): string =>
   formatJalaliDate(toJalaliDate(today), { digits })
 
-const formatLocalDate = (date: string, digits: Digits): string =>
-  formatJalaliDate(toJalaliDate(date), { style: 'short', digits })
-
-export const shiftLocalDate = (date: string, days: number): string =>
-  toIsoDate(addJalaliDays(toJalaliDate(date), days))
-
-/** A short, calm label for the due chip. Overdue is quiet amber, never an alert. */
-export const dueLabel = (
-  task: TaskRow,
-  bounds: TaskBucketBounds,
-  digits: Digits,
-): string => {
-  if (task.dueDate === null && task.dueAt === null) {
-    return 'بدون تاریخ'
-  }
-
-  if (task.dueDate === bounds.today) {
-    return 'امروز'
-  }
-
-  if (task.dueDate === bounds.tomorrow) {
-    return 'فردا'
-  }
-
-  if (task.dueDate !== null) {
-    const label = formatLocalDate(task.dueDate, digits)
-
-    return task.dueDate < bounds.today ? `عقب‌افتاده · ${label}` : label
-  }
-
-  return new Intl.DateTimeFormat('fa-IR', {
-    day: 'numeric',
-    month: 'short',
-    timeZone: bounds.timeZone,
-  }).format(new Date(task.dueAt ?? ''))
-}
-
 export interface ZoneTime {
   readonly hour: number
   readonly minute: number
@@ -406,16 +345,6 @@ export const timeLabel = (
   )
 }
 
-export const STRIP_START = 6 * 60
-export const STRIP_END = 24 * 60
-export const STRIP_TICKS: ReadonlyArray<number> = [6, 9, 12, 15, 18, 21]
-
-export const stripPercent = (minutes: number): number =>
-  Math.min(
-    100,
-    Math.max(0, ((minutes - STRIP_START) / (STRIP_END - STRIP_START)) * 100),
-  )
-
 /** Timed work reads top-to-bottom by the clock; all-day work follows it. */
 export const orderedTasks = (
   tasks: ReadonlyArray<TaskRow>,
@@ -443,7 +372,7 @@ export const orderedTasks = (
     return leftMinutes < rightMinutes ? -1 : leftMinutes > rightMinutes ? 1 : 0
   })
 
-export const timedTasks = (
+const timedTasks = (
   tasks: ReadonlyArray<TaskRow>,
   timeZone: string,
 ): ReadonlyArray<TaskRow> =>
@@ -461,33 +390,3 @@ export const nextTimedTask = (
     task => zoneMinutes(task.dueAt ?? '', timeZone) >= deadline,
   ).pipe(Option.getOrUndefined)
 }
-
-export const sourceText = (
-  isOnline: boolean,
-  fetchState: TodayFetchState,
-): string => {
-  if (!isOnline) {
-    return 'آفلاین — نمایش از حافظهٔ محلی'
-  }
-
-  return TodayFetchState.match(fetchState, {
-    Idle: () => 'برخط',
-    Ready: () => 'برخط',
-    Offline: () => 'آفلاین — نمایش از حافظهٔ محلی',
-    Error: () => 'ارتباط با سرور برقرار نشد؛ نمایش از حافظهٔ محلی',
-  })
-}
-
-export const isOfflineSource = (
-  isOnline: boolean,
-  fetchState: TodayFetchState,
-): boolean =>
-  !isOnline ||
-  TodayFetchState.match(fetchState, {
-    Idle: () => false,
-    Ready: () => false,
-    Offline: () => true,
-    Error: () => true,
-  })
-
-export const DEFAULT_TODAY_TIME_ZONE = DEFAULT_TIME_ZONE

@@ -5,11 +5,13 @@ import { Html } from 'effect/ui/html'
 import {
   Button,
   Dialog,
+  Form,
   NumberField,
-  Progress,
+  Meter,
   RadioGroup,
-  Toggle,
+  ToggleGroup,
   Tooltip,
+  TooltipProvider,
 } from 'effect/ui/kit'
 
 import {
@@ -562,10 +564,10 @@ const WEEKDAY_CLASS =
   'grid size-10 place-items-center rounded-xl border border-base-300 bg-base-100 p-0 text-[0.8rem] text-base-content/70 transition-colors hover:border-base-content/20 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:font-bold aria-pressed:text-primary'
 
 const ICON_CHOICE_CLASS =
-  'inline-flex size-10 flex-none items-center justify-center rounded-full border border-base-300 bg-base-100 p-0 text-[1.05rem] text-base-content/70 transition-colors hover:border-base-content/25 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary'
+  'inline-flex size-10 flex-none items-center justify-center rounded-full border border-base-300 bg-base-100 p-0 text-[1.05rem] text-base-content/70 transition-colors hover:border-base-content/25 aria-checked:border-primary aria-checked:bg-primary/10 aria-checked:text-primary'
 
 const SWATCH_CLASS =
-  'size-9 flex-none cursor-pointer rounded-full border-2 border-transparent p-0 ring-1 ring-base-300 ring-inset transition-shadow aria-pressed:border-base-content aria-pressed:ring-2 aria-pressed:ring-base-100 aria-pressed:ring-inset'
+  'size-9 flex-none cursor-pointer rounded-full border-2 border-transparent p-0 ring-1 ring-base-300 ring-inset transition-shadow aria-checked:border-base-content aria-checked:ring-2 aria-checked:ring-base-100 aria-checked:ring-inset'
 
 const TAP_CLASS =
   'inline-flex min-h-10 min-w-11 items-center gap-1.5 rounded-full border border-base-300 bg-base-200 px-3.5 text-[0.82rem] transition-colors data-[status=done]:border-success/45 data-[status=done]:bg-success/12 data-[status=done]:text-success data-[status=partial]:border-warning/45 data-[status=partial]:bg-warning/12 data-[status=partial]:text-warning data-[status=missed]:border-error/40 data-[status=missed]:bg-error/10 data-[status=missed]:text-error'
@@ -612,18 +614,34 @@ const frequencyField = (h: Html.H<HabitsMessage>, model: HabitsModel) => {
           }),
       },
       view: group =>
-        group.root(h.div.class('segmented')).children(
-          items.map(item =>
-            group
-              .radio({
-                element: h.button.class(SEGMENTED_OPTION_CLASS),
-                value: item.value,
-              })
-              .children(item.label),
+        group
+          .root(h.div.class('segmented').attr('aria-label', 'فراوانی'))
+          .children(
+            items.map(item =>
+              group
+                .radio({
+                  element: h.button.class(SEGMENTED_OPTION_CLASS),
+                  value: item.value,
+                })
+                .children(item.label),
+            ),
           ),
-        ),
     }),
   )
+}
+
+const weekdayValues = HEAT_WEEKDAY_ORDER.map(day => String(day))
+
+/** The one day whose pressed state differs between the two value arrays. */
+const toggledDayOf = (
+  previous: ReadonlyArray<string>,
+  next: ReadonlyArray<string>,
+): number | undefined => {
+  const changed = [...previous, ...next].find(
+    value => Array.contains(previous, value) !== Array.contains(next, value),
+  )
+
+  return changed === undefined ? undefined : Number(changed)
 }
 
 const weekdaysField = (h: Html.H<HabitsMessage>, model: HabitsModel) => {
@@ -631,26 +649,47 @@ const weekdaysField = (h: Html.H<HabitsMessage>, model: HabitsModel) => {
     return undefined
   }
 
+  const values = model.weekdays.map(String)
+
   return h.div.class('grid gap-1.5').children(
     h.span.class('text-sm font-medium text-base-content/70').children('روزها'),
-    h.div
-      .attr('role', 'group')
-      .attr('aria-label', 'روزهای هفته')
-      .class('flex flex-wrap gap-1')
-      .children(
-        HEAT_WEEKDAY_ORDER.map(day =>
-          Toggle(h, {
-            props: {
-              pressed: Array.contains(model.weekdays, day),
-              disabled: model.isSaving,
-            },
-            onToggle: () => HabitsMessage.ToggledWeekday({ day }),
-          })
-            .class(WEEKDAY_CLASS)
-            .attr('aria-label', weekdayLabel(day))
-            .children(weekdayInitial(day)),
-        ),
-      ),
+    ToggleGroup(h, {
+      key: 'habit-weekdays',
+      props: {
+        value: values,
+        items: weekdayValues.map(value => ({ value })),
+        multiple: true,
+        disabled: model.isSaving,
+      },
+      onEmit: {
+        Toggled: ({ value }) => {
+          const maybeDay = toggledDayOf(values, value)
+
+          return maybeDay === undefined
+            ? undefined
+            : HabitsMessage.ToggledWeekday({ day: maybeDay })
+        },
+      },
+      view: group =>
+        group
+          .root(
+            h.div
+              .attr('aria-label', 'روزهای هفته')
+              .class('flex flex-wrap gap-1'),
+          )
+          .children(
+            HEAT_WEEKDAY_ORDER.map(day =>
+              group
+                .item({
+                  element: h.button
+                    .class(WEEKDAY_CLASS)
+                    .attr('aria-label', weekdayLabel(day)),
+                  value: String(day),
+                })
+                .children(weekdayInitial(day)),
+            ),
+          ),
+    }),
   )
 }
 
@@ -719,61 +758,89 @@ const reminderField = (h: Html.H<HabitsMessage>, model: HabitsModel) =>
         }).children('حذف یادآور'),
   )
 
-const iconField = (h: Html.H<HabitsMessage>, model: HabitsModel) =>
-  h.fieldset.class('m-0 grid gap-1.5 border-0 p-0').children(
+const iconField = (h: Html.H<HabitsMessage>, model: HabitsModel) => {
+  const choices = habitIconChoices(model.icon)
+
+  return h.fieldset.class('m-0 grid gap-1.5 border-0 p-0').children(
     h.legend
       .class('p-0 text-sm font-medium text-base-content/70')
       .children('نشان'),
-    h.div
-      .attr('role', 'group')
-      .attr('aria-label', 'نشان عادت')
-      .class('flex flex-wrap gap-1.5')
-      .children(
-        habitIconChoices(model.icon).map(choice =>
-          Toggle(h, {
-            props: {
-              pressed: model.icon === choice,
-              disabled: model.isSaving,
-            },
-            onToggle: () => HabitsMessage.SelectedHabitIcon({ icon: choice }),
-          })
-            .class(ICON_CHOICE_CLASS)
-            .attr('aria-label', `نشان ${choice}`)
-            .children(choice),
-        ),
-      ),
+    RadioGroup(h, {
+      key: 'habit-icon',
+      props: {
+        value: model.icon,
+        items: choices.map(value => ({ value })),
+        disabled: model.isSaving,
+      },
+      onEmit: {
+        Picked: ({ value }) => HabitsMessage.SelectedHabitIcon({ icon: value }),
+      },
+      view: group =>
+        group
+          .root(
+            h.div
+              .attr('aria-label', 'نشان عادت')
+              .class('flex flex-wrap gap-1.5'),
+          )
+          .children(
+            choices.map(choice =>
+              group
+                .radio({
+                  element: h.button
+                    .class(ICON_CHOICE_CLASS)
+                    .attr('aria-label', `نشان ${choice}`),
+                  value: choice,
+                })
+                .children(choice),
+            ),
+          ),
+    }),
   )
+}
 
 const colorField = (h: Html.H<HabitsMessage>, model: HabitsModel) =>
   h.fieldset.class('m-0 grid gap-1.5 border-0 p-0').children(
     h.legend
       .class('p-0 text-sm font-medium text-base-content/70')
       .children('رنگ'),
-    h.div
-      .attr('role', 'group')
-      .attr('aria-label', 'رنگ عادت')
-      .class('flex flex-wrap gap-2')
-      .children(
-        HABIT_COLORS.map(entry =>
-          Toggle(h, {
-            props: {
-              pressed: model.color === entry.value,
-              disabled: model.isSaving,
-            },
-            onToggle: () =>
-              HabitsMessage.SelectedHabitColor({ color: entry.value }),
-          })
-            .class(SWATCH_CLASS)
-            .attr('aria-label', `رنگ ${entry.label}`)
-            .attr('style', `background: ${entry.value}`),
-        ),
-      ),
+    RadioGroup(h, {
+      key: 'habit-color',
+      props: {
+        value: model.color,
+        items: HABIT_COLORS.map(entry => ({ value: entry.value })),
+        disabled: model.isSaving,
+      },
+      onEmit: {
+        Picked: ({ value }) =>
+          HabitsMessage.SelectedHabitColor({ color: value }),
+      },
+      view: group =>
+        group
+          .root(
+            h.div.attr('aria-label', 'رنگ عادت').class('flex flex-wrap gap-2'),
+          )
+          .children(
+            HABIT_COLORS.map(entry =>
+              group.radio({
+                element: h.button
+                  .class(SWATCH_CLASS)
+                  .attr('aria-label', `رنگ ${entry.label}`)
+                  .attr('style', `background: ${entry.value}`),
+                value: entry.value,
+              }),
+            ),
+          ),
+    }),
   )
 
 // ── Create / edit dialog ──────────────────────────────────────────────────
 
 const habitFormDialog = (h: Html.H<HabitsMessage>, model: HabitsModel) => {
   const isEditing = Option.isSome(model.maybeEditingId)
+  const maybeFormError = Option.getOrUndefined(model.maybeFormError)
+
+  const formError =
+    maybeFormError === undefined ? {} : { invalid: true, error: maybeFormError }
 
   return Dialog(h, {
     key: 'habits-form-dialog',
@@ -798,50 +865,54 @@ const habitFormDialog = (h: Html.H<HabitsMessage>, model: HabitsModel) => {
                 .children(
                   'عنوان، فراوانی و یادآور را انتخاب کنید. هر تغییر اول روی همین دستگاه ذخیره می‌شود.',
                 ),
-              h.form
-                .class('grid gap-3')
-                .on('submit', HabitsMessage.SubmittedHabitForm())
-                .children(
-                  textField(h, {
-                    key: 'habit-title',
-                    id: 'habit-title',
-                    label: 'عنوان',
-                    value: model.title,
-                    placeholder: 'مثلاً کتاب خواندن',
-                    autoComplete: 'off',
-                    disabled: model.isSaving,
-                    required: true,
-                    onUpdate: value =>
-                      HabitsMessage.UpdatedHabitTitle({ value }),
-                  }),
-                  textAreaField(h, {
-                    key: 'habit-description',
-                    id: 'habit-description',
-                    label: 'توضیح (اختیاری)',
-                    value: model.description,
-                    rows: 2,
-                    disabled: model.isSaving,
-                    onUpdate: value =>
-                      HabitsMessage.UpdatedHabitDescription({ value }),
-                  }),
-                  frequencyField(h, model),
-                  weekdaysField(h, model),
-                  timesField(h, model),
-                  reminderField(h, model),
-                  iconField(h, model),
-                  colorField(h, model),
-                  InlineAlert(h, Option.getOrUndefined(model.maybeFormError)),
-                  h.div.class('flex justify-end gap-2').children(
-                    Button(h, {
-                      element: dialog.close(h.button.class('btn btn-ghost')),
-                    }).children('انصراف'),
-                    actionButton(h, {
-                      type: 'submit',
-                      loading: model.isSaving,
-                      disabled: model.title.trim() === '',
-                    }).children(isEditing ? 'ذخیرهٔ عادت' : 'افزودن عادت'),
+              Form(h, {
+                key: 'habits-form',
+                onEmit: {
+                  Submitted: () => HabitsMessage.SubmittedHabitForm(),
+                },
+                view: form =>
+                  form.root(h.form.class('grid gap-3')).children(
+                    textField(h, {
+                      key: 'habit-title',
+                      id: 'habit-title',
+                      label: 'عنوان',
+                      value: model.title,
+                      placeholder: 'مثلاً کتاب خواندن',
+                      autoComplete: 'off',
+                      disabled: model.isSaving,
+                      required: true,
+                      ...formError,
+                      onUpdate: value =>
+                        HabitsMessage.UpdatedHabitTitle({ value }),
+                    }),
+                    textAreaField(h, {
+                      key: 'habit-description',
+                      id: 'habit-description',
+                      label: 'توضیح (اختیاری)',
+                      value: model.description,
+                      rows: 2,
+                      disabled: model.isSaving,
+                      onUpdate: value =>
+                        HabitsMessage.UpdatedHabitDescription({ value }),
+                    }),
+                    frequencyField(h, model),
+                    weekdaysField(h, model),
+                    timesField(h, model),
+                    reminderField(h, model),
+                    iconField(h, model),
+                    colorField(h, model),
+                    h.div.class('flex justify-end gap-2').children(
+                      Button(h, {
+                        element: dialog.close(h.button.class('btn btn-ghost')),
+                      }).children('انصراف'),
+                      actionButton(h, {
+                        type: 'submit',
+                        loading: model.isSaving,
+                        disabled: model.title.trim() === '',
+                      }).children(isEditing ? 'ذخیرهٔ عادت' : 'افزودن عادت'),
+                    ),
                   ),
-                ),
+              }),
             ),
           ),
         ),
@@ -871,7 +942,7 @@ const deleteHabitDialog = (h: Html.H<HabitsMessage>, model: HabitsModel) =>
 
 const reminderPicker = (h: Html.H<HabitsMessage>, model: HabitsModel) =>
   JalaliPicker(h, {
-    key: `habits-picker-${model.reminderTime}`,
+    key: 'habit-reminder-picker',
     props: {
       open: model.isPickerOpen,
       mode: 'time',
@@ -916,6 +987,12 @@ const heatLegend = (h: Html.H<HabitsMessage>) =>
       legendKey(h, 'بدون ثبت', undefined),
     )
 
+const heatCellLabel = (cell: HabitHeatCell, digits: Digits): string =>
+  `${formatJalaliDate(toJalaliDate(cell.date), {
+    digits,
+    style: 'medium',
+  })}: ${cellStatusText(cell.status)}`
+
 const heatCell = (
   h: Html.H<HabitsMessage>,
   cell: HabitHeatCell,
@@ -923,10 +1000,7 @@ const heatCell = (
   openDate: string | undefined,
   digits: Digits,
 ) => {
-  const dateLabel = formatJalaliDate(toJalaliDate(cell.date), {
-    digits,
-    style: 'medium',
-  })
+  const label = heatCellLabel(cell, digits)
 
   return Tooltip(h, {
     key: `habit-heat-${cell.date}`,
@@ -945,14 +1019,10 @@ const heatCell = (
           .trigger(
             h.button
               .attr('type', 'button')
-              .attr('role', 'gridcell')
               .attr('data-status', cell.status ?? 'blank')
               .attr('data-outside', cell.inMonth ? undefined : 'true')
               .attr('aria-current', cell.date === today ? 'date' : undefined)
-              .attr(
-                'aria-label',
-                `${dateLabel}: ${cellStatusText(cell.status)}`,
-              )
+              .attr('aria-label', label)
               .class(HEAT_CELL_CLASS),
           )
           .children(localizeDigits(cell.day)),
@@ -963,7 +1033,7 @@ const heatCell = (
               .popup(
                 h.div.class('float-card px-2.5 py-1.5 text-[0.7rem] leading-6'),
               )
-              .children(`${dateLabel}: ${cellStatusText(cell.status)}`),
+              .children(label),
             tooltip.arrow(h.div),
           ),
       ),
@@ -1019,24 +1089,49 @@ const heatmap = (
           onClick: HabitsMessage.PressedNextHeatMonth(),
         }).children('‹'),
       ),
-      h.div
-        .attr('role', 'grid')
-        .attr('aria-label', `روزهای ${month.label}`)
-        .class('grid grid-cols-7 gap-1')
-        .children(
-          month.weekdayLabels.map((label, index) =>
-            h.span
-              .key(`heat-weekday-${index}`)
-              .attr('role', 'columnheader')
-              .class(
-                'text-center text-[0.62rem] leading-6 text-base-content/70',
-              )
-              .children(label),
-          ),
-          month.weeks.flatMap(week =>
-            week.map(cell => heatCell(h, cell, today, openDate, model.digits)),
-          ),
-        ),
+      TooltipProvider(h, {
+        key: `habit-heat-tooltips-${habit.id}`,
+        props: {},
+        view: () =>
+          h.div
+            .attr('role', 'grid')
+            .attr('aria-label', `روزهای ${month.label}`)
+            .class('grid gap-1')
+            .children(
+              h.div
+                .attr('role', 'row')
+                .class('grid grid-cols-7 gap-1')
+                .children(
+                  month.weekdayLabels.map((label, index) =>
+                    h.span
+                      .key(`heat-weekday-${index}`)
+                      .attr('role', 'columnheader')
+                      .class(
+                        'text-center text-[0.62rem] leading-6 text-base-content/70',
+                      )
+                      .children(label),
+                  ),
+                ),
+              month.weeks.map((week, weekIndex) =>
+                h.div
+                  .key(`heat-week-${weekIndex}`)
+                  .attr('role', 'row')
+                  .class('grid grid-cols-7 gap-1')
+                  .children(
+                    week.map(cell =>
+                      h.div
+                        .key(`heat-cell-${cell.date}`)
+                        .attr('role', 'gridcell')
+                        .attr('aria-label', heatCellLabel(cell, model.digits))
+                        .class('contents')
+                        .children(
+                          heatCell(h, cell, today, openDate, model.digits),
+                        ),
+                    ),
+                  ),
+              ),
+            ),
+      }),
       heatLegend(h),
       h.p
         .class('m-0 text-[0.66rem] leading-6 text-base-content/70')
@@ -1070,28 +1165,28 @@ const rateView = (
       .children(rate.label)
   }
 
-  return Progress(h, {
+  return Meter(h, {
     props: {
-      value: ratePercent(stats),
+      value: ratePercent(stats) ?? 0,
       max: 100,
       valueText: rate.label,
     },
-    view: progress =>
-      progress
+    view: meter =>
+      meter
         .root(h.div.class('grid gap-1'))
         .attr('aria-label', `نرخ ${localizeDigits(windowDays, digits)} روزه`)
         .children(
-          progress
+          meter
             .value(h.span.class('text-[0.86rem] leading-6 font-semibold'))
             .children(rate.label),
-          progress
+          meter
             .track(
               h.div.class(
                 'h-1.5 w-24 overflow-hidden rounded-full bg-base-200',
               ),
             )
             .children(
-              progress.indicator(
+              meter.indicator(
                 h.div.class(
                   classNames(
                     'h-full rounded-full',
@@ -1135,7 +1230,7 @@ const habitCard = (
     heat => heat.habitId === habit.id,
   )
 
-  const isBusy = Option.isSome(model.maybeBusyId)
+  const isBusy = Option.contains(model.maybeBusyId, habit.id)
 
   const period = habitCountingPeriodLabel(stats, model.digits)
 

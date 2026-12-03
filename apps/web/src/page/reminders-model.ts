@@ -1,10 +1,9 @@
-import { Option } from 'effect'
+import { Match, Option } from 'effect'
 
 import {
   DEFAULT_NOTIFICATION_SNOOZE_MINUTES,
   REMINDER_KIND_LABELS,
   SNOOZE_PRESETS_MINUTES,
-  isSnoozeMinutes,
 } from '@tali/domain'
 
 import type {
@@ -51,33 +50,20 @@ export const formatRespondedAt = (iso: string | null): string =>
   iso === null ? '' : formatReminderInstant(iso)
 
 /** The ledger's recorded answer, in the inbox's words. */
-export const responseCopy = (response: DispatchResponse | null): string => {
-  if (response === 'done') {
-    return 'انجام شد'
-  }
+export const responseCopy = (response: DispatchResponse | null): string =>
+  Match.value(response).pipe(
+    Match.when('done', () => 'انجام شد'),
+    Match.when('snooze', () => 'به بعد موکول شد'),
+    Match.orElse(() => 'کنار گذاشته شد'),
+  )
 
-  if (response === 'snooze') {
-    return 'به بعد موکول شد'
-  }
-
-  return 'کنار گذاشته شد'
-}
-
-export const reminderFailureCopy = (failure: ReminderFailure): string => {
-  if (failure.code === 'Unauthorized') {
-    return 'برای پاسخ به یادآوری باید وارد شوید.'
-  }
-
-  if (failure.code === 'Network') {
-    return 'ارتباط با سرور برقرار نشد؛ پاسخ پس از اتصال دوباره فرستاده می‌شود.'
-  }
-
-  if (failure.code === 'NotFound') {
-    return 'این یادآوری دیگر در دفتر ارسال نیست.'
-  }
-
-  return 'ثبت پاسخ ناموفق بود؛ دوباره تلاش کنید.'
-}
-
-export const isSnoozePreset = (minutes: number): boolean =>
-  isSnoozeMinutes(minutes)
+export const reminderFailureCopy = (failure: ReminderFailure): string =>
+  Match.value(failure.code).pipe(
+    Match.when('Unauthorized', () => 'برای پاسخ به یادآوری باید وارد شوید.'),
+    Match.when(
+      'Network',
+      () => 'ارتباط با سرور برقرار نشد؛ پاسخ پس از اتصال دوباره فرستاده می‌شود.',
+    ),
+    Match.when('NotFound', () => 'این یادآوری دیگر در دفتر ارسال نیست.'),
+    Match.orElse(() => 'ثبت پاسخ ناموفق بود؛ دوباره تلاش کنید.'),
+  )

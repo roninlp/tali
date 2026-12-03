@@ -1,17 +1,18 @@
-import { Effect, Option, Schema } from 'effect'
-import { Command, Component, Head, UiSchema } from 'effect/ui'
+import { Effect, Option, Redacted, Schema } from 'effect'
+import { Command, Component, Head, UiSchema, Validation } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+import { Form, fieldValidationProps } from 'effect/ui/kit'
 
-import { Email } from '@tali/domain'
+import { Email, PASSWORD_MIN_LENGTH } from '@tali/domain'
 
 import { authApi } from '../../lib/auth-api'
 import { authErrorMessage } from '../../lib/auth-copy'
-import { passwordProblem } from '../../lib/login-key'
 import { Session } from '../../session'
 import { CredentialDeriver } from '../credentials'
 import { AppRoute } from '../routes'
 import { AuthCard, AuthFooterLink } from '../ui/auth-card'
 import { actionButton } from '../ui/button'
+import { InlineAlert } from '../ui/feedback'
 import { textField } from '../ui/field'
 
 /**
@@ -19,10 +20,55 @@ import { textField } from '../ui/field'
  * derives the login key in the browser, then emits the new session.
  */
 
+const PASSWORD_TOO_SHORT = 'گذرواژه باید حداقل ۱۲ نویسه باشد.'
+
+const RegisterValidation = Validation.make({
+  displayName: { required: 'نام نمایشی را وارد کنید.' },
+  email: {
+    required: 'ایمیل را وارد کنید.',
+    rules: [Validation.Rule.fromSchema(Email, 'ایمیل معتبر وارد کنید.')],
+  },
+  password: {
+    value: Schema.Redacted(Schema.String),
+    required: PASSWORD_TOO_SHORT,
+    rules: [
+      [
+        password => Redacted.value(password).length >= PASSWORD_MIN_LENGTH,
+        PASSWORD_TOO_SHORT,
+      ],
+    ],
+  },
+})
+
+const fieldError = (field: Validation.Field<unknown>): string | undefined =>
+  'errors' in field ? field.errors[0] : undefined
+
+type FieldState = {
+  invalid?: boolean
+  error?: string
+}
+
+/** `invalid` and `error` for `textField`, absent values omitted. */
+const fieldProps = (field: Validation.Field<unknown>) => {
+  const { invalid } = fieldValidationProps(field)
+  const error = fieldError(field)
+  const props: FieldState = {}
+
+  if (invalid !== undefined) {
+    props.invalid = invalid
+  }
+
+  if (error !== undefined) {
+    props.error = error
+  }
+
+  return props
+}
+
 export const RegisterMessage = UiSchema.TaggedEnum({
   UpdatedDisplayName: { value: Schema.String },
   UpdatedEmail: { value: Schema.String },
-  UpdatedPassword: { value: Schema.String },
+  UpdatedPassword: { value: Schema.Redacted(Schema.String) },
   SubmittedForm: {},
   SucceededRegister: { session: Session },
   FailedRegister: { message: Schema.String },
@@ -102,31 +148,10 @@ export class Register extends Command.Service<Register>()('auth/Register', {
   )
 }
 
-const isEmail = (value: string): boolean =>
-  /^\s*[^\s@]+@[^\s@]+\.[^\s@]+\s*$/.test(value)
-
-const validationProblem = (input: {
-  readonly displayName: string
-  readonly email: string
-  readonly password: string
-}): string | undefined => {
-  if (input.displayName.trim() === '') {
-    return 'نام نمایشی را وارد کنید.'
-  }
-
-  if (!isEmail(input.email)) {
-    return 'ایمیل معتبر وارد کنید.'
-  }
-
-  return passwordProblem(input.password)
-}
-
 const RegisterForm = Html.component({
   name: 'RegisterForm',
   model: Schema.Struct({
-    displayName: Schema.String,
-    email: Schema.String,
-    password: Schema.String,
+    form: RegisterValidation.State,
     maybeError: Schema.Option(Schema.String),
     submitting: Schema.Boolean,
   }),
@@ -135,37 +160,52 @@ const RegisterForm = Html.component({
   restore: false,
 }).make({
   init: () => ({
-    displayName: '',
-    email: '',
-    password: '',
+    form: RegisterValidation.init({
+      displayName: '',
+      email: '',
+      password: Redacted.make(''),
+    }),
     maybeError: Option.none(),
     submitting: false,
   }),
 
   update: {
-    UpdatedDisplayName: ($, { value }) => $.evolve({ displayName: value }),
-    UpdatedEmail: ($, { value }) => $.evolve({ email: value }),
-    UpdatedPassword: ($, { value }) => $.evolve({ password: value }),
+    UpdatedDisplayName: ($, { value }) =>
+      $.evolve({
+        form: RegisterValidation.change($.model.form, 'displayName', value),
+      }),
+
+    UpdatedEmail: ($, { value }) =>
+      $.evolve({
+        form: RegisterValidation.change($.model.form, 'email', value),
+      }),
+
+    UpdatedPassword: ($, { value }) =>
+      $.evolve({
+        form: RegisterValidation.change($.model.form, 'password', value),
+      }),
 
     SubmittedForm: $ => {
       if ($.model.submitting) {
         return $.model
       }
 
-      const problem = validationProblem($.model)
+      const form = RegisterValidation.submit($.model.form)
+      const validated = RegisterValidation.validate(form)
 
-      if (problem !== undefined) {
-        return $.evolve({ maybeError: Option.some(problem) })
+      if (validated.invalid) {
+        return $.evolve({ form })
       }
 
       return $.evolve({
+        form,
         submitting: true,
         maybeError: Option.none(),
       }).run(
         Register.make({
-          displayName: $.model.displayName.trim(),
-          email: $.model.email.trim(),
-          password: $.model.password,
+          displayName: form.values.displayName.trim(),
+          email: form.values.email.trim(),
+          password: Redacted.value(form.values.password),
         }),
       )
     },
@@ -183,65 +223,66 @@ const RegisterForm = Html.component({
 
   view: (h, model) => {
     const maybeError = Option.getOrUndefined(model.maybeError)
+    const validated = RegisterValidation.validate(model.form)
+    const displayName = validated.fields.displayName
+    const email = validated.fields.email
+    const password = validated.fields.password
 
     return AuthCard(h, {
       title: 'ساخت حساب',
       subtitle:
         'برای شروع، یک حساب بسازید؛ بعد خانه‌ی مشترک را می‌سازید یا به آن می‌پیوندید.',
       children: [
-        h.form
-          .class('grid gap-3.5')
-          .on('submit', RegisterMessage.SubmittedForm())
-          .children(
-            textField(h, {
-              key: 'register-name',
-              id: 'register-name',
-              label: 'نام نمایشی',
-              name: 'displayName',
-              autoComplete: 'name',
-              value: model.displayName,
-              disabled: model.submitting,
-              invalid: maybeError !== undefined,
-              onUpdate: value => RegisterMessage.UpdatedDisplayName({ value }),
-            }),
-            textField(h, {
-              key: 'register-email',
-              id: 'register-email',
-              label: 'ایمیل',
-              type: 'email',
-              name: 'email',
-              autoComplete: 'email',
-              dir: 'ltr',
-              value: model.email,
-              disabled: model.submitting,
-              invalid: maybeError !== undefined,
-              onUpdate: value => RegisterMessage.UpdatedEmail({ value }),
-            }),
-            textField(h, {
-              key: 'register-password',
-              id: 'register-password',
-              label: 'گذرواژه',
-              type: 'password',
-              name: 'password',
-              autoComplete: 'new-password',
-              hint: 'حداقل ۱۲ نویسه.',
-              value: model.password,
-              disabled: model.submitting,
-              invalid: maybeError !== undefined,
-              onUpdate: value => RegisterMessage.UpdatedPassword({ value }),
-            }),
-            maybeError === undefined
-              ? undefined
-              : h.div
-                  .attr('role', 'alert')
-                  .class('notice notice-error text-sm leading-7')
-                  .children(h.span.children(maybeError)),
-            actionButton(h, {
-              type: 'submit',
-              loading: model.submitting,
-              class: 'w-full',
-            }).children('ساخت حساب'),
-          ),
+        Form(h, {
+          key: 'register-form',
+          onEmit: { Submitted: () => RegisterMessage.SubmittedForm() },
+          view: form =>
+            form.root(h.form.class('grid gap-3.5')).children(
+              textField(h, {
+                key: 'register-name',
+                id: 'register-name',
+                label: 'نام نمایشی',
+                name: 'displayName',
+                autoComplete: 'name',
+                value: model.form.values.displayName,
+                ...fieldProps(displayName),
+                onUpdate: value =>
+                  RegisterMessage.UpdatedDisplayName({ value }),
+              }),
+              textField(h, {
+                key: 'register-email',
+                id: 'register-email',
+                label: 'ایمیل',
+                type: 'email',
+                name: 'email',
+                autoComplete: 'email',
+                dir: 'ltr',
+                value: model.form.values.email,
+                ...fieldProps(email),
+                onUpdate: value => RegisterMessage.UpdatedEmail({ value }),
+              }),
+              textField(h, {
+                key: 'register-password',
+                id: 'register-password',
+                label: 'گذرواژه',
+                type: 'password',
+                autoComplete: 'new-password',
+                hint: 'حداقل ۱۲ نویسه.',
+                value: Redacted.value(model.form.values.password),
+                ...fieldProps(password),
+                onUpdate: value =>
+                  RegisterMessage.UpdatedPassword({
+                    value: Redacted.make(value),
+                  }),
+              }),
+              InlineAlert(h, maybeError),
+              actionButton(h, {
+                type: 'submit',
+                loading: model.submitting,
+                class: 'w-full',
+              }).children('ساخت حساب'),
+            ),
+        }),
         AuthFooterLink(h, {
           href: AppRoute.Login.href(),
           text: 'حساب دارید؟',

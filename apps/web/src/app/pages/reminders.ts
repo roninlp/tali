@@ -9,7 +9,7 @@ import {
   UiSchema,
 } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { Select, Switch } from 'effect/ui/kit'
+import { RadioGroup, Select, Switch } from 'effect/ui/kit'
 
 import {
   ReminderActionMessage,
@@ -102,7 +102,7 @@ export const RemindersMessage = UiSchema.TaggedEnum({
     reminderId: Schema.String,
     visibility: ReminderVisibility,
   },
-  FailedSetVisibility: { message: Schema.String },
+  FailedSetVisibility: { reminderId: Schema.String, message: Schema.String },
   ReceivedReminderAction: {},
   ClickedRespond: {
     dispatchId: Schema.String,
@@ -198,6 +198,7 @@ export class SetReminderVisibility extends Command.Service<SetReminderVisibility
                 }),
               onFailure: error =>
                 RemindersMessage.FailedSetVisibility({
+                  reminderId,
                   message: error.message,
                 }),
             }),
@@ -265,6 +266,9 @@ const VIEW_ITEMS = [
   { value: 'inbox', label: 'صندوق' },
   { value: 'history', label: 'تاریخچه' },
 ]
+
+const SEGMENTED_OPTION_CLASS =
+  'segmented-option aria-checked:bg-base-100 aria-checked:font-semibold aria-checked:text-base-content aria-checked:shadow-panel'
 
 const RemindersPageDef = Html.component({
   name: 'RemindersPage',
@@ -342,6 +346,17 @@ const snoozePicker = <M>(
         ),
       ),
   })
+
+const withVisibilityOverride = (
+  overrides: ReadonlyArray<VisibilityOverride>,
+  override: VisibilityOverride,
+): ReadonlyArray<VisibilityOverride> => [
+  ...Array.filter(
+    overrides,
+    current => current.reminderId !== override.reminderId,
+  ),
+  override,
+]
 
 const visibilityOf = (
   overrides: ReadonlyArray<VisibilityOverride>,
@@ -502,23 +517,30 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
       $.evolve({ snoozeMinutes: minutes, isSnoozeOpen: false }),
 
     ToggledReminderVisibility: ($, { reminderId, visibility }) =>
-      $.evolve({ maybeActionError: Option.none() }).run(
-        SetReminderVisibility.make({ reminderId, visibility }),
-      ),
+      $.evolve({
+        maybeActionError: Option.none(),
+        visibilityOverrides: withVisibilityOverride(
+          $.model.visibilityOverrides,
+          { reminderId, visibility },
+        ),
+      }).run(SetReminderVisibility.make({ reminderId, visibility })),
 
     CompletedSetVisibility: ($, { reminderId, visibility }) =>
       $.evolve({
-        visibilityOverrides: [
-          ...Array.filter(
-            $.model.visibilityOverrides,
-            override => override.reminderId !== reminderId,
-          ),
+        visibilityOverrides: withVisibilityOverride(
+          $.model.visibilityOverrides,
           { reminderId, visibility },
-        ],
+        ),
       }),
 
-    FailedSetVisibility: ($, { message }) =>
-      $.evolve({ maybeActionError: Option.some(message) }),
+    FailedSetVisibility: ($, { message, reminderId }) =>
+      $.evolve({
+        maybeActionError: Option.some(message),
+        visibilityOverrides: Array.filter(
+          $.model.visibilityOverrides,
+          override => override.reminderId !== reminderId,
+        ),
+      }),
 
     ReceivedReminderAction: $ => $.run(RefreshReminderInbox.make()),
 
@@ -556,8 +578,6 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
   head: () => [Head.title('یادآورها | تالی')],
 
   view: (h, model) => {
-    const busy = Option.isSome(model.maybeBusyDispatchId)
-
     return h.div.class('page-wrap grid gap-5').children(
       PageHeader(h, {
         title: model.isHistory ? 'تاریخچه‌ی یادآوری‌ها' : 'یادآورهای ازدست‌رفته',
@@ -565,26 +585,31 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
           ? 'پاسخ‌های ثبت‌شده در دفتر ارسال.'
           : 'هر یادآوری که مرورگر آن را ندیده باشد اینجا می‌آید، نه اینکه ناپدید شود.',
         actions: h.div.class('flex flex-wrap items-center gap-2').children(
-          h.div
-            .attr('role', 'group')
-            .attr('aria-label', 'نمای یادآوری‌ها')
-            .class('segmented')
-            .children(
-              VIEW_ITEMS.map(item => {
-                const active = model.isHistory === (item.value === 'history')
-
-                return h.button
-                  .key(item.value)
-                  .attr('type', 'button')
-                  .attr('aria-pressed', active ? 'true' : 'false')
-                  .on(
-                    'click',
-                    RemindersMessage.ToggledView({ value: [item.value] }),
-                  )
-                  .class(active ? 'is-active' : undefined)
-                  .children(item.label)
-              }),
-            ),
+          RadioGroup(h, {
+            key: 'reminders-view',
+            props: {
+              value: model.isHistory ? 'history' : 'inbox',
+              items: VIEW_ITEMS,
+            },
+            onEmit: {
+              Picked: ({ value }) =>
+                RemindersMessage.ToggledView({ value: [value] }),
+            },
+            view: group =>
+              group
+                .root(h.div.class('segmented'))
+                .attr('aria-label', 'نمای یادآوری‌ها')
+                .children(
+                  VIEW_ITEMS.map(item =>
+                    group
+                      .radio({
+                        element: h.button.class(SEGMENTED_OPTION_CLASS),
+                        value: item.value,
+                      })
+                      .children(item.label),
+                  ),
+                ),
+          }),
           model.isHistory
             ? undefined
             : snoozePicker(h, model, {
@@ -606,11 +631,7 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
               h.span.class('spinner spinner-sm'),
               'در حال خواندن دفتر ارسال…',
             ),
-        onFailure: error =>
-          h.div
-            .attr('role', 'alert')
-            .class('notice notice-error text-sm leading-7')
-            .children(String(error)),
+        onFailure: error => InlineAlert(h, String(error)),
         onSuccess: ({ value }) =>
           value.length === 0
             ? EmptyState(
@@ -625,7 +646,10 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
                     h,
                     item,
                     visibilityOf(model.visibilityOverrides, item),
-                    busy,
+                    Option.contains(
+                      model.maybeBusyDispatchId,
+                      item.dispatch.id,
+                    ),
                     model.isHistory,
                     {
                       onRespond: response =>

@@ -10,7 +10,18 @@ import {
   type View,
 } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { Checkbox, Dialog, Menu, Select, Switch } from 'effect/ui/kit'
+import {
+  Checkbox,
+  Dialog,
+  Field,
+  Form,
+  Menu,
+  NumberField,
+  RadioGroup,
+  Select,
+  Switch,
+  ToggleGroup,
+} from 'effect/ui/kit'
 
 import { localDateIn, localizeDigits, uuidV7 } from '@tali/domain'
 
@@ -30,7 +41,6 @@ import {
   habitStatsFor,
   habitStatusIcon,
   habitStatusLabel,
-  toggleHabitWeekday,
   HabitFrequencyMode,
 } from '../../habits-model'
 import { createEventInMirror } from '../../lib/event-writes'
@@ -299,9 +309,8 @@ export const TodayMessage = UiSchema.TaggedEnum({
   UpdatedHabitTitle: { value: Schema.String },
   UpdatedHabitDescription: { value: Schema.String },
   PickedHabitMode: { mode: HabitFrequencyMode },
-  ToggledHabitWeekday: { day: Schema.Int },
-  PressedHabitTimesDown: {},
-  PressedHabitTimesUp: {},
+  ToggledHabitWeekdays: { days: Schema.Array(Schema.Int) },
+  PickedHabitTimes: { value: Schema.Int },
   ToggledHabitReminder: { enabled: Schema.Boolean },
   PickedHabitIcon: { icon: Schema.String },
   PickedHabitColor: { color: Schema.String },
@@ -804,6 +813,8 @@ const isCreateKind = (value: string): value is CreateKind =>
 
 const asString = Schema.decodeUnknownOption(Schema.String)
 
+const decodeFrequencyMode = Schema.decodeUnknownOption(HabitFrequencyMode)
+
 const CREATE_ITEMS = CREATE_KINDS.map(kind => ({
   value: kind,
   label: KIND_LABELS[kind],
@@ -966,24 +977,16 @@ const advanceLabel = (advance: string): string =>
     () => ({ label: 'بدون یادآوری', value: '' }),
   ).label
 
-const clockTick = Stream.tick('1 minutes').pipe(
-  Stream.mapEffect(() => Clock.currentTimeMillis),
-  Stream.map(now => TodayMessage.TickedClock({ now })),
-)
-
 /**
- * Seeds `now` on the first frame and then refreshes it every minute, so the
- * dashboard's day boundary moves without a Model write on every render.
+ * Refreshes `now` every minute, so the dashboard's day boundary moves without
+ * a Model write on every render. `Stream.tick` emits once immediately, then on
+ * the interval, so the first frame already has a clock.
  */
 const clockSubscription = Subscription.make(
   'todayClock',
-  Stream.concat(
-    Stream.fromEffect(
-      Effect.map(Clock.currentTimeMillis, now =>
-        TodayMessage.TickedClock({ now }),
-      ),
-    ),
-    clockTick,
+  Stream.tick('1 minutes').pipe(
+    Stream.mapEffect(() => Clock.currentTimeMillis),
+    Stream.map(now => TodayMessage.TickedClock({ now })),
   ),
 )
 
@@ -1064,15 +1067,6 @@ type PickerTriggerDraft = {
   value?: string
   disabled?: boolean
   id?: string
-}
-
-type ChoiceOptions = {
-  variant: 'primary' | 'ghost'
-  size: 'sm'
-  ariaLabel: string
-  onClick: TodayMessage
-  class: string
-  disabled?: boolean
 }
 
 const pickerField = (
@@ -1168,66 +1162,108 @@ const checkboxField = (
         ),
   })
 
-const choiceButton = (
+const SEGMENTED_OPTION_CLASS =
+  'segmented-option aria-checked:bg-base-100 aria-checked:font-semibold aria-checked:text-base-content aria-checked:shadow-panel'
+
+type ChoiceItem = Readonly<{
+  value: string
+  /** The visible text or glyph; empty for a colour swatch. */
+  label: string
+  /** The accessible name when the visible content isn't one. */
+  ariaLabel?: string
+  style?: string
+}>
+
+const choiceGroup = (
   h: Html.H<TodayMessage>,
   config: {
     readonly key: string
     readonly label: string
-    readonly selected: boolean
+    readonly value: string
+    readonly items: ReadonlyArray<ChoiceItem>
     readonly disabled?: boolean
-    readonly class?: string
-    readonly onClick: TodayMessage
+    readonly rootClass: string
+    readonly itemClass: string
+    readonly onPick: (value: string) => TodayMessage | undefined
   },
-) => {
-  const options: ChoiceOptions = {
-    variant: config.selected ? 'primary' : 'ghost',
-    size: 'sm',
-    ariaLabel: config.label,
-    onClick: config.onClick,
-    class: config.class ?? 'min-h-9 rounded-full px-3 text-[0.78rem]',
-  }
-
-  if (config.disabled !== undefined) {
-    options.disabled = config.disabled
-  }
-
-  const button = actionButton(h, options)
-
-  return button
-    .key(config.key)
-    .attr('aria-pressed', config.selected ? 'true' : 'false')
-}
-
-const iconChoice = (
-  h: Html.H<TodayMessage>,
-  icon: string,
-  selected: boolean,
-  onClick: TodayMessage,
 ) =>
-  choiceButton(h, {
-    key: `habit-icon-${icon}`,
-    label: `نشان ${icon}`,
-    selected,
-    onClick,
-    class: 'size-10 rounded-xl p-0 text-lg',
+  RadioGroup(h, {
+    key: config.key,
+    props: {
+      value: config.value,
+      items: config.items.map(item => ({ value: item.value })),
+      disabled: config.disabled,
+    },
+    onEmit: { Picked: ({ value }) => config.onPick(value) },
+    view: group =>
+      group
+        .root(h.div.class(config.rootClass).attr('aria-label', config.label))
+        .children(
+          config.items.map(item =>
+            group
+              .radio({
+                element: h.button
+                  .class(config.itemClass)
+                  .attr('aria-label', item.ariaLabel)
+                  .attr('style', item.style),
+                value: item.value,
+              })
+              .children(item.label === '' ? undefined : item.label),
+          ),
+        ),
   })
 
-const colorChoice = (
+const choiceField = (
   h: Html.H<TodayMessage>,
-  color: string,
-  label: string,
-  selected: boolean,
-  onClick: TodayMessage,
+  config: {
+    readonly key: string
+    readonly label: string
+    readonly value: string
+    readonly items: ReadonlyArray<ChoiceItem>
+    readonly disabled?: boolean
+    readonly rootClass: string
+    readonly itemClass: string
+    readonly onPick: (value: string) => TodayMessage | undefined
+  },
 ) =>
-  actionButton(h, {
-    variant: 'ghost',
-    size: 'sm',
-    ariaLabel: `رنگ ${label}`,
-    onClick,
-    class: 'size-9 rounded-full p-0 ring-1 ring-base-300 ring-inset',
+  Field(h, {
+    key: `${config.key}-field`,
+    props: {
+      disabled: config.disabled,
+      filled: Array.some(config.items, item => item.value === config.value),
+    },
+    view: field =>
+      field.root(h.fieldset.class('m-0 grid gap-1.5 border-0 p-0')).children(
+        field
+          .legend(
+            h.legend.class('p-0 text-sm font-medium text-base-content/70'),
+          )
+          .children(config.label),
+        RadioGroup(h, {
+          key: config.key,
+          props: {
+            value: config.value,
+            items: config.items.map(item => ({ value: item.value })),
+            disabled: config.disabled,
+          },
+          onEmit: { Picked: ({ value }) => config.onPick(value) },
+          view: group =>
+            group.root(field.group(h.div.class(config.rootClass))).children(
+              config.items.map(item =>
+                group
+                  .radio({
+                    element: h.button
+                      .class(config.itemClass)
+                      .attr('aria-label', item.ariaLabel)
+                      .attr('style', item.style),
+                    value: item.value,
+                  })
+                  .children(item.label === '' ? undefined : item.label),
+              ),
+            ),
+        }),
+      ),
   })
-    .attr('style', `background: ${color}`)
-    .attr('aria-pressed', selected ? 'true' : 'false')
 
 // ── Create forms ──────────────────────────────────────────────────────────
 
@@ -1298,23 +1334,32 @@ const taskForm = (
   )
 }
 
-const frequencyModeButton = (
+const habitForm = (
   h: Html.H<TodayMessage>,
   model: TodayModel,
-  mode: HabitFrequencyMode,
-  label: string,
-) =>
-  choiceButton(h, {
-    key: `habit-mode-${mode}`,
-    label,
-    selected: model.habit.mode === mode,
-    disabled: model.isSaving,
-    onClick: TodayMessage.PickedHabitMode({ mode }),
-  })
-
-const habitForm = (h: Html.H<TodayMessage>, model: TodayModel) => {
+  display: DisplayFields,
+) => {
   const draft = model.habit
   const isDisabled = model.isSaving
+
+  const modeItems: ReadonlyArray<ChoiceItem> = [
+    { value: 'daily', label: 'هر روز' },
+    { value: 'weekdays', label: 'روزهای هفته' },
+    {
+      value: 'weekly',
+      label: `${localizeDigits(draft.timesPerWeek, display.digits)} بار در هفته`,
+    },
+  ]
+
+  const weekdayItems: ReadonlyArray<ChoiceItem> = [6, 7, 1, 2, 3, 4, 5].map(
+    day => ({
+      value: String(day),
+      label: habitFrequencyLabel(
+        HabitFrequency.weekdays({ days: [day] }),
+        display.digits,
+      ),
+    }),
+  )
 
   return h.div.class('grid gap-3').children(
     textField(h, {
@@ -1336,84 +1381,137 @@ const habitForm = (h: Html.H<TodayMessage>, model: TodayModel) => {
       disabled: isDisabled,
       onUpdate: value => TodayMessage.UpdatedHabitDescription({ value }),
     }),
-    h.fieldset.class('m-0 grid gap-1.5 border-0 p-0').children(
-      h.legend
-        .class('p-0 text-sm font-medium text-base-content/70')
-        .children('فراوانی'),
-      h.div
-        .attr('role', 'group')
-        .attr('aria-label', 'فراوانی')
-        .class('flex flex-wrap gap-1')
-        .children(
-          frequencyModeButton(h, model, 'daily', 'هر روز'),
-          frequencyModeButton(h, model, 'weekdays', 'روزهای هفته'),
-          frequencyModeButton(
-            h,
-            model,
-            'weekly',
-            `${localizeDigits(draft.timesPerWeek)} بار در هفته`,
-          ),
-        ),
-    ),
+    choiceField(h, {
+      key: 'habit-mode',
+      label: 'فراوانی',
+      value: draft.mode,
+      items: modeItems,
+      disabled: isDisabled,
+      rootClass: 'segmented',
+      itemClass: SEGMENTED_OPTION_CLASS,
+      onPick: value =>
+        Option.match(decodeFrequencyMode(value), {
+          onNone: () => undefined,
+          onSome: mode => TodayMessage.PickedHabitMode({ mode }),
+        }),
+    }),
     draft.mode !== 'weekdays'
       ? undefined
-      : h.fieldset.class('m-0 grid gap-1.5 border-0 p-0').children(
-          h.legend
-            .class('p-0 text-sm font-medium text-base-content/70')
-            .children('روزها'),
-          h.div
-            .attr('role', 'group')
-            .attr('aria-label', 'روزهای هفته')
-            .class('flex flex-wrap gap-1')
-            .children(
-              [6, 7, 1, 2, 3, 4, 5].map(day =>
-                choiceButton(h, {
-                  key: `habit-weekday-${day}`,
-                  label: habitFrequencyLabel(
-                    HabitFrequency.weekdays({ days: [day] }),
-                    'persian',
-                  ),
-                  selected: Array.contains(draft.weekdays, day),
-                  disabled: isDisabled,
-                  onClick: TodayMessage.ToggledHabitWeekday({ day }),
-                  class: 'size-10 rounded-xl p-0 text-[0.8rem]',
+      : Field(h, {
+          key: 'habit-weekdays-field',
+          props: { disabled: isDisabled, filled: draft.weekdays.length > 0 },
+          view: field =>
+            field
+              .root(h.fieldset.class('m-0 grid gap-1.5 border-0 p-0'))
+              .children(
+                field
+                  .legend(
+                    h.legend.class(
+                      'p-0 text-sm font-medium text-base-content/70',
+                    ),
+                  )
+                  .children('روزها'),
+                ToggleGroup(h, {
+                  key: 'habit-weekdays',
+                  props: {
+                    value: draft.weekdays.map(String),
+                    items: weekdayItems.map(item => ({ value: item.value })),
+                    multiple: true,
+                    disabled: isDisabled,
+                  },
+                  onEmit: ({ value }) =>
+                    TodayMessage.ToggledHabitWeekdays({
+                      days: Array.map(
+                        Array.filter(weekdayItems, item =>
+                          Array.contains(value, item.value),
+                        ),
+                        item => Number(item.value),
+                      ),
+                    }),
+                  view: group =>
+                    group
+                      .root(field.group(h.div.class('flex flex-wrap gap-1')))
+                      .children(
+                        weekdayItems.map(item =>
+                          group
+                            .item({
+                              element: h.button.class(
+                                `${SEGMENTED_OPTION_CLASS} size-10 rounded-xl p-0 text-[0.8rem]`,
+                              ),
+                              value: item.value,
+                            })
+                            .children(item.label),
+                        ),
+                      ),
                 }),
               ),
-            ),
-        ),
+        }),
     draft.mode !== 'weekly'
       ? undefined
-      : h.div.class('grid gap-1.5').children(
-          h.span
-            .class('text-sm font-medium text-base-content/70')
-            .children('تعداد در هفته'),
-          h.div
-            .attr('role', 'group')
-            .attr('aria-label', 'تعداد در هفته')
-            .class('flex items-center gap-2')
-            .children(
-              actionButton(h, {
-                variant: 'outline',
-                size: 'sm',
-                square: true,
-                ariaLabel: 'کاهش تعداد',
-                disabled: draft.timesPerWeek <= 1,
-                onClick: TodayMessage.PressedHabitTimesDown(),
-              }).children('−'),
-              h.output
-                .attr('aria-live', 'polite')
-                .class('min-w-10 text-center text-[0.95rem] font-semibold')
-                .children(localizeDigits(draft.timesPerWeek)),
-              actionButton(h, {
-                variant: 'outline',
-                size: 'sm',
-                square: true,
-                ariaLabel: 'افزایش تعداد',
-                disabled: draft.timesPerWeek >= 7,
-                onClick: TodayMessage.PressedHabitTimesUp(),
-              }).children('+'),
-            ),
-        ),
+      : Field(h, {
+          key: 'habit-times-field',
+          props: { filled: true, disabled: isDisabled },
+          view: field =>
+            NumberField(h, {
+              key: 'habit-times',
+              props: {
+                value: draft.timesPerWeek,
+                min: 1,
+                max: 7,
+                step: 1,
+                locale: 'fa-IR',
+                format: {
+                  numberingSystem:
+                    display.digits === 'persian' ? 'arabext' : 'latn',
+                },
+                disabled: field.disabled,
+              },
+              onEmit: {
+                Updated: ({ value }) =>
+                  value === null
+                    ? undefined
+                    : TodayMessage.PickedHabitTimes({
+                        value: Math.min(7, Math.max(1, Math.round(value))),
+                      }),
+                Committed: () => undefined,
+              },
+              view: numberField =>
+                numberField
+                  .root(field.root(h.div.class('grid gap-1.5')))
+                  .children(
+                    field
+                      .label(
+                        h.label.class(
+                          'text-sm font-medium text-base-content/70',
+                        ),
+                      )
+                      .children('تعداد در هفته'),
+                    numberField
+                      .group(h.div.class('flex items-center gap-2'))
+                      .children(
+                        numberField
+                          .decrement({
+                            element: h.button
+                              .attr('aria-label', 'کاهش تعداد')
+                              .class('btn btn-outline btn-sm btn-square'),
+                          })
+                          .children('−'),
+                        numberField.input(
+                          field.control(
+                            h.input.class('field-input w-14 text-center'),
+                          ),
+                        ),
+                        numberField
+                          .increment({
+                            element: h.button
+                              .attr('aria-label', 'افزایش تعداد')
+                              .class('btn btn-outline btn-sm btn-square'),
+                          })
+                          .children('+'),
+                      ),
+                  ),
+            }),
+        }),
     switchField(h, {
       label: 'یادآوری روزانه',
       checked: draft.hasReminder,
@@ -1428,45 +1526,35 @@ const habitForm = (h: Html.H<TodayMessage>, model: TodayModel) => {
           disabled: isDisabled,
         })
       : undefined,
-    h.fieldset.class('m-0 grid gap-1.5 border-0 p-0').children(
-      h.legend
-        .class('p-0 text-sm font-medium text-base-content/70')
-        .children('نشان'),
-      h.div
-        .attr('role', 'group')
-        .attr('aria-label', 'نشان عادت')
-        .class('flex flex-wrap gap-1.5')
-        .children(
-          habitIconChoices(draft.icon).map(icon =>
-            iconChoice(
-              h,
-              icon,
-              draft.icon === icon,
-              TodayMessage.PickedHabitIcon({ icon }),
-            ),
-          ),
-        ),
-    ),
-    h.fieldset.class('m-0 grid gap-1.5 border-0 p-0').children(
-      h.legend
-        .class('p-0 text-sm font-medium text-base-content/70')
-        .children('رنگ'),
-      h.div
-        .attr('role', 'group')
-        .attr('aria-label', 'رنگ عادت')
-        .class('flex flex-wrap gap-1.5')
-        .children(
-          HABIT_COLORS.map(entry =>
-            colorChoice(
-              h,
-              entry.value,
-              entry.label,
-              draft.color === entry.value,
-              TodayMessage.PickedHabitColor({ color: entry.value }),
-            ),
-          ),
-        ),
-    ),
+    choiceField(h, {
+      key: 'habit-icon',
+      label: 'نشان',
+      value: draft.icon,
+      items: habitIconChoices(draft.icon).map(icon => ({
+        value: icon,
+        label: icon,
+        ariaLabel: `نشان ${icon}`,
+      })),
+      disabled: isDisabled,
+      rootClass: 'flex flex-wrap gap-1.5',
+      itemClass: `${SEGMENTED_OPTION_CLASS} size-10 rounded-xl p-0 text-lg`,
+      onPick: value => TodayMessage.PickedHabitIcon({ icon: value }),
+    }),
+    choiceField(h, {
+      key: 'habit-color',
+      label: 'رنگ',
+      value: draft.color,
+      items: HABIT_COLORS.map(entry => ({
+        value: entry.value,
+        label: '',
+        ariaLabel: `رنگ ${entry.label}`,
+        style: `background: ${entry.value}`,
+      })),
+      disabled: isDisabled,
+      rootClass: 'flex flex-wrap gap-1.5',
+      itemClass: `${SEGMENTED_OPTION_CLASS} size-9 rounded-full p-0 ring-1 ring-base-300 ring-inset data-[checked]:ring-2 data-[checked]:ring-primary`,
+      onPick: value => TodayMessage.PickedHabitColor({ color: value }),
+    }),
   )
 }
 
@@ -1603,7 +1691,7 @@ const createBody = (
   }
 
   if (kind === 'habit') {
-    return habitForm(h, model)
+    return habitForm(h, model, display)
   }
 
   if (kind === 'event') {
@@ -1674,31 +1762,32 @@ const createDialog = (
                   )
                   .children(closeIcon(h, 'size-4')),
               ),
-              h.form
-                .class('grid gap-3')
-                .on('submit', TodayMessage.SubmittedCreate())
-                .children(
-                  Option.match(model.maybeKind, {
-                    onNone: () => undefined,
-                    onSome: kind =>
-                      createBody(h, model, display, snapshot, kind),
-                  }),
-                  InlineAlert(h, Option.getOrUndefined(model.maybeError)),
-                  h.div.class('flex justify-end gap-2').children(
-                    dialog
-                      .close(
-                        actionButton(h, {
-                          variant: 'ghost',
-                        }),
-                      )
-                      .children('انصراف'),
-                    actionButton(h, {
-                      type: 'submit',
-                      loading: model.isSaving,
-                      disabled: model.isSaving || !canSubmit(model),
-                    }).children(model.isSaving ? 'در حال ساختن…' : 'ساختن'),
+              Form(h, {
+                onEmit: () => TodayMessage.SubmittedCreate(),
+                view: form =>
+                  form.root(h.form.class('grid gap-3')).children(
+                    Option.match(model.maybeKind, {
+                      onNone: () => undefined,
+                      onSome: kind =>
+                        createBody(h, model, display, snapshot, kind),
+                    }),
+                    InlineAlert(h, Option.getOrUndefined(model.maybeError)),
+                    h.div.class('flex justify-end gap-2').children(
+                      dialog
+                        .close(
+                          actionButton(h, {
+                            variant: 'ghost',
+                          }),
+                        )
+                        .children('انصراف'),
+                      actionButton(h, {
+                        type: 'submit',
+                        loading: model.isSaving,
+                        disabled: model.isSaving || !canSubmit(model),
+                      }).children(model.isSaving ? 'در حال ساختن…' : 'ساختن'),
+                    ),
                   ),
-                ),
+              }),
             ),
           ),
         ),
@@ -1744,8 +1833,6 @@ const createMenu = (h: Html.H<TodayMessage>, model: TodayModel) =>
             menu.positioner(h.div).children(
               menu
                 .popup(h.div)
-                .attr('role', 'group')
-                .attr('aria-label', 'ساختن چیز تازه')
                 .class('float-card z-[60] grid w-52 gap-1 p-1.5')
                 .children(
                   CREATE_ITEMS.map(item =>
@@ -1820,23 +1907,16 @@ const taskRow = (
       'grid min-h-[60px] grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-2 border-t border-base-content/8 px-3 py-1.5 transition-colors first:border-t-0 hover:bg-base-content/[0.04] data-[overdue=true]:bg-warning/5',
     )
     .children(
-      Checkbox(h, {
-        key: `today-check-${task.id}`,
-        props: { checked: false },
-        onEmit: { Toggled: () => onComplete },
-        view: checkbox =>
-          h.label
-            .class('grid size-11 place-items-center')
-            .children(
-              checkbox
-                .root(
-                  h.button
-                    .class('form-check')
-                    .attr('aria-label', `انجام ${title}`),
-                )
-                .children(checkbox.indicator(h.span)),
-            ),
-      }),
+      actionButton(h, {
+        variant: 'ghost',
+        size: 'sm',
+        circle: true,
+        ariaLabel: `انجام ${title}`,
+        title: 'انجام دادن',
+        class:
+          'size-11 flex-none border-[1.5px] border-base-300 p-0 text-base-content/70',
+        onClick: onComplete,
+      }).children(checkIcon(h, 'size-4')),
       h.div.class('grid min-w-0 gap-px').children(
         h.a
           .attr('href', AppRoute.Tasks.href())
@@ -2027,20 +2107,29 @@ const habitsLane = (
           .children('هنوز عادتی نساخته‌اید. یک عادت کوچک برای امروز کافی است.'),
       onNonEmpty: habits =>
         h.div.class('grid gap-3').children(
-          h.div
-            .attr('role', 'group')
-            .attr('aria-label', 'بازهٔ نرخ موفقیت')
-            .class('flex flex-wrap gap-1.5')
-            .children(
-              HABIT_WINDOW_DAYS.map(days =>
-                choiceButton(h, {
-                  key: `habit-window-${days}`,
-                  label: `${localizeDigits(days, display.digits)} روز`,
-                  selected: model.habitWindow === days,
-                  onClick: TodayMessage.SelectedHabitWindow({ window: days }),
-                }),
+          choiceGroup(h, {
+            key: 'habit-window',
+            label: 'بازهٔ نرخ موفقیت',
+            value: String(model.habitWindow),
+            items: HABIT_WINDOW_DAYS.map(days => ({
+              value: String(days),
+              label: `${localizeDigits(days, display.digits)} روز`,
+            })),
+            rootClass: 'flex flex-wrap gap-1.5',
+            itemClass: SEGMENTED_OPTION_CLASS,
+            onPick: value =>
+              Option.match(
+                Array.findFirst(
+                  HABIT_WINDOW_DAYS,
+                  days => String(days) === value,
+                ),
+                {
+                  onNone: () => undefined,
+                  onSome: window =>
+                    TodayMessage.SelectedHabitWindow({ window }),
+                },
               ),
-            ),
+          }),
           InlineAlert(h, Option.getOrUndefined(model.maybeError)),
           h.ul
             .attr('aria-label', 'عادت‌های امروز')
@@ -2594,31 +2683,18 @@ export const TodayPageNoDeps = TodayPageDef.make({
         habit: { ...$.model.habit, mode },
       }),
 
-    ToggledHabitWeekday: ($, { day }) =>
-      $.set({
-        ...$.model,
-        habit: {
-          ...$.model.habit,
-          weekdays: toggleHabitWeekday($.model.habit.weekdays, day),
-        },
-      }),
+    ToggledHabitWeekdays: ($, { days }) =>
+      days.length === 0
+        ? $.model
+        : $.set({
+            ...$.model,
+            habit: { ...$.model.habit, weekdays: days },
+          }),
 
-    PressedHabitTimesDown: $ =>
+    PickedHabitTimes: ($, { value }) =>
       $.set({
         ...$.model,
-        habit: {
-          ...$.model.habit,
-          timesPerWeek: Math.max(1, $.model.habit.timesPerWeek - 1),
-        },
-      }),
-
-    PressedHabitTimesUp: $ =>
-      $.set({
-        ...$.model,
-        habit: {
-          ...$.model.habit,
-          timesPerWeek: Math.min(7, $.model.habit.timesPerWeek + 1),
-        },
+        habit: { ...$.model.habit, timesPerWeek: value },
       }),
 
     ToggledHabitReminder: ($, { enabled }) =>

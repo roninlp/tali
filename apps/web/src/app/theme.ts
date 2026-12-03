@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import { Option, Schema } from 'effect'
 
 /**
  * The device-local theme choice, shared by the document head and Settings.
@@ -27,13 +27,12 @@ export type ThemeChoice = typeof ThemeChoice.Type
 const THEME_KEY = 'tali.theme'
 const MODE_KEY = 'tali.mode'
 
-const readKey = (key: string): string | undefined => {
-  if (typeof localStorage === 'undefined') {
-    return undefined
-  }
+const storage = (): Storage | undefined =>
+  typeof localStorage === 'undefined' ? undefined : localStorage
 
+const readKey = (key: string): string | undefined => {
   try {
-    return localStorage.getItem(key) ?? undefined
+    return storage()?.getItem(key) ?? undefined
   } catch {
     return undefined
   }
@@ -41,17 +40,23 @@ const readKey = (key: string): string | undefined => {
 
 const writeKey = (key: string, value: string): void => {
   try {
-    localStorage?.setItem(key, value)
+    storage()?.setItem(key, value)
   } catch {
     return
   }
 }
 
 export const parseThemeChoice = (value: string | undefined): ThemeChoice =>
-  value === HOUSE_LIGHT || value === HOUSE_DARK ? value : 'auto'
+  Option.getOrElse(
+    Schema.decodeUnknownOption(ThemeChoice)(value ?? ''),
+    () => 'auto',
+  )
 
 export const parseThemeMode = (value: string | undefined): ThemeMode =>
-  value === 'light' || value === 'dark' || value === 'system' ? value : 'system'
+  Option.getOrElse(
+    Schema.decodeUnknownOption(ThemeMode)(value ?? ''),
+    () => 'system',
+  )
 
 export const readStoredThemeChoice = (): ThemeChoice =>
   parseThemeChoice(readKey(THEME_KEY))
@@ -82,5 +87,3 @@ export const resolvedThemeId = (
 
   return mode === 'dark' ? HOUSE_DARK : HOUSE_LIGHT
 }
-
-export const isDarkThemeId = (id: ThemeId): boolean => id === HOUSE_DARK

@@ -467,16 +467,6 @@ export const applyPickerValue = (
   return answerNeedsInput(draft, field, value, timeZone)
 }
 
-export const toggleWeekday = (
-  days: ReadonlyArray<number>,
-  day: number,
-): ReadonlyArray<number> =>
-  days.includes(day)
-    ? days.length === 1
-      ? days
-      : days.filter(candidate => candidate !== day)
-    : [...days, day].sort((left, right) => left - right)
-
 /** Switch a habit's frequency, keeping the days/count of the kind it left. */
 export const setHabitFrequency = (
   draft: CaptureDraft,
@@ -485,16 +475,19 @@ export const setHabitFrequency = (
   if (!isHabitCaptureDraft(draft)) return draft
   const current = draft.frequency
 
-  const frequency =
-    kind === 'daily'
-      ? dailyHabitFrequency()
-      : kind === 'weekdays'
-        ? current !== undefined && isWeekdaysHabitFrequency(current)
-          ? current
-          : weekdaysHabitFrequency([6])
-        : current !== undefined && isWeeklyHabitFrequency(current)
-          ? current
-          : weeklyHabitFrequency(3)
+  const frequency = Match.value(kind).pipe(
+    Match.when('daily', () => dailyHabitFrequency()),
+    Match.when('weekdays', () =>
+      current !== undefined && isWeekdaysHabitFrequency(current)
+        ? current
+        : weekdaysHabitFrequency([6]),
+    ),
+    Match.orElse(() =>
+      current !== undefined && isWeeklyHabitFrequency(current)
+        ? current
+        : weeklyHabitFrequency(3),
+    ),
+  )
 
   return withoutMissing(Struct.assign(draft, { frequency }), 'frequency')
 }

@@ -1,7 +1,10 @@
 import { Effect } from 'effect'
-import { Story } from 'effect/ui/testing'
+import { HtmlCommand } from 'effect/ui/html'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator, Story } from 'effect/ui/testing'
 
 import { assert, it } from '@effect/vitest'
+import { formatJalaliDate, toJalaliDate } from '@tali/domain'
 
 import {
   JalaliPicker,
@@ -12,7 +15,8 @@ import {
 
 /**
  * Story tests for the shared picker: the init seeding, the draft a day and a
- * time produce, the value each mode confirms, and the close request.
+ * time produce, the value each mode confirms, and the close request. Scene
+ * tests check the Jalali grid's ARIA structure and its roving tab stop.
  */
 
 const dateProps: JalaliPickerProps = {
@@ -104,5 +108,98 @@ it.effect('clears through the parent', () =>
 
     story.send(PickerMessage.ClickedClear())
     story.emitted(PickerEvents.ClearedValue())
+  }),
+)
+
+// SCENE: the Jalali grid's ARIA structure and keyboard model
+
+const dayLabel = (iso: string): string =>
+  formatJalaliDate(toJalaliDate(iso), { style: 'long' })
+
+const dayButton = (iso: string) =>
+  HtmlLocator.role('button', { name: dayLabel(iso) })
+
+it.effect('renders the Jalali month as a labelled ARIA grid', () =>
+  Effect.gen(function* () {
+    const scene = yield* HtmlScene.make(JalaliPicker, {
+      ...dateProps,
+      value: '2026-12-10',
+    })
+
+    scene
+      .expect(HtmlLocator.role('grid', { name: 'آذر ۱۴۰۵' }))
+      .toExist()
+      .expect(HtmlLocator.role('button', { name: dayLabel('2026-12-10') }))
+      .toExist()
+  }),
+)
+
+it.effect('keeps exactly one day in the Tab order', () =>
+  Effect.gen(function* () {
+    const scene = yield* HtmlScene.make(JalaliPicker, {
+      ...dateProps,
+      value: '2026-12-10',
+    })
+
+    scene
+      .expect(Locator.attr('tabindex', '0'))
+      .toHaveCount(1)
+      .expect(dayButton('2026-12-10'))
+      .toHaveAttribute('tabindex', '0')
+      .expect(dayButton('2026-12-09'))
+      .toHaveAttribute('tabindex', '-1')
+  }),
+)
+
+it.effect('marks the chosen day as selected in the gridcell', () =>
+  Effect.gen(function* () {
+    const scene = yield* HtmlScene.make(JalaliPicker, {
+      ...dateProps,
+      value: '2026-12-10',
+    })
+
+    scene
+      .expect(Locator.attr('aria-selected', 'true'))
+      .toHaveCount(1)
+      .expect(HtmlLocator.role('gridcell', { name: dayLabel('2026-12-10') }))
+      .toHaveAttribute('aria-selected', 'true')
+      .expect(HtmlLocator.role('gridcell', { name: dayLabel('2026-12-09') }))
+      .toHaveAttribute('aria-selected', 'false')
+  }),
+)
+
+it.effect('moves focus one day forward on ArrowLeft in RTL', () =>
+  Effect.gen(function* () {
+    const scene = yield* HtmlScene.make(JalaliPicker, {
+      ...dateProps,
+      value: '2026-12-02',
+    })
+
+    const start = dayButton('2026-12-02')
+
+    scene.focus(start).keydown(start, 'ArrowLeft')
+    scene.resolve(HtmlCommand.Focus, { found: true })
+
+    scene
+      .expect(dayButton('2026-12-03'))
+      .toHaveAttribute('tabindex', '0')
+      .expect(dayButton('2026-12-02'))
+      .toHaveAttribute('tabindex', '-1')
+  }),
+)
+
+it.effect('moves focus one week on ArrowDown', () =>
+  Effect.gen(function* () {
+    const scene = yield* HtmlScene.make(JalaliPicker, {
+      ...dateProps,
+      value: '2026-12-02',
+    })
+
+    const start = dayButton('2026-12-02')
+
+    scene.focus(start).keydown(start, 'ArrowDown')
+    scene.resolve(HtmlCommand.Focus, { found: true })
+
+    scene.expect(dayButton('2026-12-09')).toHaveAttribute('tabindex', '0')
   }),
 )

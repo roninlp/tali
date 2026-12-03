@@ -5,37 +5,16 @@ import { ToasterRelay, ToastProvider } from 'effect/ui/kit'
 /**
  * The app's toast host, on `effect/ui/kit`'s `ToastProvider`.
  *
- * Pages post with `$.send(ToastProvider, AppToast.show({...}))`; the provider
- * owns the list, the timers and the layering, and this module only draws the
- * house `toast-entry` shell. The viewport sits in the browser's top layer, so
- * it stays above dialogs.
+ * Pages post with `$.send(ToastProvider, { _tag: 'RequestedAdd', toast })`;
+ * the provider owns the list, the timers and the layering, and this module
+ * only draws the house `toast-entry` shell. The viewport sits in the browser's
+ * top layer, so it stays above dialogs.
  */
 
 export type ToastTone = 'Success' | 'Warning' | 'Error' | 'Info'
 
 const toneOf = (type: string | undefined): ToastTone =>
   type === 'Success' || type === 'Warning' || type === 'Error' ? type : 'Info'
-
-export const AppToast = {
-  show: (options: {
-    readonly id: string
-    readonly title: string
-    readonly description?: string
-    readonly tone?: ToastTone
-    readonly timeout?: number
-  }) => ({
-    _tag: 'RequestedAdd' as const,
-    toast: {
-      id: options.id,
-      title: options.title,
-      description: options.description,
-      type: options.tone ?? 'Info',
-      timeout: options.timeout,
-    },
-  }),
-
-  close: (id: string) => ({ _tag: 'RequestedClose' as const, id }),
-}
 
 const TONE_MARK: Readonly<Record<ToastTone, string>> = {
   Success: '✓',
@@ -49,7 +28,7 @@ export const Toasts = <M, R>(
   options: { readonly children: View.Content<M, R> },
 ) =>
   ToastProvider(h, {
-    props: { limit: 3 },
+    props: { limit: 3, swipeDirections: ['left'] },
     view: toastProvider =>
       h.div.children(
         ToasterRelay(h, {}),
@@ -57,8 +36,22 @@ export const Toasts = <M, R>(
         toastProvider
           .viewport(
             h.div
-              .class('fixed bottom-4 end-4 z-[70] grid gap-2')
-              .attr('aria-live', 'polite'),
+              // The viewport is a top-layer popover: reset the UA box and
+              // place the stack at the inline-end of the block-end edge.
+              .style({
+                insetBlockStart: 'auto',
+                insetInlineStart: 'auto',
+                insetBlockEnd: '1rem',
+                insetInlineEnd: '1rem',
+                margin: '0',
+                border: '0',
+                padding: '0',
+                background: 'none',
+                overflow: 'visible',
+                width: 'auto',
+                height: 'auto',
+              })
+              .class('grid gap-2'),
           )
           .children(
             toastProvider.toasts.map(toast =>

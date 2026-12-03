@@ -107,36 +107,43 @@ export const DESKTOP_SECTIONS: ReadonlyArray<AppSection> = [
   'Settings',
 ]
 
-export const MOBILE_PRIMARY_SECTIONS: ReadonlyArray<AppSection> = [
+const MOBILE_PRIMARY: ReadonlyArray<AppSection> = [
   'Today',
   'Tasks',
   'Calendar',
   'Notes',
 ]
 
-/** The sections the phone tab bar hides behind its "more" popover. */
-export const MORE_SECTIONS: ReadonlyArray<AppSection> = [
-  'Habits',
-  'Lists',
-  'Reminders',
-  'Capture',
-  'Settings',
-]
+/** The four destinations the phone tab bar keeps in view. */
+export const MOBILE_PRIMARY_SECTIONS: ReadonlyArray<AppSection> =
+  DESKTOP_SECTIONS.filter(section => MOBILE_PRIMARY.includes(section))
 
-const SECTION_BY_ROUTE: Partial<Record<AppRoute['_tag'], AppSection>> = {
-  Today: 'Today',
-  Tasks: 'Tasks',
-  Lists: 'Lists',
-  List: 'Lists',
-  Notes: 'Notes',
-  NotesTrash: 'Notes',
-  Note: 'Notes',
-  Habits: 'Habits',
-  Calendar: 'Calendar',
-  Reminders: 'Reminders',
-  Capture: 'Capture',
-  Settings: 'Settings',
+/** The sections the phone tab bar hides behind its "more" panel. */
+export const MORE_SECTIONS: ReadonlyArray<AppSection> = DESKTOP_SECTIONS.filter(
+  section => !MOBILE_PRIMARY.includes(section),
+)
+
+export const sectionForRoute = (route: AppRoute): AppSection | undefined => {
+  const section: AppSection | undefined = AppRoute.match(route, {
+    Today: () => 'Today' as const,
+    Tasks: () => 'Tasks' as const,
+    Lists: () => 'Lists' as const,
+    List: () => 'Lists' as const,
+    Notes: () => 'Notes' as const,
+    NotesTrash: () => 'Notes' as const,
+    Note: () => 'Notes' as const,
+    Habits: () => 'Habits' as const,
+    Calendar: () => 'Calendar' as const,
+    Reminders: () => 'Reminders' as const,
+    Capture: () => 'Capture' as const,
+    Settings: () => 'Settings' as const,
+    Home: () => undefined,
+    Login: () => undefined,
+    Register: () => undefined,
+    Household: () => undefined,
+    PushHealth: () => undefined,
+    NotFound: () => undefined,
+  })
+
+  return section
 }
-
-export const sectionForRoute = (route: AppRoute): AppSection | undefined =>
-  SECTION_BY_ROUTE[route._tag]

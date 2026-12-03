@@ -1,4 +1,4 @@
-import { Array, Clock, Effect, Option, Predicate, Schema, Stream } from 'effect'
+import { Array, Clock, Effect, Option, Predicate, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import {
   Command,
@@ -9,7 +9,15 @@ import {
   UiSchema,
 } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { Checkbox, Dialog, RadioGroup, Select } from 'effect/ui/kit'
+import {
+  Button,
+  Checkbox,
+  Collapsible,
+  Dialog,
+  Form,
+  RadioGroup,
+  Select,
+} from 'effect/ui/kit'
 
 import {
   EventExceptionId,
@@ -102,6 +110,7 @@ import {
   Preferences,
   displayFieldsOf,
 } from '../../preferences-model'
+import { clockEvents } from '../../ui/dom-stream'
 import { MirrorQuery, Sync } from '../data/sync'
 import type { SyncSnapshot } from '../data/sync'
 import { actionButton } from '../ui/button'
@@ -779,8 +788,6 @@ export class CommitCalendarEvent extends Command.Service<CommitCalendarEvent>()(
       action: CalendarScopeAction,
       scope: CalendarEditScope,
       maybeDraft: Schema.Option(CalendarEventDraft),
-      maybeUserId: Schema.Option(Schema.String),
-      isOnline: Schema.Boolean,
     },
     success: CalendarMessage,
     invalidates: calendarReads,
@@ -795,11 +802,10 @@ export class CommitCalendarEvent extends Command.Service<CommitCalendarEvent>()(
         readonly action: CalendarScopeAction
         readonly scope: CalendarEditScope
         readonly maybeDraft: Option.Option<CalendarEventDraft>
-        readonly maybeUserId: Option.Option<string>
-        readonly isOnline: boolean
       }) =>
         Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis
+          const snapshot = yield* sync.snapshot
 
           const overrides = Option.match(input.maybeDraft, {
             onNone: () => ({}),
@@ -822,7 +828,10 @@ export class CommitCalendarEvent extends Command.Service<CommitCalendarEvent>()(
             const row = toEventRow(record)
 
             const event = eventFromMirror(row, {
-              userId: Option.getOrElse(input.maybeUserId, () => store.userId),
+              userId: Option.getOrElse(
+                snapshot.maybeUserId,
+                () => store.userId,
+              ),
               householdId: row.householdId ?? '',
             })
 
@@ -836,7 +845,7 @@ export class CommitCalendarEvent extends Command.Service<CommitCalendarEvent>()(
               event,
               action: input.action,
               scope: input.scope,
-              isOnline: input.isOnline,
+              isOnline: snapshot.isOnline,
               hasPending,
             })
 
@@ -1149,8 +1158,6 @@ const PRIORITY_OPTIONS = [
 
 const priorityOf = (value: string): 'high' | 'medium' | 'low' =>
   value === 'high' || value === 'low' ? value : 'medium'
-
-const asSelectValue = Schema.decodeUnknownOption(Schema.String)
 
 const anchorOf = (model: CalendarModel, display: DisplayFields): string =>
   model.anchor === ''
@@ -1469,27 +1476,36 @@ const SCOPE_OPTION_CLASS =
 
 // ── View: shared pieces ───────────────────────────────────────────────────
 
-const viewTabs = (h: Html.H<CalendarMessage>, model: CalendarModel) =>
-  h.div
-    .attr('role', 'group')
-    .attr('aria-label', 'نمای تقویم')
-    .class('segmented')
-    .children(
-      VIEW_ITEMS.map(item => {
-        const active = model.view === item.value
+const SEGMENTED_OPTION_CLASS = 'segmented-option'
 
-        return h.button
-          .key(item.value)
-          .attr('type', 'button')
-          .attr('aria-pressed', active ? 'true' : 'false')
-          .on(
-            'click',
-            CalendarMessage.SelectedCalendarView({ view: item.value }),
-          )
-          .class(active ? 'is-active' : undefined)
-          .children(item.label)
-      }),
-    )
+const viewOf = (value: string): CalendarViewName =>
+  value === 'month' ? 'month' : 'week'
+
+const viewTabs = (h: Html.H<CalendarMessage>, model: CalendarModel) =>
+  RadioGroup(h, {
+    key: 'calendar-view',
+    props: {
+      value: model.view,
+      items: VIEW_ITEMS.map(item => ({ value: item.value })),
+    },
+    onEmit: {
+      Picked: ({ value }) =>
+        CalendarMessage.SelectedCalendarView({ view: viewOf(value) }),
+    },
+    view: group =>
+      group
+        .root(h.div.class('segmented').attr('aria-label', 'نمای تقویم'))
+        .children(
+          VIEW_ITEMS.map(item =>
+            group
+              .radio({
+                element: h.button.class(SEGMENTED_OPTION_CLASS),
+                value: item.value,
+              })
+              .children(item.label),
+          ),
+        ),
+  })
 
 const sourceHint = (
   h: Html.H<CalendarMessage>,
@@ -1624,28 +1640,32 @@ const taskQuickAdd = (
   const value = taskDraftOf(model, date)
   const busy = Option.contains(model.maybeBusyKey, `add:${date}`)
 
-  return h.form
-    .class('flex min-w-0 items-end gap-1.5')
-    .on('submit', CalendarMessage.SubmittedTaskQuickAdd({ date }))
-    .children(
-      textField(h, {
-        key: `calendar-task-${date}`,
-        id: `calendar-task-${date}`,
-        label: `کار تازه برای ${label}`,
-        value,
-        placeholder: 'کار تازه…',
-        disabled: !isStoreReady,
-        class: 'min-w-0 flex-1',
-        onUpdate: next =>
-          CalendarMessage.UpdatedTaskDraft({ date, value: next }),
-      }),
-      actionButton(h, {
-        type: 'submit',
-        size: 'sm',
-        disabled: !isStoreReady || busy || value.trim() === '',
-        ariaLabel: `افزودن کار برای ${label}`,
-      }).children('+'),
-    )
+  return Form(h, {
+    key: `calendar-task-form-${date}`,
+    onEmit: {
+      Submitted: () => CalendarMessage.SubmittedTaskQuickAdd({ date }),
+    },
+    view: form =>
+      form.root(h.form.class('flex min-w-0 items-end gap-1.5')).children(
+        textField(h, {
+          key: `calendar-task-${date}`,
+          id: `calendar-task-${date}`,
+          label: `کار تازه برای ${label}`,
+          value,
+          placeholder: 'کار تازه…',
+          disabled: !isStoreReady,
+          class: 'min-w-0 flex-1',
+          onUpdate: next =>
+            CalendarMessage.UpdatedTaskDraft({ date, value: next }),
+        }),
+        actionButton(h, {
+          type: 'submit',
+          size: 'sm',
+          disabled: !isStoreReady || busy || value.trim() === '',
+          ariaLabel: `افزودن کار برای ${label}`,
+        }).children('+'),
+      ),
+  })
 }
 
 // ── View: events ──────────────────────────────────────────────────────────
@@ -1661,13 +1681,13 @@ const eventChip = (
 ) => {
   const time = occurrenceTimeLabel(occurrence, timeZone, digits)
 
-  return h.button
-    .attr('type', 'button')
+  return Button(h, {
+    onPress: CalendarMessage.OpenedEventEditor({ occurrence }),
+  })
     .attr('data-calendar-event-chip', 'true')
     .attr('data-allday', isAllDay(occurrence) ? 'true' : undefined)
     .attr('title', `${time === null ? 'تمام روز' : time} — ${occurrence.title}`)
     .class(EVENT_CHIP_CLASS)
-    .on('click', CalendarMessage.OpenedEventEditor({ occurrence }))
     .children(
       time === null
         ? undefined
@@ -1688,13 +1708,13 @@ const eventRow = (
     .attr('data-allday', isAllDay(occurrence) ? 'true' : undefined)
     .class('min-w-0')
     .children(
-      h.button
-        .attr('type', 'button')
+      Button(h, {
+        onPress: CalendarMessage.OpenedEventEditor({ occurrence }),
+      })
         .attr('aria-label', `بازکردن ${occurrence.title}`)
         .class(
           'flex w-full min-w-0 items-center gap-1.5 rounded-xl border border-transparent px-1.5 py-1 text-start transition-colors hover:border-base-300 hover:bg-base-200',
         )
-        .on('click', CalendarMessage.OpenedEventEditor({ occurrence }))
         .children(
           h.span
             .class('flex-none text-[0.68rem] tabular-nums text-base-content/70')
@@ -1794,7 +1814,7 @@ const timeGrid = (
   return h.div
     .class('relative my-0.5 border-s border-base-300 ps-[34px]')
     .attr('data-calendar-time-grid', 'true')
-    .attr('role', 'list')
+    .attr('role', 'group')
     .attr('aria-label', 'رویدادهای زمانی')
     .attr('style', `height:${hours.length * HOUR_HEIGHT}px`)
     .children(
@@ -1802,7 +1822,7 @@ const timeGrid = (
         h.div
           .key(String(hour))
           .class('h-10 border-t border-base-content/8 first:border-t-0')
-          .attr('role', 'listitem')
+          .attr('aria-hidden', 'true')
           .attr('data-hour', String(hour))
           .children(
             h.span
@@ -1813,21 +1833,17 @@ const timeGrid = (
           ),
       ),
       positioned.map(entry =>
-        h.button
-          .key(entry.occurrence.key)
-          .attr('type', 'button')
+        Button(h, {
+          onPress: CalendarMessage.OpenedEventEditor({
+            occurrence: entry.occurrence,
+          }),
+        })
           .attr('data-event-key', entry.occurrence.key)
           .attr('data-calendar-time-event', 'true')
           .attr('aria-label', `${entry.time} ${entry.occurrence.title}`)
           .attr('style', `top:${entry.top}px;height:${entry.height}px`)
           .class(
             'absolute start-[34px] end-0.5 grid content-start gap-0 overflow-hidden rounded-lg border border-secondary/35 bg-secondary/12 px-1.5 py-px text-start text-secondary',
-          )
-          .on(
-            'click',
-            CalendarMessage.OpenedEventEditor({
-              occurrence: entry.occurrence,
-            }),
           )
           .children(
             h.span.class('text-[0.62rem] tabular-nums').children(entry.time),
@@ -1886,71 +1902,79 @@ const eventQuickAddForm = (
 ) => {
   const draft = quickEventOf(model, date)
 
-  return h.form
-    .class(
-      'grid min-w-0 gap-2 rounded-xl border border-base-300 bg-base-200/50 p-2',
-    )
-    .on('submit', CalendarMessage.SubmittedEventQuickAdd({ date }))
-    .children(
-      textField(h, {
-        key: `quick-event-title-${date}`,
-        id: `quick-event-title-${date}`,
-        label: `عنوان رویداد برای ${label}`,
-        value: draft.title,
-        placeholder: 'رویداد تازه…',
-        disabled: !isStoreReady,
-        onUpdate: value =>
-          CalendarMessage.UpdatedQuickEventTitle({ date, value }),
-      }),
-      Checkbox(h, {
-        key: `quick-event-all-day-${date}`,
-        props: { checked: draft.allDay },
-        onEmit: {
-          Toggled: ({ checked }) =>
-            CalendarMessage.ToggledQuickEventAllDay({
-              date,
-              allDay: checked,
-            }),
-        },
-        view: checkbox =>
-          h.label
-            .class(
-              'inline-flex items-center gap-1.5 text-[0.72rem] leading-6 text-base-content/70',
-            )
-            .children(
-              checkbox
-                .root(h.button.class('form-check'))
-                .children(checkbox.indicator(h.span)),
-              'تمام روز',
-            ),
-      }),
-      draft.allDay
-        ? h.p
-            .class('m-0 text-[0.68rem] leading-6 text-base-content/70')
-            .children('بدون ساعت')
-        : h.div.class('grid min-w-0 gap-1.5').children(
-            pickerField(h, {
-              id: `quick-event-start-${date}`,
-              label: 'از',
-              target: `quick:${date}:startTime`,
-              mode: 'time',
-              value: draft.startTime,
-            }),
-            pickerField(h, {
-              id: `quick-event-end-${date}`,
-              label: 'تا',
-              target: `quick:${date}:endTime`,
-              mode: 'time',
-              value: draft.endTime,
-            }),
+  return Form(h, {
+    key: `quick-event-form-${date}`,
+    onEmit: {
+      Submitted: () => CalendarMessage.SubmittedEventQuickAdd({ date }),
+    },
+    view: form =>
+      form
+        .root(
+          h.form.class(
+            'grid min-w-0 gap-2 rounded-xl border border-base-300 bg-base-200/50 p-2',
           ),
-      actionButton(h, {
-        type: 'submit',
-        disabled:
-          !isStoreReady || model.isEventBusy || draft.title.trim() === '',
-        class: 'w-full',
-      }).children(model.isEventBusy ? 'در حال ذخیره…' : 'افزودن رویداد'),
-    )
+        )
+        .children(
+          textField(h, {
+            key: `quick-event-title-${date}`,
+            id: `quick-event-title-${date}`,
+            label: `عنوان رویداد برای ${label}`,
+            value: draft.title,
+            placeholder: 'رویداد تازه…',
+            disabled: !isStoreReady,
+            onUpdate: value =>
+              CalendarMessage.UpdatedQuickEventTitle({ date, value }),
+          }),
+          Checkbox(h, {
+            key: `quick-event-all-day-${date}`,
+            props: { checked: draft.allDay },
+            onEmit: {
+              Toggled: ({ checked }) =>
+                CalendarMessage.ToggledQuickEventAllDay({
+                  date,
+                  allDay: checked,
+                }),
+            },
+            view: checkbox =>
+              h.label
+                .class(
+                  'inline-flex items-center gap-1.5 text-[0.72rem] leading-6 text-base-content/70',
+                )
+                .children(
+                  checkbox
+                    .root(h.button.class('form-check'))
+                    .children(checkbox.indicator(h.span)),
+                  'تمام روز',
+                ),
+          }),
+          draft.allDay
+            ? h.p
+                .class('m-0 text-[0.68rem] leading-6 text-base-content/70')
+                .children('بدون ساعت')
+            : h.div.class('grid min-w-0 gap-1.5').children(
+                pickerField(h, {
+                  id: `quick-event-start-${date}`,
+                  label: 'از',
+                  target: `quick:${date}:startTime`,
+                  mode: 'time',
+                  value: draft.startTime,
+                }),
+                pickerField(h, {
+                  id: `quick-event-end-${date}`,
+                  label: 'تا',
+                  target: `quick:${date}:endTime`,
+                  mode: 'time',
+                  value: draft.endTime,
+                }),
+              ),
+          actionButton(h, {
+            type: 'submit',
+            disabled:
+              !isStoreReady || model.isEventBusy || draft.title.trim() === '',
+            class: 'w-full',
+          }).children(model.isEventBusy ? 'در حال ذخیره…' : 'افزودن رویداد'),
+        ),
+  })
 }
 
 const eventQuickAdd = (
@@ -1962,31 +1986,34 @@ const eventQuickAdd = (
 ) => {
   const draft = quickEventOf(model, date)
 
-  return h.div
-    .class('group min-w-0')
-    .attr('data-calendar-event-add', 'true')
-    .children(
-      h.button
-        .attr('type', 'button')
-        .attr('aria-label', `رویداد تازه برای ${label}`)
-        .attr('aria-expanded', draft.open ? 'true' : 'false')
-        .class(
-          'inline-flex cursor-pointer list-none items-center gap-1 rounded-lg py-1 text-[0.7rem] leading-6 text-base-content/70 transition-colors hover:text-primary',
+  return Collapsible(h, {
+    key: `calendar-event-add-${date}`,
+    props: { open: draft.open },
+    onEmit: {
+      Toggled: ({ open }) =>
+        CalendarMessage.ToggledEventQuickAdd({ date, isOpen: open }),
+      Settled: () => undefined,
+    },
+    view: collapsible =>
+      collapsible
+        .root(
+          h.div.class('group min-w-0').attr('data-calendar-event-add', 'true'),
         )
-        .on(
-          'click',
-          CalendarMessage.ToggledEventQuickAdd({
-            date,
-            isOpen: !draft.open,
-          }),
-        )
-        .children('+ رویداد'),
-      draft.open
-        ? h.div
-            .class('mt-1')
-            .children(eventQuickAddForm(h, model, date, label, isStoreReady))
-        : undefined,
-    )
+        .children(
+          collapsible
+            .trigger(
+              h.button
+                .attr('aria-label', `رویداد تازه برای ${label}`)
+                .class(
+                  'inline-flex cursor-pointer list-none items-center gap-1 rounded-lg py-1 text-[0.7rem] leading-6 text-base-content/70 transition-colors hover:text-primary',
+                ),
+            )
+            .children('+ رویداد'),
+          collapsible
+            .panel(h.div.class('mt-1'))
+            ?.children(eventQuickAddForm(h, model, date, label, isStoreReady)),
+        ),
+  })
 }
 
 // ── View: week ────────────────────────────────────────────────────────────
@@ -2101,18 +2128,24 @@ const planningRow = (
               h.span
                 .class('text-[0.68rem] text-base-content/70')
                 .children(`اولویت ${item.title}`),
-              group.root(h.div.class('segmented')).children(
-                PRIORITY_OPTIONS.map(option =>
-                  group
-                    .radio({
-                      element: h.button.class(
-                        'segmented-option aria-checked:bg-base-100 aria-checked:font-semibold aria-checked:text-base-content aria-checked:shadow-panel',
-                      ),
-                      value: option.value,
-                    })
-                    .children(option.label),
+              group
+                .root(
+                  h.div
+                    .class('segmented')
+                    .attr('aria-label', `اولویت ${item.title}`),
+                )
+                .children(
+                  PRIORITY_OPTIONS.map(option =>
+                    group
+                      .radio({
+                        element: h.button.class(
+                          'segmented-option aria-checked:bg-base-100 aria-checked:font-semibold aria-checked:text-base-content aria-checked:shadow-panel',
+                        ),
+                        value: option.value,
+                      })
+                      .children(option.label),
+                  ),
                 ),
-              ),
             ),
         }),
         actionButton(h, {
@@ -2294,18 +2327,18 @@ const monthGrid = (
 ) => {
   const weekdays = weekDaysFor(anchor, view.month.weekStart)
 
+  // The month stays a labelled list of day buttons: the kit's `Calendar` only
+  // computes Gregorian weeks, and the Jalali grid has no roving tab stop yet.
+  // The weekday header is decorative; each day button names its full date.
   return h.div
     .class('overflow-hidden rounded-xl border border-base-300 bg-base-300/70')
     .children(
       h.div
-        .attr('role', 'row')
         .class('grid grid-cols-7 gap-px border-b border-base-300')
         .children(
           weekdays.map(day =>
             h.div
               .key(day.key)
-              .attr('role', 'columnheader')
-              .attr('aria-label', day.weekday)
               .class(
                 'bg-base-100 py-1 text-center text-[0.64rem] leading-5 text-base-content/70',
               )
@@ -2350,8 +2383,11 @@ const monthGrid = (
               .key(cell.date)
               .class('min-w-0')
               .children(
-                h.button
-                  .attr('type', 'button')
+                Button(h, {
+                  onPress: CalendarMessage.SelectedCalendarDay({
+                    date: cell.date,
+                  }),
+                })
                   .attr('data-outside', cell.inMonth ? undefined : 'true')
                   .attr('data-busy', cell.isBusy ? 'true' : undefined)
                   .attr(
@@ -2363,10 +2399,6 @@ const monthGrid = (
                   .attr('aria-pressed', isSelected ? 'true' : 'false')
                   .class(
                     'grid min-h-24 w-full min-w-0 content-start justify-items-center gap-1 bg-base-100 px-1 py-2 text-base-content transition-colors hover:bg-primary/[0.04] data-[outside=true]:bg-base-200 data-[outside=true]:text-base-content/70 data-[today=true]:ring-2 data-[today=true]:ring-primary/50 data-[today=true]:ring-inset aria-pressed:bg-primary/[0.07] aria-pressed:text-primary aria-pressed:ring-1 aria-pressed:ring-primary/40',
-                  )
-                  .on(
-                    'click',
-                    CalendarMessage.SelectedCalendarDay({ date: cell.date }),
                   )
                   .children(
                     h.span
@@ -2583,20 +2615,6 @@ const dayDetail = (
     )
 }
 
-const habitTrendReserve = (h: Html.H<CalendarMessage>) =>
-  h.section
-    .attr('aria-label', 'روند عادت‌ها')
-    .attr('data-reserved', 'habits')
-    .class(
-      'grid gap-1.5 rounded-2xl border border-dashed border-base-300 bg-base-100 p-4',
-    )
-    .children(
-      h.h2.class('m-0 text-[0.9rem] font-semibold').children('روند عادت‌ها'),
-      h.p
-        .class('m-0 text-[0.72rem] leading-6 text-base-content/70')
-        .children('نمودار ماهانهٔ عادت‌ها در گام عادت‌ها این‌جا نمایش داده می‌شود.'),
-    )
-
 const monthView = (
   h: Html.H<CalendarMessage>,
   model: CalendarModel,
@@ -2611,7 +2629,6 @@ const monthView = (
       monthNavigation(h, anchor, digits),
       monthGrid(h, model, view, anchor, digits),
       dayDetail(h, model, snapshot, view, digits),
-      habitTrendReserve(h),
     )
 
 // ── View: occasions ───────────────────────────────────────────────────────
@@ -2634,7 +2651,7 @@ const advancePicker = (
       RequestedClose: () => CalendarMessage.RequestedCloseAdvance(),
       Picked: ({ value }) =>
         CalendarMessage.SelectedOccasionAdvance({
-          value: Option.getOrElse(asSelectValue(value), () => ''),
+          value: Predicate.isString(value) ? value : '',
         }),
       Settled: () => undefined,
     },
@@ -2705,76 +2722,87 @@ const occasionForm = (
           style: 'medium',
         })
 
-  return h.form
-    .class('grid min-w-0 items-end gap-3 sm:grid-cols-2')
-    .on('submit', CalendarMessage.SubmittedOccasion())
-    .children(
-      h.div.class('min-w-0 sm:col-span-2').children(
-        textField(h, {
-          key: 'occasion-title',
-          id: 'occasion-title',
-          label: 'عنوان',
-          value: model.occasionTitle,
-          placeholder: 'تولد، سالگرد…',
-          onUpdate: value => CalendarMessage.UpdatedOccasionTitle({ value }),
-        }),
-      ),
-      h.div.class(FIELD_CLASS).children(
-        pickerField(h, {
-          id: 'occasion-origin',
-          label: 'تاریخ شروع',
-          target: 'occasion:originDate',
-          mode: 'date',
-          value: model.occasionOriginDate,
-        }),
-        preview === '' ? undefined : h.span.class(META_CLASS).children(preview),
-      ),
-      advancePicker(h, model, busy),
-      Checkbox(h, {
-        key: 'occasion-yearly-check',
-        props: { checked: model.occasionYearly },
-        onEmit: {
-          Toggled: ({ checked }) =>
-            CalendarMessage.ToggledOccasionYearly({ yearly: checked }),
-        },
-        view: checkbox =>
-          h.label
-            .class(
-              'inline-flex items-center gap-2 text-[0.8rem] text-base-content/70 sm:col-span-2',
-            )
+  return Form(h, {
+    key: 'calendar-occasion-form',
+    onEmit: {
+      Submitted: () => CalendarMessage.SubmittedOccasion(),
+    },
+    view: form =>
+      form
+        .root(h.form.class('grid min-w-0 items-end gap-3 sm:grid-cols-2'))
+        .children(
+          h.div.class('min-w-0 sm:col-span-2').children(
+            textField(h, {
+              key: 'occasion-title',
+              id: 'occasion-title',
+              label: 'عنوان',
+              value: model.occasionTitle,
+              placeholder: 'تولد، سالگرد…',
+              onUpdate: value =>
+                CalendarMessage.UpdatedOccasionTitle({ value }),
+            }),
+          ),
+          h.div.class(FIELD_CLASS).children(
+            pickerField(h, {
+              id: 'occasion-origin',
+              label: 'تاریخ شروع',
+              target: 'occasion:originDate',
+              mode: 'date',
+              value: model.occasionOriginDate,
+            }),
+            preview === ''
+              ? undefined
+              : h.span.class(META_CLASS).children(preview),
+          ),
+          advancePicker(h, model, busy),
+          Checkbox(h, {
+            key: 'occasion-yearly-check',
+            props: { checked: model.occasionYearly },
+            onEmit: {
+              Toggled: ({ checked }) =>
+                CalendarMessage.ToggledOccasionYearly({ yearly: checked }),
+            },
+            view: checkbox =>
+              h.label
+                .class(
+                  'inline-flex items-center gap-2 text-[0.8rem] text-base-content/70 sm:col-span-2',
+                )
+                .children(
+                  checkbox
+                    .root(h.button.class('form-check'))
+                    .children(checkbox.indicator(h.span)),
+                  'هر سال تکرار شود',
+                ),
+          }),
+          h.div
+            .class('flex flex-wrap items-center gap-1.5 sm:col-span-2')
             .children(
-              checkbox
-                .root(h.button.class('form-check'))
-                .children(checkbox.indicator(h.span)),
-              'هر سال تکرار شود',
+              actionButton(h, {
+                type: 'submit',
+                disabled:
+                  snapshot.status !== 'ready' ||
+                  Option.contains(model.maybeOccasionBusy, 'save') ||
+                  model.occasionTitle.trim() === '' ||
+                  model.occasionOriginDate === '',
+              }).children(isEditing ? 'ذخیرهٔ ویرایش' : 'افزودن مناسبت'),
+              isEditing && canShare
+                ? actionButton(h, {
+                    size: 'sm',
+                    variant: 'outline',
+                    disabled: busy,
+                    onClick: CalendarMessage.ClickedToggleOccasionVisibility(),
+                  }).children(shareActionOf(visibility).label)
+                : undefined,
+              isEditing
+                ? actionButton(h, {
+                    size: 'sm',
+                    variant: 'outline',
+                    onClick: CalendarMessage.ClickedCancelOccasionEdit(),
+                  }).children('انصراف')
+                : undefined,
             ),
-      }),
-      h.div.class('flex flex-wrap items-center gap-1.5 sm:col-span-2').children(
-        actionButton(h, {
-          type: 'submit',
-          disabled:
-            snapshot.status !== 'ready' ||
-            Option.contains(model.maybeOccasionBusy, 'save') ||
-            model.occasionTitle.trim() === '' ||
-            model.occasionOriginDate === '',
-        }).children(isEditing ? 'ذخیرهٔ ویرایش' : 'افزودن مناسبت'),
-        isEditing && canShare
-          ? actionButton(h, {
-              size: 'sm',
-              variant: 'outline',
-              disabled: busy,
-              onClick: CalendarMessage.ClickedToggleOccasionVisibility(),
-            }).children(shareActionOf(visibility).label)
-          : undefined,
-        isEditing
-          ? actionButton(h, {
-              size: 'sm',
-              variant: 'outline',
-              onClick: CalendarMessage.ClickedCancelOccasionEdit(),
-            }).children('انصراف')
-          : undefined,
-      ),
-    )
+        ),
+  })
 }
 
 const occasionRowView = (
@@ -2970,118 +2998,122 @@ const eventEditorDialog = (
                         ? 'این رویداد بخشی از یک مجموعهٔ تکرارشونده است.'
                         : 'رویداد تک‌باره.',
                     ),
-                  h.form
-                    .class('grid min-w-0 gap-2')
-                    .on('submit', CalendarMessage.SubmittedEventEditor())
-                    .children(
-                      textField(h, {
-                        key: 'calendar-event-editor-title',
-                        id: 'calendar-event-editor-title',
-                        label: 'عنوان',
-                        value: draft.title,
-                        disabled: !canEdit || model.isEventBusy,
-                        onUpdate: value =>
-                          CalendarMessage.UpdatedEventEditorTitle({
-                            value,
-                          }),
-                      }),
-                      Checkbox(h, {
-                        key: 'event-all-day-check',
-                        props: {
-                          checked: draft.allDay,
+                  Form(h, {
+                    key: 'calendar-event-editor-form',
+                    onEmit: {
+                      Submitted: () => CalendarMessage.SubmittedEventEditor(),
+                    },
+                    view: form =>
+                      form.root(h.form.class('grid min-w-0 gap-2')).children(
+                        textField(h, {
+                          key: 'calendar-event-editor-title',
+                          id: 'calendar-event-editor-title',
+                          label: 'عنوان',
+                          value: draft.title,
                           disabled: !canEdit || model.isEventBusy,
-                        },
-                        onEmit: {
-                          Toggled: ({ checked }) =>
-                            CalendarMessage.ToggledEventEditorAllDay({
-                              allDay: checked,
+                          onUpdate: value =>
+                            CalendarMessage.UpdatedEventEditorTitle({
+                              value,
                             }),
-                        },
-                        view: checkbox =>
-                          h.label
-                            .class(
-                              'inline-flex items-center gap-1.5 text-[0.72rem] leading-6 text-base-content/70',
-                            )
-                            .children(
-                              checkbox
-                                .root(h.button.class('form-check'))
-                                .children(checkbox.indicator(h.span)),
-                              'تمام روز',
-                            ),
-                      }),
-                      pickerField(h, {
-                        id: 'calendar-event-editor-date',
-                        label: 'تاریخ',
-                        target: 'event:date',
-                        mode: 'date',
-                        value: draft.date,
-                        disabled: !canEdit || model.isEventBusy,
-                      }),
-                      draft.allDay
-                        ? undefined
-                        : h.div.class('grid gap-2 sm:grid-cols-2').children(
-                            pickerField(h, {
-                              id: 'calendar-event-editor-start',
-                              label: 'از',
-                              target: 'event:startTime',
-                              mode: 'time',
-                              value: draft.startTime,
-                              disabled: !canEdit || model.isEventBusy,
-                            }),
-                            pickerField(h, {
-                              id: 'calendar-event-editor-end',
-                              label: 'تا',
-                              target: 'event:endTime',
-                              mode: 'time',
-                              value: draft.endTime,
-                              disabled: !canEdit || model.isEventBusy,
-                            }),
-                          ),
-                      canEdit
-                        ? undefined
-                        : h.p
-                            .attr('role', 'status')
-                            .class(
-                              'm-0 text-[0.68rem] leading-6 text-base-content/70',
-                            )
-                            .children(
-                              'این رویداد هنوز در حافظهٔ محلی نیست؛ کمی بعد دوباره تلاش کنید.',
-                            ),
-                      InlineAlert(
-                        h,
-                        Option.getOrUndefined(model.maybeEditorError),
-                      ),
-                      h.div.class(DIALOG_ACTIONS_CLASS).children(
-                        actionButton(h, {
-                          type: 'submit',
-                          disabled:
-                            !canEdit ||
-                            model.isEventBusy ||
-                            draft.title.trim() === '' ||
-                            draft.date === '',
-                        }).children('ذخیره'),
-                        isOwner
-                          ? actionButton(h, {
-                              size: 'sm',
-                              variant: 'outline',
-                              disabled: !canEdit || model.isEventBusy,
-                              onClick:
-                                CalendarMessage.ClickedToggleEventVisibility(),
-                            }).children(shareActionOf(visibility).label)
-                          : undefined,
-                        actionButton(h, {
-                          size: 'sm',
-                          variant: 'error',
+                        }),
+                        Checkbox(h, {
+                          key: 'event-all-day-check',
+                          props: {
+                            checked: draft.allDay,
+                            disabled: !canEdit || model.isEventBusy,
+                          },
+                          onEmit: {
+                            Toggled: ({ checked }) =>
+                              CalendarMessage.ToggledEventEditorAllDay({
+                                allDay: checked,
+                              }),
+                          },
+                          view: checkbox =>
+                            h.label
+                              .class(
+                                'inline-flex items-center gap-1.5 text-[0.72rem] leading-6 text-base-content/70',
+                              )
+                              .children(
+                                checkbox
+                                  .root(h.button.class('form-check'))
+                                  .children(checkbox.indicator(h.span)),
+                                'تمام روز',
+                              ),
+                        }),
+                        pickerField(h, {
+                          id: 'calendar-event-editor-date',
+                          label: 'تاریخ',
+                          target: 'event:date',
+                          mode: 'date',
+                          value: draft.date,
                           disabled: !canEdit || model.isEventBusy,
-                          onClick: CalendarMessage.ClickedDeleteEvent(),
-                        }).children('حذف رویداد'),
-                        actionButton(h, {
-                          size: 'sm',
-                          variant: 'ghost',
-                          onClick: CalendarMessage.ClosedEventEditor(),
-                        }).children('بستن'),
+                        }),
+                        draft.allDay
+                          ? undefined
+                          : h.div.class('grid gap-2 sm:grid-cols-2').children(
+                              pickerField(h, {
+                                id: 'calendar-event-editor-start',
+                                label: 'از',
+                                target: 'event:startTime',
+                                mode: 'time',
+                                value: draft.startTime,
+                                disabled: !canEdit || model.isEventBusy,
+                              }),
+                              pickerField(h, {
+                                id: 'calendar-event-editor-end',
+                                label: 'تا',
+                                target: 'event:endTime',
+                                mode: 'time',
+                                value: draft.endTime,
+                                disabled: !canEdit || model.isEventBusy,
+                              }),
+                            ),
+                        canEdit
+                          ? undefined
+                          : h.p
+                              .attr('role', 'status')
+                              .class(
+                                'm-0 text-[0.68rem] leading-6 text-base-content/70',
+                              )
+                              .children(
+                                'این رویداد هنوز در حافظهٔ محلی نیست؛ کمی بعد دوباره تلاش کنید.',
+                              ),
+                        InlineAlert(
+                          h,
+                          Option.getOrUndefined(model.maybeEditorError),
+                        ),
+                        h.div.class(DIALOG_ACTIONS_CLASS).children(
+                          actionButton(h, {
+                            type: 'submit',
+                            disabled:
+                              !canEdit ||
+                              model.isEventBusy ||
+                              draft.title.trim() === '' ||
+                              draft.date === '',
+                          }).children('ذخیره'),
+                          isOwner
+                            ? actionButton(h, {
+                                size: 'sm',
+                                variant: 'outline',
+                                disabled: !canEdit || model.isEventBusy,
+                                onClick:
+                                  CalendarMessage.ClickedToggleEventVisibility(),
+                              }).children(shareActionOf(visibility).label)
+                            : undefined,
+                          actionButton(h, {
+                            size: 'sm',
+                            variant: 'error',
+                            disabled: !canEdit || model.isEventBusy,
+                            onClick: CalendarMessage.ClickedDeleteEvent(),
+                          }).children('حذف رویداد'),
+                          actionButton(h, {
+                            size: 'sm',
+                            variant: 'ghost',
+                            onClick: CalendarMessage.ClosedEventEditor(),
+                          }).children('بستن'),
+                        ),
                       ),
-                    ),
+                  }),
                 ),
               ),
             ),
@@ -3160,57 +3192,63 @@ const scopePrompt = (
                         }),
                     },
                     view: group =>
-                      group.root(h.div.class('grid gap-2')).children([
-                        group
-                          .radio({
-                            element: h.button.class(SCOPE_OPTION_CLASS),
-                            value: 'thisOccurrence',
-                          })
-                          .children(
-                            h.span
-                              .class('grid min-w-0 gap-0.5')
-                              .children(
-                                h.strong
-                                  .class(
-                                    'text-[0.84rem] leading-6 font-semibold',
-                                  )
-                                  .children('فقط این رویداد'),
-                                h.small
-                                  .class(SCOPE_HINT_CLASS)
-                                  .children(
-                                    'تازه‌ترین تغییر فقط روی همین روز اعمال می‌شود؛ بقیهٔ رویدادهای این مجموعه همان‌طور که هست می‌ماند.',
-                                  ),
-                              ),
-                          ),
-                        group
-                          .radio({
-                            element: h.button.class(
-                              classNames(
-                                SCOPE_OPTION_CLASS,
-                                splitAvailable ? undefined : 'opacity-60',
-                              ),
+                      group
+                        .root(
+                          h.div
+                            .class('grid gap-2')
+                            .attr('aria-label', 'دامنهٔ تغییر'),
+                        )
+                        .children([
+                          group
+                            .radio({
+                              element: h.button.class(SCOPE_OPTION_CLASS),
+                              value: 'thisOccurrence',
+                            })
+                            .children(
+                              h.span
+                                .class('grid min-w-0 gap-0.5')
+                                .children(
+                                  h.strong
+                                    .class(
+                                      'text-[0.84rem] leading-6 font-semibold',
+                                    )
+                                    .children('فقط این رویداد'),
+                                  h.small
+                                    .class(SCOPE_HINT_CLASS)
+                                    .children(
+                                      'تازه‌ترین تغییر فقط روی همین روز اعمال می‌شود؛ بقیهٔ رویدادهای این مجموعه همان‌طور که هست می‌ماند.',
+                                    ),
+                                ),
                             ),
-                            value: 'thisAndFollowing',
-                          })
-                          .children(
-                            h.span
-                              .class('grid min-w-0 gap-0.5')
-                              .children(
-                                h.strong
-                                  .class(
-                                    'text-[0.84rem] leading-6 font-semibold',
-                                  )
-                                  .children('این رویداد و رویدادهای بعدی'),
-                                h.small
-                                  .class(SCOPE_HINT_CLASS)
-                                  .children(
-                                    splitAvailable
-                                      ? 'مجموعه از همین روز به بعد جدا می‌شود؛ روزهای پیش از آن دست‌نخورده می‌مانند.'
-                                      : 'برای جدا کردن مجموعه باید به سرور متصل باشید و این رویداد همگام شده باشد.',
-                                  ),
+                          group
+                            .radio({
+                              element: h.button.class(
+                                classNames(
+                                  SCOPE_OPTION_CLASS,
+                                  splitAvailable ? undefined : 'opacity-60',
+                                ),
                               ),
-                          ),
-                      ]),
+                              value: 'thisAndFollowing',
+                            })
+                            .children(
+                              h.span
+                                .class('grid min-w-0 gap-0.5')
+                                .children(
+                                  h.strong
+                                    .class(
+                                      'text-[0.84rem] leading-6 font-semibold',
+                                    )
+                                    .children('این رویداد و رویدادهای بعدی'),
+                                  h.small
+                                    .class(SCOPE_HINT_CLASS)
+                                    .children(
+                                      splitAvailable
+                                        ? 'مجموعه از همین روز به بعد جدا می‌شود؛ روزهای پیش از آن دست‌نخورده می‌مانند.'
+                                        : 'برای جدا کردن مجموعه باید به سرور متصل باشید و این رویداد همگام شده باشد.',
+                                    ),
+                                ),
+                            ),
+                        ]),
                   }),
                   InlineAlert(h, Option.getOrUndefined(model.maybeEditorError)),
                   h.div.class(DIALOG_ACTIONS_CLASS).children(
@@ -3262,7 +3300,7 @@ const pickerDialog = (
   today: string,
 ) =>
   JalaliPicker(h, {
-    key: `calendar-picker-${model.picker.target}-${model.picker.open ? 'open' : 'closed'}`,
+    key: `calendar-picker-${model.picker.target}`,
     props: {
       open: model.picker.open,
       mode: model.picker.mode,
@@ -3337,22 +3375,13 @@ const pageBody = (
 
 // ── Component ─────────────────────────────────────────────────────────────
 
-const clockTick = Stream.tick('1 minute').pipe(
-  Stream.mapEffect(() => Clock.currentTimeMillis),
-  Stream.map(now => CalendarMessage.TickedCalendar({ now })),
-)
-
-/** Seeds `now` immediately, then keeps the day boundary moving. */
-const calendarClockSubscription = Subscription.make(
+/**
+ * Seeds the clock immediately and keeps the day boundary moving, on the
+ * house helper every other screen uses.
+ */
+const calendarClock = Subscription.make(
   'calendarClock',
-  Stream.concat(
-    Stream.fromEffect(
-      Effect.map(Clock.currentTimeMillis, now =>
-        CalendarMessage.TickedCalendar({ now }),
-      ),
-    ),
-    clockTick,
-  ),
+  clockEvents(now => CalendarMessage.TickedCalendar({ now })),
 )
 
 const CalendarProps = Schema.Struct({
@@ -3796,8 +3825,6 @@ export const CalendarPageNoDeps = CalendarPageDef.make({
           action: 'edit',
           scope: 'thisOccurrence',
           maybeDraft: Option.some(draft),
-          maybeUserId: maybeSnapshot.value.maybeUserId,
-          isOnline: maybeSnapshot.value.isOnline,
         }),
       )
     },
@@ -3905,8 +3932,6 @@ export const CalendarPageNoDeps = CalendarPageDef.make({
           action: pending.action,
           scope: $.model.eventScope,
           maybeDraft: pending.maybeDraft,
-          maybeUserId: maybeSnapshot.value.maybeUserId,
-          isOnline: maybeSnapshot.value.isOnline,
         }),
       )
     },
@@ -4218,8 +4243,6 @@ export const CalendarPageNoDeps = CalendarPageDef.make({
               action: 'delete',
               scope: 'thisOccurrence',
               maybeDraft: Option.none(),
-              maybeUserId: maybeSnapshot.value.maybeUserId,
-              isOnline: maybeSnapshot.value.isOnline,
             }),
           )
         },
@@ -4243,7 +4266,7 @@ export const CalendarPageNoDeps = CalendarPageDef.make({
     RequestedClosePicker: $ => $.evolve({ picker: closedPicker($.model) }),
   },
 
-  subscriptions: () => [calendarClockSubscription],
+  subscriptions: () => [calendarClock],
 
   head: () => [Head.title('تقویم | تالی')],
 

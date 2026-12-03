@@ -4,7 +4,12 @@ import { Locator, Story } from 'effect/ui/testing'
 
 import { assert, describe, it } from '@effect/vitest'
 
-import { ListItemRow, movedOrder, nextItemOrder } from '../../lists-model'
+import {
+  ListItemRow,
+  manualOrder,
+  nextItemOrder,
+  reorderedIds,
+} from '../../lists-model'
 import type { MirrorSnapshot } from '../../mirror'
 import { mirrorList, mirrorSnapshot } from '../../mirror-fixtures'
 import type { SyncSnapshot } from '../data/sync'
@@ -248,8 +253,16 @@ describe('ListPage', () => {
           itemRow(ITEM_C, 'پنیر', 3),
         ]
 
-        const orderedIds = movedOrder(items, ITEM_A, 1)
+        const orderedIds = reorderedIds(manualOrder(items), ITEM_A, ITEM_B)
+
         assert.deepStrictEqual(orderedIds, [ITEM_B, ITEM_A, ITEM_C])
+
+        // The visible list groups checked rows last, so a drag reports the
+        // target row; the write still lands in manual order.
+        assert.deepStrictEqual(
+          reorderedIds(manualOrder(items), ITEM_A, ITEM_C),
+          [ITEM_B, ITEM_C, ITEM_A],
+        )
 
         const story = yield* Story.make(ListPageNoDeps, { listId: LIST_ID })
         story.loaded(
@@ -410,6 +423,21 @@ describe('Lists Scene', () => {
         .expect(HtmlLocator.role('heading', { name: 'خرید هفتگی' }))
         .toExist()
         .expect(HtmlLocator.role('checkbox', { name: 'تیک نان' }))
+        .toExist()
+        .expect(HtmlLocator.role('button', { name: 'جابه‌جایی نان' }))
+        .toExist()
+    }),
+  )
+
+  it.effect('opens the create dialog with the colour and icon pickers', () =>
+    Effect.gen(function* () {
+      const scene = yield* HtmlScene.make(ListsPageNoDeps, {})
+      scene
+        .loaded('mirror', snapshotOf(mirrorSnapshot({ lists: [listRow()] })))
+        .click(HtmlLocator.role('button', { name: 'فهرست تازه' }))
+        .expect(HtmlLocator.role('radio', { name: 'رنگ #b45309' }))
+        .toExist()
+        .expect(HtmlLocator.role('radio', { name: 'نماد 🧹' }))
         .toExist()
     }),
   )
