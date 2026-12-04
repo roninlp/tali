@@ -16,7 +16,14 @@ import {
 import { defaultPreferences } from '../../preferences-model'
 import { USER_ID } from '../../test-fixtures'
 import type { SyncSnapshot } from '../data/sync'
-import { CreateTask, TapHabit, TodayMessage, TodayPageNoDeps } from './today'
+import {
+  CompleteTask,
+  CreateTask,
+  TapHabit,
+  TodayMessage,
+  TodayPageNoDeps,
+  UndoCompleteTask,
+} from './today'
 
 /**
  * Story tests for the Today dashboard and its floating create overlay.
@@ -114,6 +121,7 @@ it.effect('logs one habit tap for the household day', () =>
           title: 'آب خوردن',
           localDate: '2026-10-30',
           timeZone: 'Asia/Tehran',
+          status: 'done',
         }),
       )
 
@@ -243,4 +251,168 @@ it.effect('renders the dashboard and opens the create menu', () =>
       )
       .expect(HtmlLocator.role('heading', { name: 'کار تازه' }))
   }),
+)
+
+it.effect('quick-adds a task dated the day on screen', () =>
+  Effect.gen(function* () {
+    const story = yield* loadedStory
+
+    story.send(TodayMessage.TickedClock({ now: TODAY }))
+
+    story.send(TodayMessage.UpdatedQuickText({ value: 'خرید نان' }))
+
+    story.send(TodayMessage.SubmittedQuickAdd()).expectExact(
+      CreateTask.make({
+        title: 'خرید نان',
+        dueDate: Option.some('2026-10-30'),
+        priority: 'medium',
+        projectId: Option.none(),
+        timeZone: 'Asia/Tehran',
+      }),
+    )
+
+    story.resolve(
+      CreateTask,
+      TodayMessage.CompletedCreate({ kind: 'task', label: 'خرید نان' }),
+    )
+
+    assert.strictEqual(story.model.quickText, '')
+  }),
+)
+
+it.effect('offers an undo after completing a task', () =>
+  Effect.gen(function* () {
+    const story = yield* loadedStory
+
+    story.send(TodayMessage.TickedClock({ now: TODAY }))
+
+    story
+      .send(
+        TodayMessage.ClickedCompleteTask({
+          taskId: 'task-1',
+          title: 'خرید نان',
+          startedAt: Option.none(),
+        }),
+      )
+      .expectExact(
+        CompleteTask.make({
+          taskId: 'task-1',
+          title: 'خرید نان',
+          startedAt: Option.none(),
+        }),
+      )
+
+    story.resolve(
+      CompleteTask,
+      TodayMessage.CompletedCompleteTask({
+        taskId: 'task-1',
+        title: 'خرید نان',
+        startedAt: Option.none(),
+      }),
+    )
+
+    assert.deepStrictEqual(
+      story.model.maybeUndo,
+      Option.some({
+        taskId: 'task-1',
+        title: 'خرید نان',
+        startedAt: Option.none(),
+      }),
+    )
+
+    story
+      .send(
+        TodayMessage.ClickedUndoComplete({
+          taskId: 'task-1',
+          title: 'خرید نان',
+          startedAt: Option.none(),
+        }),
+      )
+      .expectExact(
+        UndoCompleteTask.make({
+          taskId: 'task-1',
+          title: 'خرید نان',
+          startedAt: Option.none(),
+        }),
+      )
+
+    story.resolve(
+      UndoCompleteTask,
+      TodayMessage.CompletedUndoComplete({ title: 'خرید نان' }),
+    )
+
+    assert.deepStrictEqual(story.model.maybeUndo, Option.none())
+  }),
+)
+
+it.effect('selects another day and returns to today', () =>
+  Effect.gen(function* () {
+    const story = yield* loadedStory
+
+    story.send(TodayMessage.SelectedDay({ date: '2026-10-31' }))
+
+    assert.deepStrictEqual(
+      story.model.maybeSelectedDay,
+      Option.some('2026-10-31'),
+    )
+
+    story.send(TodayMessage.ClickedToday())
+
+    assert.deepStrictEqual(story.model.maybeSelectedDay, Option.none())
+  }),
+)
+
+it.effect('records a habit status picked from its menu', () =>
+  Effect.gen(function* () {
+    const story = yield* loadedStory
+
+    story.send(TodayMessage.TickedClock({ now: TODAY }))
+
+    story
+      .send(
+        TodayMessage.PickedHabitStatus({
+          habitId: 'habit-1',
+          title: 'آب خوردن',
+          status: 'partial',
+        }),
+      )
+      .expectExact(
+        TapHabit.make({
+          habitId: 'habit-1',
+          title: 'آب خوردن',
+          localDate: '2026-10-30',
+          timeZone: 'Asia/Tehran',
+          status: 'partial',
+        }),
+      )
+
+    story.resolve(
+      TapHabit,
+      TodayMessage.CompletedTapHabit({
+        habitId: 'habit-1',
+        title: 'آب خوردن',
+        status: 'partial',
+      }),
+    )
+
+    assert.strictEqual(story.model.announcement, 'آب خوردن: نیمه')
+  }),
+)
+
+it.effect(
+  'renders the quick-add, the week strip and no placeholder lanes',
+  () =>
+    Effect.gen(function* () {
+      const scene = yield* HtmlScene.make(TodayPageNoDeps, { preferences })
+
+      scene.loaded('mirror', snapshot)
+      scene.loaded('server', Option.none())
+
+      scene.expect(HtmlLocator.role('navigation', { name: 'روزهای این هفته' }))
+      scene.expect(HtmlLocator.role('textbox', { name: 'افزودن سریع' }))
+      scene.expect(HtmlLocator.role('button', { name: 'انجام خرید نان' }))
+      scene.expect(HtmlLocator.role('heading', { name: 'کارهای امروز' }))
+      scene.expect(HtmlLocator.role('heading', { name: 'عادت‌ها' }))
+      scene.expect(HtmlLocator.role('heading', { name: 'یادداشت‌های پین‌شده' }))
+    }),
 )

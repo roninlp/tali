@@ -102,10 +102,12 @@ network, or a service-worker registration.
 
 These are behavioural deltas from the Foldkit app, not missing wiring:
 
-- **Today** — the legacy quick-add row, day timeline strip, section-order
-  editor, and keyboard cursor are not ported. Create forms cover the common
-  fields (no task tags/description, no habit custom icon, no event/occasion
-  visibility editing).
+- **Today** — the week strip navigates days (today merges the server read model;
+  every other day is mirror-only), quick-add is inline with an undo bar, and
+  `c` / `j` / `k` / Space are the keyboard cursor. The section-order editor
+  still lives in Settings rather than on the page; create forms cover the
+  common fields (no task tags/description, no habit custom icon, no
+  event/occasion visibility editing).
 - **Tasks** — drag-to-board is replaced by move buttons; quick-add and inline
   editing became dialogs; inline project/tag creation is not ported; the undo
   is an inline row rather than a toast.

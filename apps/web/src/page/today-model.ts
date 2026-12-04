@@ -5,6 +5,7 @@ import {
   JALALI_WEEKDAYS,
   formatJalaliDate,
   jalaliWeek,
+  localDateIn,
   localizeDigits,
   normalizeDashboardSectionOrder,
   taskBucketOf,
@@ -390,3 +391,82 @@ export const nextTimedTask = (
     task => zoneMinutes(task.dueAt ?? '', timeZone) >= deadline,
   ).pipe(Option.getOrUndefined)
 }
+
+// ── Day view ─────────────────────────────────────────────────────────────
+
+/** The wall day a task belongs to: its date, else the local day of its instant. */
+export const taskDayOf = (task: TaskRow, timeZone: string): string | null =>
+  task.dueDate ??
+  (task.dueAt === null ? null : localDateIn(task.dueAt, timeZone))
+
+export interface DayTasks {
+  /** Open tasks dated before the selected day; only filled for today. */
+  readonly late: ReadonlyArray<TaskRow>
+  /** Open tasks dated the selected day, timed work first. */
+  readonly active: ReadonlyArray<TaskRow>
+  /** Tasks completed on the selected day, most recent first. */
+  readonly done: ReadonlyArray<TaskRow>
+}
+
+/**
+ * One day's board, read from the mirror. The server read model only answers
+ * "today", so a past or future day is local-only: that is honest for a
+ * local-first app and keeps the week strip usable offline.
+ */
+export const tasksForDay = (
+  tasks: ReadonlyArray<TaskRow>,
+  day: string,
+  timeZone: string,
+  now: number,
+): DayTasks => {
+  const bounds = boundsFor(timeZone, now)
+  const late: TaskRow[] = []
+  const active: TaskRow[] = []
+  const done: TaskRow[] = []
+
+  for (const task of tasks) {
+    if (task.status === 'done') {
+      const completedOn =
+        task.completedAt === null
+          ? null
+          : localDateIn(task.completedAt, timeZone)
+
+      if (completedOn === day) {
+        done.push(task)
+      }
+
+      continue
+    }
+
+    const taskDay = taskDayOf(task, timeZone)
+
+    if (taskDay === day) {
+      active.push(task)
+    } else if (
+      day === bounds.today &&
+      taskDay !== null &&
+      taskDay < bounds.today
+    ) {
+      late.push(task)
+    }
+  }
+
+  return {
+    late: orderedTasks(sortTasks(late), timeZone),
+    active: orderedTasks(sortTasks(active), timeZone),
+    done: [...done].sort((left, right) =>
+      (right.completedAt ?? '').localeCompare(left.completedAt ?? ''),
+    ),
+  }
+}
+
+/** How many open tasks the day strip shows a dot for. */
+export const taskCountForDay = (
+  tasks: ReadonlyArray<TaskRow>,
+  day: string,
+  timeZone: string,
+): number =>
+  Array.filter(
+    tasks,
+    task => task.status !== 'done' && taskDayOf(task, timeZone) === day,
+  ).length
