@@ -170,6 +170,9 @@ catalogs:
     '@alchemy.run/domain':
       specifier: 2.0.0-beta.87
       version: 2.0.0-beta.87
+    '@alchemy.run/github':
+      specifier: 2.0.0-beta.87
+      version: 2.0.0-beta.87
     '@cloudflare/vitest-plugin':
       specifier: ^1.4.7
       version: 1.4.7
@@ -222,7 +225,7 @@ catalogs:
       specifier: ^4.3.3
       version: 4.3.3
     typescript:
-      specifier: ^7.0.2
+      specifier: 7.0.2
       version: 7.0.2
     vite:
       specifier: npm:@voidzero-dev/vite-plus-core@1.6.0
@@ -417,7 +420,7 @@ importers:
         specifier: 'catalog:'
         version: 2.0.0-beta.87(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(@types/node@26.6.5)(alchemy@2.0.0-beta.87(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.4(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(ws@8.22.0))(effect@4.2.0)(typescript@7.0.2)(vite@8.3.4(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@alchemy.run/github':
-        specifier: 2.0.0-beta.87
+        specifier: 'catalog:'
         version: 2.0.0-beta.87(alchemy@2.0.0-beta.87(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.3.0))(effect@4.2.0)(vite@8.3.4(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(ws@8.22.0))(effect@4.2.0)
       '@tali/config':
         specifier: workspace:*

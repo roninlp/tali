@@ -5,7 +5,7 @@
   "type": "module",
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
-    "@alchemy.run/github": "2.0.0-beta.87",
+    "@alchemy.run/github": "catalog:",
     "@tali/config": "workspace:*",
     "alchemy": "catalog:",
     "effect": "catalog:"

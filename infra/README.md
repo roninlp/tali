@@ -153,15 +153,23 @@ into GitHub:
    gh secret set VAPID_SUBJECT --body "$(grep VAPID_SUBJECT .env | cut -d= -f2-)"
    ```
 
-4. Push to `main`. The deploy workflow pins `ALCHEMY_STAGE` to `demo`
-   (the stage the current deployment uses); set a repository variable
-   `ALCHEMY_STAGE` to target a different one. `TALI_BACKUPS` (default `on`) is
-   also a repository variable. Until the Cloudflare token and the VAPID key are
-   present, the workflow logs a warning and skips the deploy step instead of
-   failing the push.
+4. Push to `main`. The `CI` workflow runs typecheck/lint/build/test; the deploy
+   workflow triggers on that CI run completing (`workflow_run`) and only
+   deploys when the conclusion is `success`, so a red run leaves the previous
+   deployment live. Checkout pins the commit CI verified
+   (`workflow_run.head_sha`). A manual `workflow_dispatch` deploys the
+   currently checked-out commit without waiting for CI. The deploy workflow
+   pins `ALCHEMY_STAGE` to `demo` (the stage the current deployment uses); set a
+   repository variable `ALCHEMY_STAGE` to target a different one. `TALI_BACKUPS`
+   (default `on`) is also a repository variable. Until the Cloudflare token and
+   the VAPID key are present, the workflow logs a warning and skips the deploy
+   step instead of failing the push.
 
-The push-triggered `CI` workflow still runs typecheck/build/test; the deploy
-workflow is separate so a red test run never ships.
+When the deploy succeeds, an optional post-deploy step curls
+`$DEPLOY_URL/api/health` and fails the job on a non-2xx answer. `DEPLOY_URL` is
+a repository variable (the stage's public web origin); with it unset the step
+logs a notice and skips, because the stack's `webUrl` is not published as a
+workflow output.
 
 The deploy puts the SPA and the api Worker on **one origin**: `/api/*` is
 routed worker-first into `apps/web/worker.ts`, which strips the prefix
