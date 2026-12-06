@@ -21,19 +21,24 @@ import {
  *    reference repairs;
  * 3. every `change_feed` entry for the row.
  *
+ * Each purged row (child rows included) then leaves exactly **one** fresh
+ * `delete` feed row, so every mirror that still holds it — whatever its cursor
+ * — is told to drop it by `/sync/pull`. The 90-day feed prune removes that row
+ * like any other.
+ *
  * The purge is **idempotent** and **bounded**. Each tick takes at most
  * {@link PURGE_MAX_ROWS_PER_AGGREGATE} rows per aggregate and stops before D1's
- * per-invocation query ceiling ({@link PURGE_MAX_STATEMENTS_PER_TICK}); a large
+ * per-invocation query ceiling ({@link PURGE_MAX_QUERIES_PER_TICK}); a large
  * backlog drains over successive nights. Chunks are 40 ids so the widest
- * statement stays far below D1's 100-bound-parameter limit.
+ * statement (two id lists) stays below D1's 100-bound-parameter limit.
  *
  * Two details make a concurrent restore safe:
  *
  * - every row delete repeats `deleted_at < cutoff`, so a row the user restored
  *   between the selection read and the batch survives;
- * - every feed/index cleanup is gated on the row *not* being live (or keeps the
- *   newest feed row), so the same race cannot strip a restored row's history or
- *   search text.
+ * - every feed/index cleanup is gated on the row *not* being live (or on the
+ *   row being expired), so the same race cannot strip a restored row's history
+ *   or search text.
  *
  * Aggregate-specific work lives in the registry's `purge` hook, next to the
  * aggregate it belongs to (`sync-registry.ts`). This module only owns ordering,
@@ -42,8 +47,13 @@ import {
 
 /** At most this many rows per aggregate per nightly tick. */
 export const PURGE_MAX_ROWS_PER_AGGREGATE = 40
-/** Statements (reads + writes) a tick may use. D1 Free allows 50 per invocation. */
-export const PURGE_MAX_STATEMENTS_PER_TICK = 48
+/**
+ * D1 queries a tick may use: each read and each `batch()` (D1 counts a batch as
+ * one query, <https://developers.cloudflare.com/d1/platform/limits/>). D1 Free
+ * allows 50 per invocation; the margin covers the nightly runner's other
+ * maintenance queries in the same invocation.
+ */
+export const PURGE_MAX_QUERIES_PER_TICK = 40
 /** Bound parameters per cleanup statement (D1 rejects > 100). */
 export const PURGE_CHUNK_SIZE = 40
 
@@ -60,9 +70,9 @@ export interface TrashPurgeResult {
   readonly cutoff: string
   readonly purged: number
   readonly entities: ReadonlyArray<PurgeEntityResult>
-  /** Statements used by this tick, including the selection reads. */
-  readonly statements: number
-  /** True when a backlog remains (a row or statement cap stopped the sweep). */
+  /** D1 queries used by this tick: selection reads plus one per batch. */
+  readonly queries: number
+  /** True when a backlog remains (a row or query cap stopped the sweep). */
   readonly capped: boolean
 }
 
@@ -123,6 +133,31 @@ export class TrashPurgeRepo extends Context.Service<TrashPurgeRepo>()(
       const definitions = registry.all()
 
       /**
+       * The one feed row a purged entity leaves behind. Its fresh `seq` is
+       * above every client cursor, so `/sync/pull` (which turns a feed row
+       * whose entity is missing into `removed`) tells every household mirror
+       * that still holds the row, including one that already pulled the soft
+       * delete, to drop it. It is an ordinary feed row: the 90-day prune
+       * removes it with the rest of the window. Rows without a household never
+       * reached a mirror and have no feed scope, so they leave nothing.
+       */
+      const finalFeedRow = (
+        definition: ResolvedSyncEntityDefinition,
+        now: string,
+        where: Statement.Fragment,
+      ): Statement.Statement<unknown> => {
+        const scope = definition.scope
+        return sql`
+          INSERT INTO change_feed
+            (household_id, entity_type, entity_id, op, version, updated_at, owner_id, visibility)
+          SELECT ${sql.literal(scope.householdId)}, ${definition.entityType}, id, 'delete',
+                 version, ${now}, ${sql.literal(scope.ownerId)}, ${sql.literal(scope.visibility)}
+          FROM ${sql.literal(definition.table)}
+          WHERE ${sql.literal(scope.householdId)} IS NOT NULL AND ${where}
+        `
+      }
+
+      /**
        * Plan one parent chunk. Child rows are removed explicitly (not left to a
        * FK cascade) so their feed entries can be deleted before the parent row
        * disappears; the registry's `parent` rule supplies the column, so a new
@@ -168,10 +203,10 @@ export class TrashPurgeRepo extends Context.Service<TrashPurgeRepo>()(
             }
 
             // A parent restored between the selection read and this batch must
-            // keep its children: gate both statements on the parent still being
+            // keep its children: gate every statement on the parent still being
             // expired. Feed entries first, because after the child rows are gone
-            // the subquery can no longer find them. The max-seq guard mirrors the
-            // feed pruning rule, so purging can never leave `change_feed` empty.
+            // the subqueries can no longer find them; the history is replaced by
+            // one final removal row (see `finalFeedRow`).
             const parentNotLive = sql`NOT EXISTS (
             SELECT 1 FROM ${sql.literal(definition.table)} AS parent
             WHERE ${sql.in('id', ids)}
@@ -180,13 +215,19 @@ export class TrashPurgeRepo extends Context.Service<TrashPurgeRepo>()(
             statements.push(sql`
             DELETE FROM change_feed
             WHERE entity_type = ${child.entityType}
-              AND seq < (SELECT MAX(seq) FROM change_feed)
               AND ${parentNotLive}
               AND entity_id IN (
                 SELECT id FROM ${sql.literal(child.table)}
                 WHERE ${sql.in(parent.column, ids)}
               )
           `)
+            statements.push(
+              finalFeedRow(
+                child,
+                now,
+                sql`${parentNotLive} AND ${sql.in(parent.column, ids)}`,
+              ),
+            )
             statements.push(sql`
             DELETE FROM ${sql.literal(child.table)}
             WHERE ${parentNotLive}
@@ -198,23 +239,28 @@ export class TrashPurgeRepo extends Context.Service<TrashPurgeRepo>()(
             statements.push(...definition.purge({ ids, now, cutoff }))
           }
 
-          const deletedResult = statements.length
-          statements.push(sql`
-          DELETE FROM ${sql.literal(definition.table)}
-          WHERE ${sql.in('id', ids)}
-            AND ${sql.literal(definition.softDeleteColumn)} < ${cutoff}
-          RETURNING id
-        `)
+          // Only rows this batch really deletes lose their history (same
+          // `deleted_at < cutoff` gate as the row delete), and each one leaves a
+          // single fresh removal row behind.
+          const expired = sql`${sql.in('id', ids)}
+            AND ${sql.literal(definition.softDeleteColumn)} < ${cutoff}`
           statements.push(sql`
           DELETE FROM change_feed
           WHERE entity_type = ${definition.entityType}
-            AND seq < (SELECT MAX(seq) FROM change_feed)
             AND ${sql.in('entity_id', ids)}
-            AND NOT EXISTS (
-              SELECT 1 FROM ${sql.literal(definition.table)} AS live
-              WHERE live.id = change_feed.entity_id
-                AND live.${sql.literal(definition.softDeleteColumn)} IS NULL
+            AND EXISTS (
+              SELECT 1 FROM ${sql.literal(definition.table)} AS expired
+              WHERE expired.id = change_feed.entity_id
+                AND expired.${sql.literal(definition.softDeleteColumn)} < ${cutoff}
             )
+        `)
+          statements.push(finalFeedRow(definition, now, expired))
+
+          const deletedResult = statements.length
+          statements.push(sql`
+          DELETE FROM ${sql.literal(definition.table)}
+          WHERE ${expired}
+          RETURNING id
         `)
 
           return { statements, reads, deletedResult }
@@ -234,7 +280,7 @@ export class TrashPurgeRepo extends Context.Service<TrashPurgeRepo>()(
           ).toISOString()
           const entities: Array<PurgeEntityResult> = []
           let purged = 0
-          let statements = 0
+          let queries = 0
           let capped = false
 
           sweep: for (const definition of ordered(registry)) {
@@ -246,7 +292,7 @@ export class TrashPurgeRepo extends Context.Service<TrashPurgeRepo>()(
             ORDER BY ${sql.literal(definition.softDeleteColumn)} ASC, id ASC
             LIMIT ${PURGE_MAX_ROWS_PER_AGGREGATE + 1}
           `
-            statements += 1
+            queries += 1
             if (rows.length === 0) continue
             if (rows.length > PURGE_MAX_ROWS_PER_AGGREGATE) capped = true
 
@@ -257,11 +303,8 @@ export class TrashPurgeRepo extends Context.Service<TrashPurgeRepo>()(
               PURGE_CHUNK_SIZE,
             )) {
               const plan = yield* planChunk(definition, ids, now, cutoff)
-              if (
-                statements + plan.reads + plan.statements.length >
-                PURGE_MAX_STATEMENTS_PER_TICK
-              ) {
-                statements += plan.reads
+              if (queries + plan.reads + 1 > PURGE_MAX_QUERIES_PER_TICK) {
+                queries += plan.reads
                 capped = true
                 entities.push({
                   entityType: definition.entityType,
@@ -277,7 +320,7 @@ export class TrashPurgeRepo extends Context.Service<TrashPurgeRepo>()(
               const results = yield* d1.batch(plan.statements)
               const deleted = results[plan.deletedResult]
               const deletedIds = Array.isArray(deleted) ? deleted : ids
-              statements += plan.reads + plan.statements.length
+              queries += plan.reads + 1
               entityPurged += deletedIds.length
               purged += deletedIds.length
             }
@@ -289,7 +332,7 @@ export class TrashPurgeRepo extends Context.Service<TrashPurgeRepo>()(
             })
           }
 
-          return { at: now, cutoff, purged, entities, statements, capped }
+          return { at: now, cutoff, purged, entities, queries, capped }
         })
 
       return { purge }

@@ -62,8 +62,9 @@ class BoundStatement {
   }
 
   execute(): D1ResultLike {
-    // Count every statement the way D1 does for its Free-plan per-invocation
-    // ceiling — a batch's statements each count, not the batch itself.
+    // Count every statement, batch members included. This is stricter than
+    // D1's per-invocation query ceiling, where a whole `batch()` counts as one
+    // query (<https://developers.cloudflare.com/d1/platform/limits/>).
     this.onExecute()
     if (this.params.length > D1_MAX_BOUND_PARAMS) {
       throw new Error(
@@ -100,9 +101,9 @@ export class FakeD1 {
   readonly batchStatementCounts: Array<number> = []
 
   /**
-   * Statements executed, `batch()` members included. D1 counts each statement
-   * against its per-invocation query ceiling, so a test can budget a whole tick
-   * against the Free plan's 50.
+   * Statements executed, `batch()` members included. An upper bound on D1's
+   * per-invocation query count (D1 counts a `batch()` as one query), so a test
+   * that budgets it against the Free plan's 50 is conservative.
    */
   statementCalls = 0
 

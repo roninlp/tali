@@ -623,15 +623,19 @@ const purgeTagReferences =
       { table: 'notes', entityType: 'note' },
       { table: 'list_items', entityType: 'listItem' },
     ]
+    // The ids are bound once as a JSON array: they appear three times in the
+    // UPDATE, and a 40-id chunk as `sql.in` lists would bind 121 parameters,
+    // over D1's 100-per-query limit.
+    const purgedIds = sql`SELECT purged.value FROM json_each(${JSON.stringify(input.ids)}) AS purged`
     return tables.flatMap(({ table, entityType }) => {
       const tableRef = sql.literal(table)
       const hasTag = sql`EXISTS (
-        SELECT 1 FROM json_each(${tableRef}.tag_ids)
-        WHERE ${sql.in('value', input.ids)}
+        SELECT 1 FROM json_each(${tableRef}.tag_ids) AS tag
+        WHERE tag.value IN (${purgedIds})
       )`
       const tagNotLive = sql`NOT EXISTS (
         SELECT 1 FROM tags
-        WHERE ${sql.in('id', input.ids)} AND deleted_at IS NULL
+        WHERE id IN (${purgedIds}) AND deleted_at IS NULL
       )`
       return [
         sql`
@@ -645,9 +649,9 @@ const purgeTagReferences =
         sql`
           UPDATE ${tableRef}
           SET tag_ids = COALESCE((
-                SELECT json_group_array(value)
-                FROM json_each(${tableRef}.tag_ids)
-                WHERE NOT (${sql.in('value', input.ids)})
+                SELECT json_group_array(tag.value)
+                FROM json_each(${tableRef}.tag_ids) AS tag
+                WHERE tag.value NOT IN (${purgedIds})
               ), '[]'),
               version = version + 1,
               updated_at = ${input.now}

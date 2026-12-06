@@ -49,18 +49,32 @@ The backup target had two plausible shapes:
   entries, run the aggregate's `purge` hook, delete the row, and delete every
   `change_feed` entry for it — all in the same `D1Client.batch()`. A crash
   cannot leave the feed or search index describing a row that no longer exists.
-  The feed delete keeps the newest row (mirroring the 90-day prune guard) so
-  `minSeq` never becomes empty; the pull path additionally treats a non-zero
-  cursor against an empty feed as stale.
-- **Bounded.** At most 40 rows per aggregate and at most 48 statements per
-  tick (D1 Free allows 50 queries per invocation); a backlog drains over
-  successive nights. Chunks are 40 ids, far under D1's 100-parameter limit.
+- **One final feed row per purged row.** The same batch appends a fresh
+  `delete` feed row for each purged row and each purged child. Its new `seq` is
+  above every client cursor, and `/sync/pull` turns a feed row whose entity is
+  gone into `removed`, so every mirror in the household drops the row: a device
+  that was offline since before the delete, and one that already pulled the
+  delete and shows the row in its trash. It is an ordinary feed row that the
+  90-day prune removes. (Deleting the whole history without it left such
+  mirrors holding the purged row forever whenever their cursor was still
+  inside the retained window.) A push that edits a purged row (`baseVersion >
+  0`, no stored row) is answered `tombstone` and never re-inserts it.
+- **Bounded.** At most 40 rows per aggregate and at most 40 D1 queries per
+  tick; D1 counts each read and each `batch()` as one query against the
+  per-invocation limit (50 on Free), and the margin covers the runner's other
+  maintenance queries. A backlog drains over successive nights. Chunks are 40
+  ids; the widest statement binds two id lists, under D1's 100-parameter
+  limit, and the tag hook binds its ids once as a JSON array because it needs
+  them three times in one statement.
+- **Independent steps.** The nightly runner also prunes the feed window,
+  captures and auth tables. Each step runs even when an earlier one fails; the
+  tick is then reported as `trash.purge.failed`, naming every failed step.
 - **Idempotent and restore-safe.** The delete repeats `deleted_at < cutoff`,
   and every feed/index cleanup is gated on the row not being live, so a row
   restored between the selection read and the batch survives with its feed and
   search text.
 - **Logged** as one JSON line (`trash.purge`) with per-aggregate counts, the
-  cutoff, statements used and whether a backlog remains.
+  cutoff, D1 queries used and whether a backlog remains.
 
 ### Nightly backup
 
@@ -94,11 +108,11 @@ The backup target had two plausible shapes:
 
 ## Consequences
 
-- A trashed row disappears from rows, feed and search at the same instant. The
-  feed guard keeps the newest feed row, and a stale cursor against an otherwise
-  empty feed is treated as `resetRequired`, so a client can never keep a
-  purged mirror forever. This can force the reset at roughly 30 days, earlier
-  than the 90-day feed-retention window.
+- A trashed row disappears from rows, feed history and search at the same
+  instant, leaving one removal feed row. Every mirror is told to drop it on its
+  next pull; a cursor older than the retained window still resets as before,
+  and a stale cursor against an empty feed is still treated as
+  `resetRequired`.
 - Purging a habit explicitly removes its `habit_entries` and their feed rows
   before the parent row; `habitEntry` is one of the 11 synced, client-writable
   aggregates, so leaving its feed behind was a real dangling reference. A

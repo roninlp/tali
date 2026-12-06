@@ -17,12 +17,13 @@ below) or the test suite.
 
 The purge hard-deletes rows whose `deletedAt` is older than
 `TRASH_RETENTION_DAYS` (30) across every sync-registered aggregate, together
-with their `change_feed` rows and derived state (`notes_fts`, `item_tags`) in
-one D1 batch per chunk. It is bounded to 40 rows per aggregate per night, so a
+with their `change_feed` rows (each leaves one fresh removal row that tells
+every mirror to drop it) and derived state (`notes_fts`, `item_tags`) in one D1
+batch per chunk. It is bounded to 40 rows per aggregate per night, so a
 large backlog can take more than one night. Each run logs one JSON line:
 
 ```json
-{"event":"trash.purge","at":"2026-10-23T03:17:00.000Z","cutoff":"2026-09-23T03:17:00.000Z","purged":3,"entities":[{"entityType":"note","selected":3,"purged":3}],"statements":14,"capped":false}
+{"event":"trash.purge","at":"2026-10-23T03:17:00.000Z","cutoff":"2026-09-23T03:17:00.000Z","purged":3,"entities":[{"entityType":"note","selected":3,"purged":3}],"queries":12,"capped":false}
 ```
 
 The backup writes:

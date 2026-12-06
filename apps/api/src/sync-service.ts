@@ -132,7 +132,8 @@ type Plan =
       readonly kind: 'nowrite'
       readonly entry: PushEntry
       readonly tag: 'conflict' | 'tombstone'
-      readonly state: SyncEntityState
+      /** Absent when the row was hard-purged: there is nothing left to return. */
+      readonly state: SyncEntityState | undefined
     }
   | {
       readonly kind: 'write'
@@ -719,6 +720,21 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
             current.visibility === 'private'
           ) {
             return yield* new SyncEntityForbidden({ entityId: entry.entityId })
+          }
+
+          // A missing row that the client knew at a server version was
+          // hard-purged from the trash (#85). It must stay gone: answer the
+          // tombstone a deleted row gets instead of inserting it again. The
+          // pull that runs before every push already removed it from the
+          // client's mirror.
+          if (current === undefined && entry.baseVersion > 0) {
+            plans.push({
+              kind: 'nowrite',
+              entry,
+              tag: 'tombstone',
+              state: undefined,
+            })
+            continue
           }
 
           const patch = sanitizePatch(definition, entry.patch, {
@@ -1315,7 +1331,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
             clientMutationId: plan.entry.clientMutationId,
             entityType: plan.entry.entityType,
             entityId: plan.entry.entityId,
-            version: state?.version ?? plan.state.version,
+            version: state?.version ?? plan.entry.baseVersion,
             seq: mutation?.seq ?? 0,
             ...item,
           }
@@ -1348,10 +1364,10 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
         // The feed can't serve entries between the cursor and the oldest
         // retained seq. Cursor 0 on an aged feed is stale too: fresh mirrors
         // re-bootstrap rather than silently missing live rows (§3.2/DP-8).
-        // An empty feed with a non-zero cursor is the same situation: the trash
-        // purge can remove the last row's feed entry at ~30 days, and a client
-        // that still holds that row must be told to re-bootstrap rather than
-        // keep a purged mirror forever.
+        // An empty feed with a non-zero cursor is the same situation (a wiped
+        // or restored database): the client must re-bootstrap rather than keep
+        // a mirror the feed can no longer correct. A trash purge never empties
+        // the feed: each purged row leaves one removal row for this pull.
         const min = yield* repo.minSeq
         const resetRequired =
           (Option.isSome(min) && input.cursor < min.value - 1) ||
