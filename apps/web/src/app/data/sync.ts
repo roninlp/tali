@@ -1,4 +1,5 @@
 import {
+  Cause,
   Clock,
   Context,
   Data,
@@ -15,6 +16,7 @@ import {
 } from 'effect'
 import { Query } from 'effect/ui'
 
+import { entityKey, type SyncEntityType } from '@tali/domain'
 import { SyncRejected, createSyncEngine, syncDelayMs } from '@tali/sync-client'
 import type { LocalStore } from '@tali/sync-client'
 
@@ -23,6 +25,7 @@ import {
   MirrorSnapshot,
   emptyMirrorSnapshot,
   pendingKeysOf,
+  readMirrorFields,
   readMirrorSnapshot,
 } from '../../mirror'
 import {
@@ -38,8 +41,8 @@ import {
  * Commands and Subscriptions. Here the service owns a `SubscriptionRef` of one
  * `SyncSnapshot`; the root starts it with the session, and pages watch the
  * snapshot through `MirrorQuery` or write through `Sync.write`. Every local
- * write immediately refreshes the snapshot and wakes a pass, so a screen never
- * waits for the cadence tick to see its own row.
+ * write immediately re-reads the rows it wrote and wakes a pass, so a screen
+ * never waits for the cadence tick to see its own row.
  */
 
 export const SyncStatus = Schema.Literals([
@@ -63,6 +66,12 @@ export const SyncSnapshot = Schema.Struct({
   pending: Schema.Int,
   failed: Schema.Int,
   pendingKeys: Schema.Array(Schema.String),
+  /**
+   * When outbox entries were last seen acknowledged (this tab's pass or
+   * another's), in epoch ms; 0 before any. A server read model requested
+   * before it may lack those writes, while the mirror already has them.
+   */
+  ackedAt: Schema.Finite,
   mirror: MirrorSnapshot,
   maybeError: Schema.Option(Schema.String),
 })
@@ -82,6 +91,7 @@ export const initialSnapshot = (): SyncSnapshot => ({
   pending: 0,
   failed: 0,
   pendingKeys: [],
+  ackedAt: 0,
   mirror: emptyMirrorSnapshot(),
   maybeError: Option.none(),
 })
@@ -98,6 +108,19 @@ class SyncPassFailure extends Data.TaggedError('SyncPassFailure')<{
 const failureMessage = (cause: unknown): string =>
   cause instanceof Error ? cause.message : 'ذخیره در حافظه‌ی محلی ناموفق بود'
 
+/** `now` when a re-read shows queued keys gone, i.e. the server took them. */
+export const ackedAtAfter = (
+  before: Pick<SyncSnapshot, 'pendingKeys' | 'ackedAt'>,
+  after: Pick<SyncSnapshot, 'pendingKeys'>,
+  now: number,
+): number => {
+  const remaining = new Set(after.pendingKeys)
+
+  return before.pendingKeys.some(key => !remaining.has(key))
+    ? now
+    : before.ackedAt
+}
+
 type SnapshotRead = Pick<
   SyncSnapshot,
   'pending' | 'failed' | 'pendingKeys' | 'mirror'
@@ -105,7 +128,7 @@ type SnapshotRead = Pick<
 
 const readSnapshot = (
   store: LocalStore,
-): Effect.Effect<SnapshotRead, unknown> =>
+): Effect.Effect<SnapshotRead, Cause.UnknownError> =>
   Effect.all(
     [
       Effect.tryPromise(() => store.pendingCount()),
@@ -122,6 +145,82 @@ const readSnapshot = (
       pendingKeys: pendingKeysOf(queued),
     })),
   )
+
+/**
+ * A local write's view of the store, recording what the write touched so the
+ * snapshot re-reads only that: the written types' rows and the outbox count.
+ * The failed count (a mirror scan) and the whole outbox stay as they were; the
+ * store's contract leaves those to opening and to the sync pass, which the
+ * write wakes. A server merge or a retried failure can move the failed count,
+ * so a write that makes one gets the full read.
+ */
+export type TrackedWrite = Readonly<{
+  store: LocalStore
+  /** The snapshot after the write, as a function of the one before it. */
+  readAfter: Effect.Effect<
+    (snapshot: SyncSnapshot) => SyncSnapshot,
+    Cause.UnknownError
+  >
+}>
+
+export const trackWrites = (store: LocalStore): TrackedWrite => {
+  const entityTypes = new Set<SyncEntityType>()
+  const keys = new Set<string>()
+  let needsFullRead = false
+
+  const tracked: LocalStore = {
+    ...store,
+    get closed() {
+      return store.closed
+    },
+    writeLocal: write => {
+      entityTypes.add(write.entityType)
+      keys.add(entityKey(write.entityType, write.entityId))
+
+      return store.writeLocal(write)
+    },
+    mergeServer: rows => {
+      needsFullRead = true
+
+      return store.mergeServer(rows)
+    },
+    retryFailed: (entityType, entityId) => {
+      needsFullRead = true
+
+      return store.retryFailed(entityType, entityId)
+    },
+  }
+
+  const fullRead = Effect.map(
+    readSnapshot(store),
+    read =>
+      (snapshot: SyncSnapshot): SyncSnapshot => ({ ...snapshot, ...read }),
+  )
+
+  const writtenRead = Effect.all(
+    [
+      Effect.tryPromise(() => store.pendingCount()),
+      Effect.tryPromise(() => readMirrorFields(store, [...entityTypes])),
+    ] as const,
+    { concurrency: 'unbounded' },
+  ).pipe(
+    Effect.map(
+      ([pending, fields]) =>
+        (snapshot: SyncSnapshot): SyncSnapshot => ({
+          ...snapshot,
+          pending,
+          // A local write always leaves its entity queued.
+          pendingKeys: [...new Set([...snapshot.pendingKeys, ...keys])],
+          mirror: { ...snapshot.mirror, ...fields },
+        }),
+    ),
+  )
+
+  return {
+    store: tracked,
+    readAfter: Effect.suspend(() => (needsFullRead ? fullRead : writtenRead)),
+  }
+}
 
 type Running = Readonly<{
   userId: string
@@ -283,9 +382,12 @@ export class Sync extends Context.Service<
         )
 
         if (Result.isSuccess(read)) {
+          const now = yield* Clock.currentTimeMillis
+
           yield* SubscriptionRef.update(ref, value => ({
             ...value,
             ...read.success,
+            ackedAt: ackedAtAfter(value, read.success, now),
           }))
         }
       })
@@ -336,6 +438,9 @@ export class Sync extends Context.Service<
         yield* SubscriptionRef.update(ref, value => ({
           ...value,
           ...after,
+          ackedAt: Result.isSuccess(maybeAfter)
+            ? ackedAtAfter(value, maybeAfter.success, now)
+            : value.ackedAt,
           isSyncing: false,
           hasSyncedOnce: true,
           isHalted: Result.isSuccess(result)
@@ -506,19 +611,18 @@ export class Sync extends Context.Service<
 
             const now = yield* Clock.currentTimeMillis
             const instant = new Date(now).toISOString()
+            const tracked = trackWrites(maybeRunning.value.store)
 
             const value = yield* Effect.tryPromise({
-              try: () => run(maybeRunning.value.store, instant),
+              try: () => run(tracked.store, instant),
               catch: cause =>
                 new SyncWriteError({ message: failureMessage(cause) }),
             })
 
-            const read = yield* Effect.result(
-              readSnapshot(maybeRunning.value.store),
-            )
+            const read = yield* Effect.result(tracked.readAfter)
 
             yield* SubscriptionRef.update(ref, value =>
-              Result.isSuccess(read) ? { ...value, ...read.success } : value,
+              Result.isSuccess(read) ? read.success(value) : value,
             )
             yield* announce(maybeRunning.value.channel)
             yield* Ref.set(lastActivity, now)

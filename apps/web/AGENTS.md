@@ -107,7 +107,11 @@ To use it:
 - **Push and service-worker scope.** `public/sw.js`, `manifest.webmanifest`,
   and the icons are the app's public assets. The worker registers at `/sw.js`
   with scope `/`. Keep `src/lib/push/notification-actions.ts` and `public/sw.js`
-  in sync. `/settings` and `/push-health` show the device's VAPID, permission,
+  in sync. The worker also keeps the built app shell so an installed app
+  starts offline: navigations are network-first with the last index.html as
+  the fallback, and the hashed `/assets/*` files are cache-first; the API is
+  never cached. The root boots from the cached session and verifies
+  `/auth/me` behind the first frame. `/settings` and `/push-health` show the device's VAPID, permission,
   subscription, and last-action state; the local stack needs
   `VAPID_PRIVATE_KEY` before `pnpm dev` for a real subscription.
 - **Theme boot and preferences.** `public/theme-boot.js` applies

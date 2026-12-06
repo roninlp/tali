@@ -1,4 +1,4 @@
 {
   "extends": "@tali/tsconfig/web.json",
-  "include": ["src/**/*"]
+  "include": ["src/**/*", "worker.ts", "worker.test.ts"]
 }

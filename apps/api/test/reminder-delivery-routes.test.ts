@@ -258,4 +258,33 @@ describe('POST /push/register', () => {
       await dispose()
     }
   })
+
+  it("drops the signing-out device's row with the session", async () => {
+    const { db } = makeDatabase()
+    seedSession(db, USER, TOKEN)
+    const { handler, dispose } = handlerFor(db, { vapid: VAPID })
+    try {
+      const phone = 'https://fcm.googleapis.com/wp/phone'
+      const laptop = 'https://fcm.googleapis.com/wp/laptop'
+      expect((await register(handler, phone)).status).toBe(201)
+      expect((await register(handler, laptop)).status).toBe(201)
+
+      const response = await handler(
+        new Request('http://localhost/auth/logout', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            cookie: `tali_session=${TOKEN}`,
+          },
+          body: JSON.stringify({ pushEndpoint: laptop }),
+        }),
+      )
+
+      expect(response.status).toBe(200)
+      // Only the device that signed out stops receiving this user's pushes.
+      expect(endpoints(db)).toEqual([phone])
+    } finally {
+      await dispose()
+    }
+  })
 })

@@ -19,6 +19,7 @@ import type {
   TaskBucketPlacement,
 } from '@tali/domain'
 
+import { dateTimeFormat } from '../lib/date-format'
 import type { ProjectRow, TagRow, TaskRow } from '../mirror'
 
 /**
@@ -573,7 +574,7 @@ export const formatCompletionTime = (
     digits,
   })
 
-  const time = new Intl.DateTimeFormat('en-GB', {
+  const time = dateTimeFormat('en-GB', {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
@@ -607,7 +608,7 @@ export const dueLabel = (
     return task.dueDate < bounds.today ? `عقب‌افتاده · ${label}` : label
   }
 
-  return new Intl.DateTimeFormat('fa-IR', {
+  return dateTimeFormat('fa-IR', {
     day: 'numeric',
     month: 'short',
     timeZone: bounds.timeZone,

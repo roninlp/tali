@@ -77,6 +77,7 @@ const snapshotOf = (mirror: MirrorSnapshot): SyncSnapshot => ({
   pending: 0,
   failed: 0,
   pendingKeys: [],
+  ackedAt: 0,
   mirror,
   maybeError: Option.none(),
 })

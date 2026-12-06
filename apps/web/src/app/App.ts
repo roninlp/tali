@@ -14,10 +14,11 @@ import { Toggle, Toaster } from 'effect/ui/kit'
 
 import { resolveTimeZone } from '@tali/domain'
 
+import { readCachedPreferences } from '../lib/preferences-cache'
 import { todayInZone } from '../lib/task-writes'
 import {
   Digits,
-  type Preferences,
+  Preferences,
   WeekStart,
   defaultPreferences,
 } from '../preferences-model'
@@ -30,7 +31,7 @@ import { SyncStatus } from './components/sync-status'
 import { Toasts } from './components/toasts'
 import type { CredentialDeriver } from './credentials'
 import { PreferencesQuery } from './data/preferences'
-import type { PushService } from './data/push'
+import { PushService } from './data/push'
 import { Sync } from './data/sync'
 import { AppNavigation } from './navigation'
 import { AppRoute, routeTitle } from './routes'
@@ -148,6 +149,8 @@ const pageFallback = <M>(h: Html.H<M>, result: { readonly _tag: string }) =>
 const AppProps = Schema.Struct({
   route: AppRoute,
   session: Schema.Option(Session),
+  /** This device's last confirmed preferences for the session's user. */
+  cachedPreferences: Schema.Option(Preferences),
   today: Schema.String,
 })
 
@@ -156,6 +159,7 @@ export type AppProps = typeof AppProps.Type
 const AppModel = Schema.Struct({
   route: AppRoute,
   session: Schema.Option(Session),
+  cachedPreferences: Schema.Option(Preferences),
   today: Schema.String,
   isSidebarCollapsed: Schema.Boolean,
   isMoreOpen: Schema.Boolean,
@@ -189,6 +193,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   CompletedPasswordChange: {},
   FailedPasswordChange: { message: Schema.String },
   SignedIn: { session: Session },
+  VerifiedSession: { session: Session },
   CompletedHousehold: { householdId: Schema.String },
   CompletedSignOut: {},
   ExpiredSession: {},
@@ -212,15 +217,56 @@ export class SaveSession extends Command.Service<SaveSession>()(
   )
 }
 
-/** Clears the cookie and the cached profile, then reports completion. */
+/**
+ * Unsubscribes this device from Web Push, clears the cookie and the cached
+ * profile, then reports completion. The server drops the device's push row
+ * with the session, so the next person to sign in here never receives this
+ * user's (possibly private) reminders. A browser that never registered the
+ * worker cannot hold sign-out hostage: the push half is bounded.
+ */
 export class SignOut extends Command.Service<SignOut>()('auth/SignOut', {
   success: AppMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const store = yield* SessionStore
+      const push = yield* PushService
 
-      return () => store.signOut.pipe(Effect.as(AppMessage.CompletedSignOut()))
+      return () =>
+        push.disable.pipe(
+          Effect.timeoutOrElse({
+            duration: '5 seconds',
+            orElse: () => Effect.succeed(Option.none<string>()),
+          }),
+          Effect.flatMap(store.signOut),
+          Effect.as(AppMessage.CompletedSignOut()),
+        )
+    }),
+  )
+}
+
+/**
+ * Asks the server about the session the shell booted from the device cache.
+ * A rejected cookie expires the session; anything else (including no network)
+ * reports the profile to keep.
+ */
+export class VerifySession extends Command.Service<VerifySession>()(
+  'auth/VerifySession',
+  { success: AppMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const store = yield* SessionStore
+
+      return () =>
+        store.restore.pipe(
+          Effect.map(
+            Option.match({
+              onNone: () => AppMessage.ExpiredSession(),
+              onSome: session => AppMessage.VerifiedSession({ session }),
+            }),
+          ),
+        )
     }),
   )
 }
@@ -436,18 +482,27 @@ const profilePreferences = (session: Session): Preferences => {
 
 /**
  * The preferences a signed-in page renders with. The query is the source when
- * it has answered; until then the profile defaults paint immediately, so a
- * slow read never swaps a page from a different zone or digit style.
+ * it has answered; until then (and offline) this device's last confirmed copy
+ * paints, then the profile defaults, so a slow read never swaps a page from a
+ * different zone or digit style.
  */
-const preferencesFor = (
+export const preferencesFor = (
   session: Session,
+  cached: Option.Option<Preferences>,
   result: AsyncResult.AsyncResult<Preferences, string>,
-): Preferences =>
-  AsyncResult.match(result, {
-    onInitial: () => profilePreferences(session),
-    onFailure: () => profilePreferences(session),
+): Preferences => {
+  const fallback = () =>
+    Option.getOrElse(
+      Option.filter(cached, value => value.userId === session.user.id),
+      () => profilePreferences(session),
+    )
+
+  return AsyncResult.match(result, {
+    onInitial: fallback,
+    onFailure: fallback,
     onSuccess: ({ value }) => value,
   })
+}
 
 const Splash = <M>(h: Html.H<M>) => LoadingView(h, 'در حال آماده‌سازی…')
 
@@ -543,9 +598,10 @@ const signedInPage = (
       }),
     Tasks: () =>
       TasksPage(h, {
-        // Tasks keeps its display fields in the Model, so a preference change
-        // starts a fresh instance with the new props.
-        key: `${preferences.updatedAt}:${preferences.timeZone}:${preferences.digits}`,
+        // Tasks keeps its display fields in the Model, so a change to one of
+        // them starts a fresh instance with the new props. Only the values
+        // count: a refetch that confirms them must not drop an open dialog.
+        key: `${preferences.timeZone}:${preferences.digits}`,
         props: { userId: session.user.id, preferences },
         fallback: result => pageFallback(h, result),
       }),
@@ -592,9 +648,9 @@ const signedInPage = (
       }),
     Habits: () =>
       HabitsPage(h, {
-        // The Model carries the display fields, so a preference change
+        // The Model carries the display fields, so a change to one of them
         // re-keys the page and re-initializes them.
-        key: `${preferences.updatedAt}:${preferences.timeZone}:${preferences.weekStart}:${preferences.digits}`,
+        key: `${preferences.timeZone}:${preferences.weekStart}:${preferences.digits}`,
         props: { preferences },
         fallback: result => pageFallback(h, result),
       }),
@@ -611,8 +667,8 @@ const signedInPage = (
       CapturePage(h, {
         props: {
           userId: session.user.id,
-          timeZone: session.user.timeZone,
-          digits: session.user.digits,
+          timeZone: preferences.timeZone,
+          digits: preferences.digits,
           today: model.today,
         },
         fallback: result => pageFallback(h, result),
@@ -620,6 +676,7 @@ const signedInPage = (
     Settings: () =>
       SettingsPage(h, {
         props: {
+          email: session.user.email,
           themeChoice: model.themeChoice,
           mode: model.mode,
         },
@@ -662,6 +719,7 @@ const AppDefinition = Html.component({
     const model: AppModel = {
       route: $.props.route,
       session: $.props.session,
+      cachedPreferences: $.props.cachedPreferences,
       today: $.props.today,
       isSidebarCollapsed: false,
       isMoreOpen: false,
@@ -677,6 +735,8 @@ const AppDefinition = Html.component({
 
     const next = isAllowed ? model : { ...model, route: target }
 
+    // A session from the device cache paints at once; `/auth/me` confirms it
+    // behind the first frame instead of in front of it.
     const started = Option.match(model.session, {
       onNone: () => $.set(next),
       onSome: session =>
@@ -685,6 +745,7 @@ const AppDefinition = Html.component({
             userId: session.user.id,
             hasHousehold: hasHousehold(session),
           }),
+          VerifySession.make(),
         ),
     })
 
@@ -797,6 +858,44 @@ const AppDefinition = Html.component({
         )
         .run(navigate(landingRoute(session))),
 
+    // The server's profile replaces the cached one. Another account behind
+    // the cookie reopens sync for it; a changed household moves the gate.
+    VerifiedSession: ($, { session }) =>
+      Option.match($.model.session, {
+        onNone: () => $.model,
+        onSome: current => {
+          if (Equal.equals(current, session)) {
+            return $.model
+          }
+
+          const route = guardRoute($.model.route, Option.some(session))
+
+          const next = $.set({
+            ...$.model,
+            session: Option.some(session),
+            route,
+          })
+
+          const synced =
+            current.user.id === session.user.id
+              ? next.run(
+                  SetSyncHousehold.make({
+                    hasHousehold: hasHousehold(session),
+                  }),
+                )
+              : next.run(
+                  StartSync.make({
+                    userId: session.user.id,
+                    hasHousehold: hasHousehold(session),
+                  }),
+                )
+
+          return Equal.equals(route, $.model.route)
+            ? synced
+            : synced.run(navigate(route))
+        },
+      }),
+
     CompletedHousehold: ($, { householdId }) => {
       const session = Option.match($.model.session, {
         onNone: () => Option.none<Session>(),
@@ -849,6 +948,7 @@ const AppDefinition = Html.component({
       $.set({
         ...$.model,
         session: Option.none(),
+        cachedPreferences: Option.none(),
         isSigningOut: false,
         route: AppRoute.Login(),
       })
@@ -894,7 +994,7 @@ const AppDefinition = Html.component({
     },
   },
 
-  subscriptions: ({ model }) => [
+  subscriptions: ({ model, queries }) => [
     Router.subscription(AppRoute, model.route, route =>
       AppMessage.ChangedRoute({ route }),
     ),
@@ -906,16 +1006,17 @@ const AppDefinition = Html.component({
       AppMessage.ChangedSystemScheme({ dark }),
     ),
     // An installed PWA outlives midnight; Capture's default date must not.
+    // The household zone is the preferences', like every page's.
     Subscription.make(
       'app/today',
-      Stream.tick('1 minute').pipe(
-        Stream.mapEffect(() => Clock.currentTimeMillis),
-        Stream.map(now =>
-          todayInZone(new Date(now), timeZoneOf(model.session)),
+      [timeZoneOf(model, queries.preferences), model.today],
+      ([timeZone, today]) =>
+        Stream.tick('1 minute').pipe(
+          Stream.mapEffect(() => Clock.currentTimeMillis),
+          Stream.map(now => todayInZone(new Date(now), timeZone)),
+          Stream.filter(next => next !== today),
+          Stream.map(next => AppMessage.ChangedToday({ today: next })),
         ),
-        Stream.filter(today => today !== model.today),
-        Stream.map(today => AppMessage.ChangedToday({ today })),
-      ),
     ),
   ],
 
@@ -954,7 +1055,11 @@ const AppDefinition = Html.component({
         }),
 
       onSome: session => {
-        const preferences = preferencesFor(session, h.queries.preferences)
+        const preferences = preferencesFor(
+          session,
+          model.cachedPreferences,
+          h.queries.preferences,
+        )
 
         const actions = h.div.class('flex items-center gap-1').children(
           SyncStatus(h),
@@ -1009,6 +1114,7 @@ export const App = AppDefinition.pipe(
   Component.provide([
     SaveSession.layer,
     SignOut.layer,
+    VerifySession.layer,
     ClearSession.layer,
     SaveTheme.layer,
     StartSync.layer,
@@ -1019,13 +1125,23 @@ export const App = AppDefinition.pipe(
   ]),
 )
 
-const timeZoneOf = (session: Option.Option<Session>): string =>
-  Option.match(session, {
+/** The zone `today` is counted in: the signed-in user's preferences. */
+const timeZoneOf = (
+  model: Pick<AppModel, 'session' | 'cachedPreferences'>,
+  result: AsyncResult.AsyncResult<Preferences, string>,
+): string =>
+  Option.match(model.session, {
     onNone: () => 'Asia/Tehran',
-    onSome: current => current.user.timeZone,
+    onSome: session =>
+      preferencesFor(session, model.cachedPreferences, result).timeZone,
   })
 
-/** Props read before the first render, so the guard never flashes. */
+/**
+ * Props read before the first render, so the guard never flashes. A session
+ * cached on this device is used as is, so an installed app opened offline (or
+ * on a slow link) paints without waiting for `/auth/me`; the root verifies it
+ * afterwards. Only a device with no cached session waits for the server.
+ */
 export const appProps: Effect.Effect<
   AppProps,
   never,
@@ -1033,12 +1149,22 @@ export const appProps: Effect.Effect<
 > = Effect.gen(function* () {
   const route = yield* Router.currentRoute(AppRoute)
   const store = yield* SessionStore
-  const session = yield* store.restore
+  const cached = yield* store.cached
+
+  const session = Option.isSome(cached) ? cached : yield* store.restore
+
+  const cachedPreferences = yield* Effect.sync(() =>
+    Option.flatMap(session, current => readCachedPreferences(current.user.id)),
+  )
+
   const now = yield* Clock.currentTimeMillis
+
+  const model = { session, cachedPreferences }
 
   return {
     route,
     session,
-    today: todayInZone(new Date(now), timeZoneOf(session)),
+    cachedPreferences,
+    today: todayInZone(new Date(now), timeZoneOf(model, AsyncResult.initial())),
   }
 })

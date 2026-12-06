@@ -43,6 +43,7 @@ import {
   recurrenceWithDomainValues,
   timingWithDomainValues,
 } from './calendar-data'
+import { dateTimeFormat } from './date-format'
 import { JsonField } from './json-field'
 import {
   asOptionalString,
@@ -774,7 +775,7 @@ export const wallTimeIn = (
   }
 
   try {
-    const formatter = new Intl.DateTimeFormat('en-GB', {
+    const formatter = dateTimeFormat('en-GB', {
       timeZone,
       hour: '2-digit',
       minute: '2-digit',
@@ -807,7 +808,7 @@ export const wallDateIn = (
   }
 
   try {
-    return new Intl.DateTimeFormat('en-CA', {
+    return dateTimeFormat('en-CA', {
       timeZone,
       year: 'numeric',
       month: '2-digit',

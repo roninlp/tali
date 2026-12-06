@@ -123,8 +123,14 @@ export const authApi = {
   ): Effect.Effect<ApiResult<{ ok: boolean }>> =>
     send('POST', '/auth/change-password', OkResponse, input),
 
-  logout: (): Effect.Effect<ApiResult<{ ok: boolean }>> =>
-    send('POST', '/auth/logout', OkResponse),
+  /** `pushEndpoint` asks the server to drop this device's push row too. */
+  logout: (pushEndpoint?: string): Effect.Effect<ApiResult<{ ok: boolean }>> =>
+    send(
+      'POST',
+      '/auth/logout',
+      OkResponse,
+      pushEndpoint === undefined ? undefined : { pushEndpoint },
+    ),
 
   createHousehold: (
     input: CreateHouseholdInput,

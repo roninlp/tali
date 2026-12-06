@@ -1,4 +1,4 @@
-import { Effect, Option } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import {
   ChangePasswordInput,
@@ -10,6 +10,7 @@ import {
   toUserProfile,
   Unauthorized,
 } from '@tali/domain'
+import { PushSubscriptionRepo } from '@tali/sql'
 import { AuthService } from './auth-service'
 import {
   fail,
@@ -72,9 +73,18 @@ const rateLimited = (message: string) => (error: RateLimited) =>
     ),
   )
 
+/**
+ * The optional sign-out body: the device's Web Push endpoint, so the user's
+ * reminders stop reaching a browser the next person may sign in to.
+ */
+const LogoutInput = Schema.Struct({
+  pushEndpoint: Schema.optional(Schema.String),
+})
+
 export const AuthRoutes = HttpRouter.use(router =>
   Effect.gen(function* () {
     const auth = yield* AuthService
+    const pushSubscriptions = yield* PushSubscriptionRepo
 
     const setSession = (
       response: HttpServerResponse.HttpServerResponse,
@@ -200,6 +210,24 @@ export const AuthRoutes = HttpRouter.use(router =>
         const request = yield* HttpServerRequest.HttpServerRequest
         const token = request.cookies[SESSION_COOKIE]
         if (token !== undefined) {
+          // A body-less logout is still a logout; the device row is a bonus.
+          const input = yield* HttpServerRequest.schemaBodyJson(
+            LogoutInput,
+          ).pipe(Effect.option)
+          const pushEndpoint = Option.flatMap(input, body =>
+            Option.fromUndefinedOr(body.pushEndpoint),
+          )
+          if (Option.isSome(pushEndpoint)) {
+            yield* auth.me(token).pipe(
+              Effect.flatMap(context =>
+                pushSubscriptions.unregister(
+                  context.user.id,
+                  pushEndpoint.value,
+                ),
+              ),
+              Effect.ignore,
+            )
+          }
           yield* auth.logout(token)
         }
         const response = yield* json(200, { ok: true })

@@ -46,7 +46,6 @@ import {
 import { CredentialDeriver } from '../credentials'
 import { PreferencesQuery, PreferencesService } from '../data/preferences'
 import { PushQuery, PushService } from '../data/push'
-import { SessionStore } from '../session'
 import {
   HOUSE_DARK,
   HOUSE_LIGHT,
@@ -153,6 +152,8 @@ const emptyPasswordForm = (): PasswordFormState =>
   })
 
 const SettingsProps = Schema.Struct({
+  /** The signed-in email: the salt both login keys are derived with. */
+  email: Schema.String,
   themeChoice: ThemeChoice,
   mode: ThemeMode,
 })
@@ -267,40 +268,35 @@ export class RefreshPreferences extends Command.Service<RefreshPreferences>()(
 /**
  * Derives both login keys in the browser and sends only the verifiers.
  *
- * The signed-in email comes from `SessionStore`, the app-lifetime service the
- * root mounts, so the page's props stay the theme it renders.
+ * The passwords stay `Redacted` in the args, so a Command span (and the dev
+ * tracer) never carries them; the email arrives with them from the page.
  */
 export class ChangePassword extends Command.Service<ChangePassword>()(
   'settings/ChangePassword',
   {
-    args: { currentPassword: Schema.String, newPassword: Schema.String },
+    args: {
+      email: Schema.String,
+      currentPassword: Schema.Redacted(Schema.String),
+      newPassword: Schema.Redacted(Schema.String),
+    },
     success: SettingsMessage,
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const store = yield* SessionStore
       const credentials = yield* CredentialDeriver
 
       return ({
+        email,
         currentPassword,
         newPassword,
       }: {
-        readonly currentPassword: string
-        readonly newPassword: string
+        readonly email: string
+        readonly currentPassword: Redacted.Redacted<string>
+        readonly newPassword: Redacted.Redacted<string>
       }) =>
         Effect.gen(function* () {
-          const maybeSession = yield* store.restore
-
-          if (Option.isNone(maybeSession)) {
-            return SettingsMessage.FailedChangePassword({
-              message: authErrorMessage('Unauthorized'),
-            })
-          }
-
-          const maybeEmail = Schema.decodeOption(Email)(
-            maybeSession.value.user.email,
-          )
+          const maybeEmail = Schema.decodeOption(Email)(email)
 
           if (Option.isNone(maybeEmail)) {
             return SettingsMessage.FailedChangePassword({
@@ -309,11 +305,14 @@ export class ChangePassword extends Command.Service<ChangePassword>()(
           }
 
           const maybeCurrentKey = yield* Effect.option(
-            credentials.derive(currentPassword, maybeEmail.value),
+            credentials.derive(
+              Redacted.value(currentPassword),
+              maybeEmail.value,
+            ),
           )
 
           const maybeNewKey = yield* Effect.option(
-            credentials.derive(newPassword, maybeEmail.value),
+            credentials.derive(Redacted.value(newPassword), maybeEmail.value),
           )
 
           if (Option.isNone(maybeCurrentKey) || Option.isNone(maybeNewKey)) {
@@ -718,8 +717,9 @@ const SettingsPageDef = Html.component({
         maybePasswordError: Option.none(),
       }).run(
         ChangePassword.make({
-          currentPassword: Redacted.value(form.values.currentPassword),
-          newPassword: Redacted.value(form.values.newPassword),
+          email: $.props.email,
+          currentPassword: form.values.currentPassword,
+          newPassword: form.values.newPassword,
         }),
       )
     },

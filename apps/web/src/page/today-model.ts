@@ -13,6 +13,7 @@ import {
 } from '@tali/domain'
 import type { Digits, TaskBucketBounds, WeekStart } from '@tali/domain'
 
+import { dateTimeFormat } from '../lib/date-format'
 import { overlayRowsById } from '../lib/overlay'
 import type { TodayReadModel } from '../lib/today-api'
 import type { NoteRow, TaskRow } from '../mirror'
@@ -313,7 +314,7 @@ export interface ZoneTime {
 
 /** Resolve a UTC instant's wall clock in the household's zone. */
 export const zoneTime = (iso: string, timeZone: string): ZoneTime => {
-  const parts = new Intl.DateTimeFormat('en-GB', {
+  const parts = dateTimeFormat('en-GB', {
     timeZone,
     hour: '2-digit',
     minute: '2-digit',

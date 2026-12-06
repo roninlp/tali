@@ -125,26 +125,74 @@ import {
 
 // ── Server read ───────────────────────────────────────────────────────────
 
-/** The `GET /today` read model, optional so a failure falls back to the mirror. */
+/**
+ * One `GET /today` answer: the read model, optional so a failure falls back to
+ * the mirror, and when the request left. A write the sync engine saw
+ * acknowledged after that instant may be missing from the model.
+ */
+export const TodayServerRead = Schema.Struct({
+  requestedAt: Schema.Finite,
+  maybeModel: Schema.Option(TodayReadModel),
+})
+
+export type TodayServerRead = typeof TodayServerRead.Type
+
 export class TodayServerQuery extends Query.Service<TodayServerQuery>()(
   'today/Server',
   {
-    success: Schema.Option(TodayReadModel),
+    success: TodayServerRead,
     staleTime: 30_000,
   },
 ) {
   static readonly layer = this.toLayer(() =>
-    fetchToday(Option.none()).pipe(
-      Effect.map(result =>
-        result.ok
-          ? result.notModified
-            ? Option.none()
-            : Option.some(result.model)
-          : Option.none(),
-      ),
-    ),
+    Effect.gen(function* () {
+      const requestedAt = yield* Clock.currentTimeMillis
+      const result = yield* fetchToday(Option.none())
+
+      return {
+        requestedAt,
+        maybeModel:
+          result.ok && !result.notModified
+            ? Option.some(result.model)
+            : Option.none(),
+      }
+    }),
   )
 }
+
+/**
+ * The server model when it already holds every write this device saw
+ * acknowledged. A write made on Tasks and acked before this read was requested
+ * would otherwise come back undone from the 30-second cache; until a newer
+ * read arrives the mirror, which has the write, paints the day.
+ */
+export const currentServerRead = (
+  server: AsyncResult.AsyncResult<TodayServerRead, never>,
+  snapshot: SyncSnapshot,
+): Option.Option<TodayReadModel> =>
+  AsyncResult.match(server, {
+    onInitial: () => Option.none(),
+    onFailure: () => Option.none(),
+    onSuccess: ({ value }) =>
+      value.requestedAt >= snapshot.ackedAt ? value.maybeModel : Option.none(),
+  })
+
+/** Fetches `/today` again after the sync engine acked writes it may lack. */
+export class RefreshTodayServer extends Command.Service<RefreshTodayServer>()(
+  'today/RefreshServer',
+  { invalidates: () => [TodayServerQuery] },
+) {
+  static readonly layer = this.toLayer(() => Effect.void)
+}
+
+const isServerBehind = (
+  server: AsyncResult.AsyncResult<TodayServerRead, never>,
+  mirror: AsyncResult.AsyncResult<SyncSnapshot, never>,
+): boolean =>
+  AsyncResult.isSuccess(server) &&
+  !server.waiting &&
+  AsyncResult.isSuccess(mirror) &&
+  server.value.requestedAt < mirror.value.ackedAt
 
 // ── Drafts and pickers ────────────────────────────────────────────────────
 
@@ -293,6 +341,7 @@ const initialNoteDraft = (): NoteDraft => ({ title: '', text: '' })
 
 export const TodayMessage = UiSchema.TaggedEnum({
   TickedClock: { now: Schema.Finite },
+  ChangedReads: {},
   RequestedOpenMenu: {},
   RequestedCloseMenu: {},
   PickedCreateKind: { kind: CreateKind },
@@ -2553,8 +2602,18 @@ const TodayPageDef = Html.component({
   model: TodayModel,
   message: TodayMessage,
   queries: {
-    mirror: { query: MirrorQuery, args: () => ({}) },
-    server: { query: TodayServerQuery, args: () => ({}) },
+    mirror: {
+      query: MirrorQuery,
+      args: () => ({}),
+      onChange: result =>
+        AsyncResult.isSuccess(result) ? TodayMessage.ChangedReads() : undefined,
+    },
+    server: {
+      query: TodayServerQuery,
+      args: () => ({}),
+      onChange: result =>
+        AsyncResult.isSuccess(result) ? TodayMessage.ChangedReads() : undefined,
+    },
   },
 })
 
@@ -2580,6 +2639,11 @@ export const TodayPageNoDeps = TodayPageDef.make({
 
   update: {
     TickedClock: ($, { now }) => $.evolve({ now }),
+
+    ChangedReads: $ =>
+      isServerBehind($.queries.server, $.queries.mirror)
+        ? $.run(RefreshTodayServer.make())
+        : $.model,
 
     RequestedOpenMenu: $ => $.evolve({ isMenuOpen: true }),
     RequestedCloseMenu: $ => $.evolve({ isMenuOpen: false }),
@@ -2966,11 +3030,7 @@ export const TodayPageNoDeps = TodayPageDef.make({
         const display = displayOf(h.props.preferences)
         const order = sectionOrderFor(h.props.preferences)
 
-        const maybeServer = AsyncResult.match(h.queries.server, {
-          onInitial: () => Option.none(),
-          onFailure: () => Option.none(),
-          onSuccess: ({ value }) => value,
-        })
+        const maybeServer = currentServerRead(h.queries.server, snapshot)
 
         const view = todayView({
           maybeServer,
@@ -3051,6 +3111,7 @@ export const TodayPage = TodayPageNoDeps.pipe(
   Component.provide([
     MirrorQuery.layer,
     TodayServerQuery.layer,
+    RefreshTodayServer.layer,
     CompleteTask.layer,
     MoveToTomorrow.layer,
     TapHabit.layer,

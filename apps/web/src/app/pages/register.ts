@@ -95,7 +95,8 @@ export class Register extends Command.Service<Register>()('auth/Register', {
   args: {
     displayName: Schema.String,
     email: Schema.String,
-    password: Schema.String,
+    // `Redacted`, so the Command's span (and the dev tracer) never carries it.
+    password: Schema.Redacted(Schema.String),
   },
   success: RegisterMessage,
 }) {
@@ -110,7 +111,7 @@ export class Register extends Command.Service<Register>()('auth/Register', {
       }: {
         readonly displayName: string
         readonly email: string
-        readonly password: string
+        readonly password: Redacted.Redacted<string>
       }) =>
         Effect.gen(function* () {
           const maybeEmail = Schema.decodeOption(Email)(email)
@@ -122,7 +123,7 @@ export class Register extends Command.Service<Register>()('auth/Register', {
           }
 
           const maybeLoginKey = yield* Effect.option(
-            credentials.derive(password, maybeEmail.value),
+            credentials.derive(Redacted.value(password), maybeEmail.value),
           )
 
           if (Option.isNone(maybeLoginKey)) {
@@ -205,7 +206,7 @@ const RegisterForm = Html.component({
         Register.make({
           displayName: form.values.displayName.trim(),
           email: form.values.email.trim(),
-          password: Redacted.value(form.values.password),
+          password: form.values.password,
         }),
       )
     },

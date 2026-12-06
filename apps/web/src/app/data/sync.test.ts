@@ -1,13 +1,21 @@
+import 'fake-indexeddb/auto'
 import { Effect, Fiber, Predicate, Queue, Ref } from 'effect'
 import { TestClock } from 'effect/testing'
+import { vi } from 'vite-plus/test'
 
 import { assert, it } from '@effect/vitest'
+import { entityKey, uuidV7 } from '@tali/domain'
+import { openLocalStore } from '@tali/sync-client'
 
+import { createTaskInMirror } from '../../lib/task-writes'
+import { readMirrorSnapshot } from '../../mirror'
 import {
   type SyncSnapshot,
+  ackedAtAfter,
   initialSnapshot,
   type PassLocks,
   runCadence,
+  trackWrites,
   withPassLock,
 } from './sync'
 
@@ -142,3 +150,81 @@ it.effect(
       )
     }),
 )
+
+it.effect('a local write re-reads only what it wrote', () =>
+  Effect.gen(function* () {
+    const store = yield* Effect.promise(() =>
+      openLocalStore(`user-${uuidV7()}`),
+    )
+
+    const before: SyncSnapshot = {
+      ...initialSnapshot(),
+      status: 'ready',
+      failed: 3,
+      pendingKeys: [entityKey('note', 'n1')],
+      mirror: yield* Effect.promise(() => readMirrorSnapshot(store)),
+    }
+
+    const failedCount = vi.spyOn(store, 'failedCount')
+    const pending = vi.spyOn(store, 'pending')
+    const list = vi.spyOn(store, 'list')
+    const tracked = trackWrites(store)
+
+    yield* Effect.promise(() =>
+      createTaskInMirror(
+        tracked.store,
+        {
+          title: 'نان',
+          dueDate: '2026-10-20',
+          priority: 'medium',
+          projectId: null,
+          tagIds: [],
+          timeZone: 'Asia/Tehran',
+        },
+        'task-1',
+        '2026-10-20T09:00:00.000Z',
+      ),
+    )
+
+    const after = (yield* tracked.readAfter)(before)
+
+    // The store's contract: the failed-row scan and the whole outbox are for
+    // opening and the sync pass, never for each keystroke.
+    assert.strictEqual(failedCount.mock.calls.length, 0)
+    assert.strictEqual(pending.mock.calls.length, 0)
+    assert.deepStrictEqual(list.mock.calls, [['task']])
+
+    assert.strictEqual(after.failed, 3)
+    assert.strictEqual(after.pending, 1)
+    assert.deepStrictEqual(after.pendingKeys, [
+      entityKey('note', 'n1'),
+      entityKey('task', 'task-1'),
+    ])
+    assert.deepStrictEqual(
+      after.mirror.tasks.map(task => task.id),
+      ['task-1'],
+    )
+
+    store.close()
+  }),
+)
+
+it('an ack shows up as queued keys leaving the outbox', () => {
+  const before = {
+    pendingKeys: [entityKey('task', 'a'), entityKey('task', 'b')],
+    ackedAt: 5,
+  }
+
+  assert.strictEqual(
+    ackedAtAfter(
+      before,
+      { pendingKeys: [entityKey('task', 'a'), entityKey('task', 'b')] },
+      9,
+    ),
+    5,
+  )
+  assert.strictEqual(
+    ackedAtAfter(before, { pendingKeys: [entityKey('task', 'b')] }, 9),
+    9,
+  )
+})

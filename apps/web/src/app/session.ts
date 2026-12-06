@@ -14,13 +14,20 @@ import { Session } from '../session'
  * The session of record for the Effect UI app.
  *
  * The cookie is the only credential; this service restores the public profile
- * the shell already rendered, and mirrors it into the device cache. An
- * unreachable API falls back to the cache so the shell can boot offline; an
- * explicit `Unauthorized` clears it.
+ * the shell already rendered, and mirrors it into the device cache. `cached`
+ * reads that cache without the network, so the shell can paint at once and
+ * verify with `restore` behind it. An unreachable API falls back to the cache;
+ * an explicit `Unauthorized` clears it.
  */
 export class SessionStore extends Context.Service<
   SessionStore,
   {
+    /** The last known profile on this device; no request. */
+    readonly cached: Effect.Effect<Option.Option<Session>>
+    /**
+     * Ask `/auth/me`. `none` when the server rejected the cookie, or when it
+     * is unreachable and nothing is cached.
+     */
     readonly restore: Effect.Effect<Option.Option<Session>>
     readonly save: (session: Session) => Effect.Effect<void>
     readonly clear: Effect.Effect<void>
@@ -34,7 +41,14 @@ export class SessionStore extends Context.Service<
           readonly error: AuthFailure
         }
     >
-    readonly signOut: Effect.Effect<void>
+    /**
+     * End the session. `pushEndpoint` is this device's Web Push endpoint, so
+     * the server drops its row with the session and stops sending this
+     * user's reminders to a browser someone else may sign in to next.
+     */
+    readonly signOut: (
+      pushEndpoint: Option.Option<string>,
+    ) => Effect.Effect<void>
   }
 >()('tali/SessionStore') {
   static readonly layer: Layer.Layer<SessionStore> = Layer.sync(
@@ -46,6 +60,8 @@ export class SessionStore extends Context.Service<
         })
 
       return {
+        cached: Effect.sync(readCachedSession),
+
         restore: Effect.gen(function* () {
           const result = yield* authApi.me()
 
@@ -79,12 +95,13 @@ export class SessionStore extends Context.Service<
               ),
             ),
 
-        signOut: authApi
-          .logout()
-          .pipe(
-            Effect.ignoreCause,
-            Effect.andThen(Effect.sync(() => clearCachedSession())),
-          ),
+        signOut: pushEndpoint =>
+          authApi
+            .logout(Option.getOrUndefined(pushEndpoint))
+            .pipe(
+              Effect.ignoreCause,
+              Effect.andThen(Effect.sync(() => clearCachedSession())),
+            ),
       }
     },
   )

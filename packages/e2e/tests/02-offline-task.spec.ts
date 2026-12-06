@@ -30,9 +30,10 @@ const quickAddTask = async (page: Page, title: string) => {
  * Gate flow 2 (#81/#84): offline quick-add → reload while offline → reconnect
  * → the rows converge on both devices.
  *
- * Offline seam: the SPA is served by Vite in dev and its service worker
- * deliberately caches no app shell (`apps/web/public/sw.js`), so a real
- * `context.setOffline(true)` reload cannot load the document at all. The flow
+ * Offline seam: the SPA is served by Vite in dev, and the service worker only
+ * keeps a built app shell (index.html plus the hashed `/assets/*` files, see
+ * `apps/web/public/sw.js`), not Vite's dev modules, so a real
+ * `context.setOffline(true)` reload cannot load the app in dev. The flow
  * instead makes the browser *believe* it is offline (`navigator.onLine` is
  * false, the app's own signal) and cuts the API origin: the document still
  * comes from Vite, while auth, `/today` and the sync engine all fail. That is
