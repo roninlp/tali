@@ -214,6 +214,45 @@ describe('DeliverDue — the delivery pass (ADR-0005 §2/§4)', () => {
     )
   })
 
+  it('pushes a dispatch whose reminder carries an ended silence', async () => {
+    resetStores()
+    seedSubscriptions(USER_A, subscription('device-1'))
+    const fireAt = T('09:00')
+    const id = dispatchId(REMINDER_ID, fireAt)
+
+    await run(
+      story(
+        ...claimSteps(claimFire()),
+        // The silence ended at 08:00, before this fire: the series fires
+        // again after it (glossary "Silence"), so nothing closes the row.
+        Story.when(
+          owner,
+          new DeliverDue({
+            now: fireAt,
+            facts: [facts(id, { silencedUntil: T('08:00') })],
+          }),
+        ),
+        Story.call(PushService.send, { urgency: 'normal' }),
+        Story.succeed(PushService.send, { _tag: 'accepted', status: 201 }),
+        Story.then(
+          owner,
+          new DispatchDueForPush({
+            dispatchId: id,
+            reminderId: REMINDER_ID,
+            title: 'یادآوری',
+            note: null,
+            kind: 'general',
+            tier: 'normal',
+            deliverAt: fireAt,
+            attempts: 1,
+            dueAt: fireAt,
+          }),
+          new DispatchPushed({ dispatchId: id, at: fireAt }),
+        ),
+      ),
+    )
+  })
+
   it('holds a dispatch the tick did not vouch for (a projection row not yet visible)', async () => {
     resetStores()
     const fireAt = T('09:00')

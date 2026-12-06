@@ -54,6 +54,13 @@ export const MISSED_INBOX_HOURS = 24
 export const ON_TIME_GRACE_MINUTES = 30
 /** The delivery horizon from ADR-0005 §4 (owned by #61, recorded here). */
 export const DELIVERY_HORIZON_MINUTES = 15
+/**
+ * A dispatch first deliverable later than this never pushes (inbox-only).
+ * Shared by the api sweep and the reminder pilot so the two cannot drift.
+ */
+export const SWEEP_HORIZON_MS = DELIVERY_HORIZON_MINUTES * 60_000
+/** Transient failures are retried this many times before the dispatch expires. */
+export const SWEEP_MAX_ATTEMPTS = 3
 /** The default local hour of an all-day task/event reminder. */
 export const ALL_DAY_REMINDER_HOUR = 9
 
@@ -128,6 +135,17 @@ export type ReminderClaimPlan =
   | { readonly _tag: 'claim'; readonly deliverAt: string }
 
 /**
+ * Whether a **Silence** covers the fire at `scheduledFor`: only while
+ * `silencedUntil` is after it. An ended silence quiets nothing — the series
+ * fires again after it.
+ */
+export const isSilencedAt = (
+  silencedUntil: string | null,
+  scheduledFor: string,
+): boolean =>
+  silencedUntil !== null && Date.parse(silencedUntil) > Date.parse(scheduledFor)
+
+/**
  * Evaluate one fire. `ownerTimeZone` comes from `user_preferences.time_zone`
  * (ADR-0002), falling back to the profile zone; the reminder's own zone is for
  * deriving the *next* fire, not for quiet hours (those follow the owner).
@@ -140,10 +158,7 @@ export const reminderDeliverAt = (
   ownerTimeZone: string,
   scheduledFor: string,
 ): ReminderClaimPlan => {
-  if (
-    reminder.silencedUntil !== null &&
-    Date.parse(reminder.silencedUntil) > Date.parse(scheduledFor)
-  ) {
+  if (isSilencedAt(reminder.silencedUntil, scheduledFor)) {
     return { _tag: 'suppress' }
   }
   if (reminder.tier === 'critical') {

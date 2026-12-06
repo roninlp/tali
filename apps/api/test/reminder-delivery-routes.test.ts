@@ -2,10 +2,10 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vite-plus/test'
 import { Layer } from 'effect'
 import { HttpRouter } from 'effect/http'
-import { uuidV7 } from '@tali/domain'
+import { MAX_PUSH_SUBSCRIPTIONS_PER_USER, uuidV7 } from '@tali/domain'
 import { makeAppLayer } from '../src/http-layer.js'
 import { FakeD1 } from './fake-d1.js'
-import { seedHousehold, seedUser } from './fixtures/seed.js'
+import { seedHousehold, seedSession, seedUser } from './fixtures/seed.js'
 import { d1Layer, openMigratedDatabase } from './harness.js'
 import { makeTestVapidKeys } from './vapid-fixture.js'
 
@@ -176,6 +176,84 @@ describe('GET /push/vapid', () => {
     try {
       const response = await handler(new Request('http://localhost/push/vapid'))
       expect(await response.json()).toEqual({ publicKey: null, subject: null })
+    } finally {
+      await dispose()
+    }
+  })
+})
+
+describe('POST /push/register', () => {
+  const TOKEN = 'route-session-token'
+
+  const register = (
+    handler: (request: Request) => Promise<Response>,
+    endpoint: string,
+  ) =>
+    handler(
+      new Request('http://localhost/push/register', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          cookie: `tali_session=${TOKEN}`,
+        },
+        body: JSON.stringify({
+          endpoint,
+          expirationTime: null,
+          keys: { p256dh: 'p256dh-key', auth: 'auth-key' },
+        }),
+      }),
+    )
+
+  const endpoints = (db: DatabaseSync) =>
+    (
+      db
+        .prepare('SELECT endpoint FROM push_subscriptions WHERE user_id = ?')
+        .all(USER) as unknown as ReadonlyArray<{ readonly endpoint: string }>
+    )
+      .map(row => row.endpoint)
+      .sort()
+
+  it("keeps only the user's newest devices past the per-user cap", async () => {
+    const { db } = makeDatabase()
+    seedSession(db, USER, TOKEN)
+    const { handler, dispose } = handlerFor(db, { vapid: VAPID })
+    try {
+      const all = Array.from(
+        { length: MAX_PUSH_SUBSCRIPTIONS_PER_USER + 2 },
+        (_, index) => `https://fcm.googleapis.com/wp/device-${index}`,
+      )
+      for (const endpoint of all) {
+        expect((await register(handler, endpoint)).status).toBe(201)
+        // A distinct `updated_at` per registration (ms resolution).
+        await new Promise(resolve => setTimeout(resolve, 2))
+      }
+      expect(endpoints(db)).toEqual(
+        all.slice(-MAX_PUSH_SUBSCRIPTIONS_PER_USER).sort(),
+      )
+
+      // Re-registering a kept device refreshes it; the oldest other one goes.
+      const [oldest, second] = all.slice(-MAX_PUSH_SUBSCRIPTIONS_PER_USER)
+      expect((await register(handler, oldest!)).status).toBe(201)
+      await new Promise(resolve => setTimeout(resolve, 2))
+      expect(
+        (await register(handler, 'https://web.push.apple.com/new')).status,
+      ).toBe(201)
+      expect(endpoints(db)).toContain(oldest)
+      expect(endpoints(db)).not.toContain(second)
+      expect(endpoints(db)).toHaveLength(MAX_PUSH_SUBSCRIPTIONS_PER_USER)
+    } finally {
+      await dispose()
+    }
+  })
+
+  it('rejects an endpoint that is not a known push service', async () => {
+    const { db } = makeDatabase()
+    seedSession(db, USER, TOKEN)
+    const { handler, dispose } = handlerFor(db, { vapid: VAPID })
+    try {
+      const response = await register(handler, 'https://push.example.net/x')
+      expect(response.status).toBe(400)
+      expect(endpoints(db)).toEqual([])
     } finally {
       await dispose()
     }

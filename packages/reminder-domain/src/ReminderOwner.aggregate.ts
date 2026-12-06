@@ -2,8 +2,11 @@ import * as Domain from '@alchemy.run/domain'
 import { Schema } from 'effect'
 import type * as DateTime from 'effect/DateTime'
 import {
+  SWEEP_HORIZON_MS,
+  SWEEP_MAX_ATTEMPTS,
   advancePastSilence,
   isOnTime,
+  isSilencedAt,
   reminderDeliverAt,
   reminderNextFireAfterNow,
   snoozeInstant,
@@ -25,8 +28,6 @@ import {
   DeliverDue,
   DispatchDueForPush,
   DispatchExpired,
-  SWEEP_HORIZON_MS,
-  SWEEP_MAX_ATTEMPTS,
   SWEEP_MAX_PUSHES,
 } from './DeliverDue.command.js'
 import { AnswerReply, DispatchSnapshot } from './Dispatch.js'
@@ -293,7 +294,9 @@ export class ReminderOwner extends Domain.Aggregate(
             )
             continue
           }
-          if (fact.silencedUntil !== null) {
+          // Only a live Silence closes the row (the same rule the claim
+          // applies): one that ended by this fire's instant quiets nothing.
+          if (isSilencedAt(fact.silencedUntil, dispatch.scheduledFor)) {
             expired.push(
               new DispatchExpired({
                 dispatchId: dispatch.id,

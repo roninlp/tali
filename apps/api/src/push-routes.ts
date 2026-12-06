@@ -72,8 +72,10 @@ export const PushRoutes = HttpRouter.use(router =>
         }
         const now = new Date().toISOString()
 
+        // One batch: store the device and drop the user's oldest ones past
+        // `MAX_PUSH_SUBSCRIPTIONS_PER_USER`.
         yield* subscriptions
-          .upsert(
+          .register(
             PushSubscription.insert.make({
               userId: context.user.id,
               endpoint: input.endpoint,
