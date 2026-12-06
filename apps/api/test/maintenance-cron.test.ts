@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vite-plus/test'
 import { TRASH_RETENTION_MS } from '@tali/domain'
 import { CRON } from '@tali/config'
 import worker from '../src/index.js'
+import { LOGIN_WINDOW_MS } from '../src/login-rate-limiter.js'
 import { FEED_RETENTION_MS } from '../src/sync-service.js'
 import { FakeD1 } from './fake-d1.js'
 import { FakeR2 } from './fake-r2.js'
+import { seedSession, seedUser } from './fixtures/seed.js'
 import { openMigratedDatabase } from './harness.js'
 
 /**
@@ -152,6 +154,57 @@ describe('nightly maintenance cron', () => {
     ).toBe(0)
     expect(
       count(db, "SELECT COUNT(*) AS n FROM capture WHERE id = 'fresh-capture'"),
+    ).toBe(1)
+  })
+
+  it('purges expired sessions and dead login windows but keeps fresh rows', async () => {
+    const db = makeDatabase()
+    const now = '2026-11-08T03:17:00.000Z'
+    const nowMs = Date.parse(now)
+    seedUser(db, { id: 'user-a', email: 'a@example.com', now })
+    seedSession(db, 'user-a', 'expired-token', {
+      now,
+      expiresAt: new Date(nowMs - 60 * 60 * 1000).toISOString(),
+    })
+    seedSession(db, 'user-a', 'live-token', {
+      now,
+      expiresAt: new Date(nowMs + 60 * 60 * 1000).toISOString(),
+    })
+    const insertAttempt = db.prepare(
+      'INSERT INTO login_attempts (key, window_start, failures) VALUES (?, ?, ?)',
+    )
+    // Two windows back: no future attempt can join it again.
+    insertAttempt.run(
+      'dead@example.com|203.0.113.7',
+      nowMs - 2 * LOGIN_WINDOW_MS,
+      5,
+    )
+    // The window containing the tick is still able to limit.
+    insertAttempt.run('live@example.com|203.0.113.7', nowMs, 2)
+
+    await runScheduled(
+      CRON.purge,
+      now,
+      scheduledEnv(new FakeD1(db), new FakeR2()),
+    )
+
+    expect(count(db, 'SELECT COUNT(*) AS n FROM sessions')).toBe(1)
+    expect(
+      count(db, 'SELECT COUNT(*) AS n FROM sessions WHERE expires_at > ?', now),
+    ).toBe(1)
+    expect(
+      count(
+        db,
+        'SELECT COUNT(*) AS n FROM login_attempts WHERE key = ?',
+        'dead@example.com|203.0.113.7',
+      ),
+    ).toBe(0)
+    expect(
+      count(
+        db,
+        'SELECT COUNT(*) AS n FROM login_attempts WHERE key = ?',
+        'live@example.com|203.0.113.7',
+      ),
     ).toBe(1)
   })
 

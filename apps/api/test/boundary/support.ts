@@ -30,6 +30,17 @@ export const workerFetch = (
   init?: RequestInit,
 ): Promise<Response> => exports.default.fetch(`http://localhost${path}`, init)
 
+/**
+ * A request from an explicit origin. Production reaches the api Worker over
+ * `https` (the web Worker forwards the browser URL); local tooling uses
+ * `http://localhost`. Cookie attributes depend on that difference.
+ */
+export const workerFetchFrom = (
+  origin: string,
+  path: string,
+  init?: RequestInit,
+): Promise<Response> => exports.default.fetch(`${origin}${path}`, init)
+
 export const jsonRequest = (
   method: string,
   cookie?: string,

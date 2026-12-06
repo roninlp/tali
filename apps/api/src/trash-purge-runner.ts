@@ -4,11 +4,18 @@ import { CAPTURE_RETENTION_MS } from '@tali/domain'
 import {
   CaptureRepo,
   CaptureRepoLive,
+  SessionRepo,
+  SessionRepoLive,
   SyncRepo,
   SyncRepoLive,
   TrashPurgeRepo,
   TrashPurgeRepoLive,
 } from '@tali/sql'
+import {
+  LOGIN_WINDOW_MS,
+  LoginRateLimiter,
+  LoginRateLimiterLive,
+} from './login-rate-limiter.js'
 import { FEED_RETENTION_MS } from './sync-service.js'
 
 /**
@@ -21,6 +28,8 @@ import { FEED_RETENTION_MS } from './sync-service.js'
  * The same tick now owns the `change_feed` retention window: it used to run on
  * every `GET /sync/pull` (two DELETEs on each poll), which made a read-only
  * poll write to D1. Pruning here keeps the 90-day window without touching it.
+ * The auth tables join the sweep for the same reason: expired sessions and dead
+ * login windows have no other owner.
  */
 
 export interface PurgeEnv {
@@ -28,9 +37,13 @@ export interface PurgeEnv {
 }
 
 export const purgeLayer = (db: D1Database) =>
-  Layer.mergeAll(TrashPurgeRepoLive, SyncRepoLive, CaptureRepoLive).pipe(
-    Layer.provide(D1Client.layer({ db })),
-  )
+  Layer.mergeAll(
+    TrashPurgeRepoLive,
+    SyncRepoLive,
+    CaptureRepoLive,
+    SessionRepoLive,
+    LoginRateLimiterLive,
+  ).pipe(Layer.provide(D1Client.layer({ db })))
 
 /** One nightly sweep at the cron tick's nominal instant. */
 export const runTrashPurge = (env: PurgeEnv, now: string) =>
@@ -60,7 +73,24 @@ export const runTrashPurge = (env: PurgeEnv, now: string) =>
         yield* captures.purgeAttemptsBefore(
           Date.parse(now) - 24 * 60 * 60 * 1000,
         )
-        return { ...result, capturesPurged: capturesPurged.length }
+
+        // Auth is the other pair of tables that only ever grows: an expired
+        // session can never authenticate, and a login window older than one
+        // full window can never limit again. Both are one constant DELETE,
+        // deliberately outside `PURGE_MAX_STATEMENTS_PER_TICK` like the two
+        // above, so the fixed statement budget stays a fact.
+        const sessions = yield* SessionRepo
+        const sessionsPurged = yield* sessions.purgeExpired(now)
+        const limiter = yield* LoginRateLimiter
+        const loginAttemptsPurged = yield* limiter.purgeAttemptsBefore(
+          Date.parse(now) - LOGIN_WINDOW_MS,
+        )
+        return {
+          ...result,
+          capturesPurged: capturesPurged.length,
+          sessionsPurged,
+          loginAttemptsPurged,
+        }
       }),
       purgeLayer(env.DB),
     ),

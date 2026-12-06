@@ -107,7 +107,23 @@ export const makeFixedWindowLimiter = (options: FixedWindowLimiterOptions) => {
             sql`DELETE FROM ${sql(options.table)} WHERE key = ${key}`,
         })
 
-        return { consume, clear }
+        /**
+         * Drop windows that are already older than one full window. Such a row
+         * can never limit again (an attempt reuses the row only when its
+         * `window_start` matches the current window), so it is safe to remove
+         * one bounded statement at a time.
+         */
+        const purgeBefore = (windowStart: number) =>
+          Effect.map(
+            sql<{ readonly key: string }>`
+              DELETE FROM ${sql(options.table)}
+              WHERE window_start < ${windowStart}
+              RETURNING key
+            `,
+            rows => rows.length,
+          )
+
+        return { consume, clear, purgeBefore }
       }),
     },
   ) {}

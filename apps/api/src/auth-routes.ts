@@ -11,7 +11,13 @@ import {
   Unauthorized,
 } from '@tali/domain'
 import { AuthService } from './auth-service'
-import { fail, json, SESSION_COOKIE, unexpectedFailure } from './http-envelope'
+import {
+  fail,
+  json,
+  requestUrl,
+  SESSION_COOKIE,
+  unexpectedFailure,
+} from './http-envelope'
 
 /**
  * Auth & household endpoints (Slice 1 / ticket #15, shell in #16).
@@ -27,6 +33,18 @@ import { fail, json, SESSION_COOKIE, unexpectedFailure } from './http-envelope'
  */
 
 const SESSION_MAX_AGE = '30 days'
+
+/**
+ * Whether the request reached us over HTTPS. In Effect v4 `request.url` is
+ * path-only, so `startsWith('https://')` was always false and the session
+ * cookie never carried `Secure` in production. `requestUrl` rebuilds the
+ * absolute URL from the transport scheme (`originalUrl`/`protocol`), and the
+ * deployed web Worker forwards the browser's `https` URL over the service
+ * binding. Local dev is plain `http://localhost`, which keeps the cookie usable
+ * without TLS.
+ */
+const isSecure = (request: HttpServerRequest.HttpServerRequest): boolean =>
+  requestUrl(request).protocol === 'https:'
 
 /** The session cookie name, shared with route modules that authenticate too. */
 export { SESSION_COOKIE }
@@ -54,7 +72,7 @@ export const AuthRoutes = HttpRouter.use(router =>
         sameSite: 'lax',
         path: '/',
         maxAge: SESSION_MAX_AGE,
-        secure: request.url.startsWith('https://'),
+        secure: isSecure(request),
       })
 
     /**
@@ -189,6 +207,7 @@ export const AuthRoutes = HttpRouter.use(router =>
         const response = yield* json(200, { ok: true })
         return HttpServerResponse.expireCookieUnsafe(response, SESSION_COOKIE, {
           path: '/',
+          secure: isSecure(request),
         })
       }),
     )

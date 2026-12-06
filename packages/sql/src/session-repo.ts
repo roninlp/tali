@@ -37,6 +37,21 @@ export class SessionRepo extends Context.Service<SessionRepo>()('SessionRepo', {
         sql`UPDATE sessions SET expires_at = ${expiresAt} WHERE token_hash = ${tokenHash}`,
     })
 
+    /**
+     * Drop sessions whose expiry has already passed. `auth-service` deletes one
+     * lazily when a stale cookie is presented; a session nobody returns with
+     * would otherwise sit in the table forever. The nightly purge owns it.
+     */
+    const purgeExpired = (before: string) =>
+      Effect.map(
+        sql<{ readonly id: string }>`
+          DELETE FROM sessions
+          WHERE expires_at < ${before}
+          RETURNING id
+        `,
+        rows => rows.length,
+      )
+
     /** Raw statement so user + first session insert atomically. */
     const insertStatement = (session: Session): Statement.Statement<Session> =>
       sql<Session>`INSERT INTO sessions ${sql.insert({ ...session })} RETURNING *`
@@ -46,6 +61,7 @@ export class SessionRepo extends Context.Service<SessionRepo>()('SessionRepo', {
       findByTokenHash,
       deleteByTokenHash,
       extend,
+      purgeExpired,
       insertStatement,
     }
   }),

@@ -51,10 +51,15 @@ import { TodayRoutes } from './today-routes.js'
 import { TodayServiceLive } from './today-service.js'
 
 /** Mount `POST /rpc` over plain HTTP (ndjson). */
-const RpcLayer = RpcServer.layerHttp({
+export const RpcLayer = RpcServer.layerHttp({
   group: ApiRpcs,
   path: '/rpc',
   protocol: 'http',
+  // A handler defect travels in the request's own Exit, encoded with the
+  // group's redacted defect schema (`@tali/rpc`). The default "fatal defect"
+  // channel serializes with the stock `Schema.Defect()` and would ship the
+  // database message, cause and stack straight to the browser.
+  disableFatalDefects: true,
 }).pipe(Layer.provide(RpcHandlers), Layer.provide(RpcSerialization.layerNdjson))
 
 /**

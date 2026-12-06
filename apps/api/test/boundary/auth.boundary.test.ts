@@ -9,6 +9,7 @@ import {
   sessionCookieOf,
   sessionWithHousehold,
   workerFetch,
+  workerFetchFrom,
 } from './support.js'
 
 /**
@@ -73,6 +74,41 @@ describe('POST /auth/register', () => {
     }
     expect(body.user.displayName).toBe('کوکی')
     expect(body.householdId).toBeNull()
+  })
+
+  it('marks the session cookie Secure for an https origin but not for localhost', async () => {
+    // The deployed web Worker forwards the browser's https URL, so production
+    // requests carry https; a localhost request must keep working over http.
+    const secure = await workerFetchFrom(
+      'https://tali.example',
+      '/auth/register',
+      jsonRequest('POST', undefined, {
+        email: `secure-${crypto.randomUUID()}@example.com`,
+        loginKey: LOGIN_KEY,
+        displayName: 'امن',
+        timeZone: 'UTC',
+      }),
+    )
+    const secureCookie = secure.headers
+      .getSetCookie()
+      .find(value => value.startsWith(`${SESSION_COOKIE}=`))
+    expect(secure.status).toBe(201)
+    expect(secureCookie).toMatch(/;\s*secure/i)
+
+    const local = await workerFetch(
+      '/auth/register',
+      jsonRequest('POST', undefined, {
+        email: `local-${crypto.randomUUID()}@example.com`,
+        loginKey: LOGIN_KEY,
+        displayName: 'محلی',
+        timeZone: 'UTC',
+      }),
+    )
+    const localCookie = local.headers
+      .getSetCookie()
+      .find(value => value.startsWith(`${SESSION_COOKIE}=`))
+    expect(local.status).toBe(201)
+    expect(localCookie).not.toMatch(/;\s*secure/i)
   })
 
   it('answers a duplicate email with the 409 error envelope', async () => {
@@ -267,6 +303,22 @@ describe('POST /auth/logout', () => {
       .getSetCookie()
       .find(value => value.startsWith(`${SESSION_COOKIE}=`))
     expect(expired).toMatch(/max-age=0/i)
+
+    // The clearing cookie carries the same attributes as the one it replaces,
+    // including `Secure` when the request is https.
+    const secure = await workerFetchFrom(
+      'https://tali.example',
+      '/auth/logout',
+      {
+        method: 'POST',
+        headers: { cookie: session.cookie },
+      },
+    )
+    const expiredSecure = secure.headers
+      .getSetCookie()
+      .find(value => value.startsWith(`${SESSION_COOKIE}=`))
+    expect(expiredSecure).toMatch(/max-age=0/i)
+    expect(expiredSecure).toMatch(/;\s*secure/i)
   })
 })
 

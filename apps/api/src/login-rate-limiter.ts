@@ -17,6 +17,8 @@ import { makeFixedWindowLimiter, type FixedWindowLimitStatus } from '@tali/sql'
 
 const WINDOW_MS = 15 * 60 * 1000
 export const LOGIN_MAX_FAILURES = 5
+/** The fixed window length; the nightly purge uses it as its cutoff. */
+export const LOGIN_WINDOW_MS = WINDOW_MS
 
 /** The shared fixed-window status, under the name the auth surface always used. */
 export type LimitStatus = FixedWindowLimitStatus
@@ -35,8 +37,8 @@ export class LoginRateLimiter extends Context.Service<LoginRateLimiter>()(
   'LoginRateLimiter',
   {
     make: Effect.gen(function* () {
-      const { consume, clear } = yield* LoginAttempts
-      return { consume, clear }
+      const { consume, clear, purgeBefore } = yield* LoginAttempts
+      return { consume, clear, purgeAttemptsBefore: purgeBefore }
     }),
   },
 ) {}
