@@ -104,12 +104,14 @@ The store keeps a local `sent` flag that is set immediately before a push leaves
   baseVersion: number,        // the row's version this client LAST saw (0 = insert)
   op: "upsert" | "delete",
   patch: Record<string, unknown>,   // changed fields only (partial) — see DP-3
+  base?: Record<string, unknown>,   // each patched field's value before the edit (§6.5)
   clientUpdatedAt: string     // UTC datetime of the client edit (LWW input)
 }
 ```
 
 - `baseVersion` is the **optimistic concurrency** anchor. When a client edits a row it recorded `baseVersion = <version it last saw>`. The next edit to *the same row* from the same client chains off the version the server assigned to the previous edit — so per-entity causal order is preserved (see §4.3). Until that response arrives the client has not seen a newer server version, so a second edit queued against the same row stores the **same** anchor; the push engine substitutes the version returned for the preceding entry of that entity when it sends the chain, and the ack that drops the preceding entry rewrites the stored anchor of the entity's remaining unsent entries to that version in the same transaction, so a link sent by a later pass (after a reload or a failed pass) still chains off the acked write.
-- `patch` is **partial** (only fields the user actually changed), which is what makes field-level LWW possible (two users editing *different* fields of one row don't clobber each other).
+- `patch` is **partial** (only fields the user actually changed), which is what makes field-level merging possible (two users editing *different* fields of one row don't clobber each other).
+- `base` (optional) maps each patched field to the value the client's mirror held before the edit. A folded edit keeps the earliest base per field and adds the mirror's value for a newly touched field; a create carries none. The server uses it to tell a field nobody else changed from a real same-field race (§6.5).
 
 ### 4.2 Server apply (idempotent + atomic on D1)
 
@@ -190,10 +192,14 @@ Conflicts only happen when a push's `baseVersion` is **behind** the row's curren
 2. **Delete-with-recovery** (CC-03, settled). If the *incoming* push is a delete but the stored row was *edited* since `baseVersion`, the **delete wins** (row goes to trash), and because it's soft-delete the edit is recoverable. A delete is never silently lost to a concurrent edit.
 3. **Checklist done-wins** (settled). For `ListItem.done` (and analogously `Task.status` when a completion is involved): if either side has `done = true` (or `status = "done"`), the merged result is `done = true`. "I checked it off" beats "I renamed it".
 4. **Recurrence single-writer** (settled). `recurrence` (events/tasks) is only ever written by the **owner**; there are no concurrent *cross-user* recurrence edits to merge. Two devices of the *same* owner serialize cleanly via `baseVersion` chaining, so a stale recurrence push is simply rejected (tell the user to refresh) rather than merged.
-5. **Field-level LWW** for everything else. The client's `patch` lists only the fields it changed. On conflict, merge field-by-field:
+5. **Three-way field merge** for everything else. The client's `patch` lists only the fields it changed, and `base` records what each of those fields said in the client's mirror before the edit (the earliest value when edits fold; absent on a create). On conflict, merge field-by-field:
    - fields **not** in the patch → keep the server's value;
-   - fields **in** the patch → compare `patch.clientUpdatedAt` against the row's `updatedAt`; the newer wins.
-   - This is "field-level LWW" using the single row-level `updatedAt` as the recency proxy — two users editing *different* fields never clobber, and same-field races resolve by recency (see **DP-3** for the granularity tradeoff).
+   - fields **in** the patch whose stored value still equals their `base` (JSON-equal, `null` for a missing value) → nobody else changed them: apply, whatever the clocks say;
+   - fields **in** the patch whose stored value differs from their `base` → a real same-field race: compare `clientUpdatedAt`, clamped to the server's now, against the row's `updatedAt`; the newer wins.
+   - An entry **without** `base` (a client that predates it) keeps whole-patch LWW: all of its fields win or lose together on the clamped `clientUpdatedAt`.
+   - Rules 1–3 still apply on top: tombstone and delete win, and a completion (`done`/`status = "done"`) on either side wins.
+
+   The clamp only stops a fast device clock from claiming the future; a device clock that runs ahead of the server's still wins a same-field race it should lose. Disjoint-field edits no longer depend on any clock (see **DP-3** for the granularity tradeoff).
 
 When the server resolves a conflict, it writes the **merged** row with a bumped `version` (so the merge itself syncs to the other device), appends a feed entry, and returns the authoritative merged row in the push result so the client adopts it immediately.
 
@@ -267,6 +273,7 @@ export const SyncPushEntry = Schema.Struct({
   baseVersion: Schema.Int,             // version this client last saw (0 = insert)
   op: SyncOp,
   patch: Schema.Record({ key: Schema.String, value: Schema.Unknown }), // changed fields only
+  base: Schema.optional(Schema.Record({ key: Schema.String, value: Schema.Unknown })), // pre-edit values (§6.5)
   clientUpdatedAt: Schema.DateTimeUtcFromString
 })
 
@@ -333,7 +340,7 @@ Each is a crisp question with a recommendation. **These are the real decisions t
   *Recommendation:* **server-side, at push time, server is the single resolver.** The push response returns authoritative merged rows so the client adopts truth immediately and every device converges on the same bytes. Client-side resolution (pull a "both versions" conflict and let the client merge) spreads the rules across web clients and risks two clients merging differently. The client still does its own *optimistic* merge for outbox replay, but the server's merge is final.
 
 - **DP-3 — "Field-level LWW" granularity: partial `patch` vs whole-row write?**
-  *Recommendation:* **partial `patch` (only changed fields), LWW by `updatedAt` on the touched fields.** This is what makes two users editing *different* fields of one row (e.g. one renames a shared list item, the other toggles it) merge cleanly instead of clobbering. Whole-row LWW is simpler but loses that. Trade the cost: the patch must list its changed fields, and LWW recency uses the single row-level `updatedAt` as the proxy (no per-field timestamps).
+  *Recommendation:* **partial `patch` (only changed fields), LWW by `updatedAt` on the touched fields.** This is what makes two users editing *different* fields of one row (e.g. one renames a shared list item, the other toggles it) merge cleanly instead of clobbering. Whole-row LWW is simpler but loses that. Trade the cost: the patch must list its changed fields, and LWW recency uses the single row-level `updatedAt` as the proxy (no per-field timestamps). *Settled:* the entry's `base` (pre-edit values) makes this a three-way merge, so the LWW proxy only decides fields both sides changed (§6.5).
 
 - **DP-4 — Exactly-once apply: `applied_mutations` dedup table, `version` compare-and-set, or both?**
   *Recommendation:* **both.** `clientMutationId` + an `applied_mutations` table gives idempotent replay after a lost response (skip, return the stored result). The `version = baseVersion` compare-and-set on the upsert guards against the rare double-fire and doubles as conflict detection. Dedup-table-only is vulnerable to the upsert running twice in a race; CAS-only can't return "already applied" to a retried request.

@@ -127,6 +127,12 @@ export interface SyncMergeInput {
   readonly incomingNewer: boolean
   /** True when the push's `baseVersion` was behind the stored row. */
   readonly conflict: boolean
+  /**
+   * Patched fields whose stored value still equals the client's `base`: no
+   * other writer changed them, so a conflict applies them whatever the clocks
+   * say. Absent for an entry without a base (whole-patch LWW).
+   */
+  readonly uncontested?: ReadonlySet<string>
   /** The server's commit instant. */
   readonly now: string
 }
@@ -137,6 +143,7 @@ export interface SyncMergeDefaults {
   readonly patch: Record<string, unknown>
   readonly incomingNewer: boolean
   readonly conflict: boolean
+  readonly uncontested?: ReadonlySet<string>
 }
 
 export type SyncFieldGuard = (value: unknown) => boolean
@@ -474,9 +481,13 @@ const mergeFields = (
 ): Record<string, unknown> => {
   const next: Record<string, unknown> = { ...input.current }
   // A fast-path patch is authoritative (the client wrote against the version we
-  // hold). On a conflict only a newer `clientUpdatedAt` wins the fields it
-  // touched; untouched fields keep the server value.
+  // hold). On a conflict a field nobody else changed since the client's base
+  // applies; a field both sides changed goes to the newer edit (LWW).
+  // Untouched fields keep the server value.
   if (!input.conflict || input.incomingNewer) Object.assign(next, input.patch)
+  else
+    for (const field of input.uncontested ?? [])
+      if (field in input.patch) next[field] = input.patch[field]
   if (input.conflict && definition.completion !== undefined) {
     const { field, value } = definition.completion
     if (input.current[field] === value || input.patch[field] === value)

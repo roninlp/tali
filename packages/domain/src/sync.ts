@@ -69,6 +69,11 @@ export function entityKey(ref: EntityRef | string, entityId?: string): string {
  *   field-level LWW possible. Server-assigned fields (`version`, `updatedAt`)
  *   never appear here; the client's edit time travels in `clientUpdatedAt`.
  * - `clientUpdatedAt` is the LWW input, validated as an ISO-8601 UTC string.
+ * - `base` holds, for each patched field, the value the client saw before the
+ *   edit (absent on a create). On a conflict the server applies a field whose
+ *   stored value still equals its base — nobody else changed it — and settles
+ *   only a field that really changed on both sides by LWW. Optional: an entry
+ *   from a client that predates it keeps whole-patch LWW (§6).
  */
 export const SyncPushEntry = Schema.Struct({
   clientMutationId: Schema.String,
@@ -77,6 +82,7 @@ export const SyncPushEntry = Schema.Struct({
   baseVersion: Schema.Int,
   op: SyncOp,
   patch: Schema.Record(Schema.String, Schema.Unknown),
+  base: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   clientUpdatedAt: Schema.DateTimeUtcFromString,
 })
 /**

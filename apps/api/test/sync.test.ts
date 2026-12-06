@@ -111,6 +111,7 @@ const entry = (input: {
   readonly op?: 'upsert' | 'delete'
   readonly at?: string
   readonly clientMutationId?: string
+  readonly base?: Record<string, unknown>
 }): SyncPushEntry => ({
   clientMutationId: input.clientMutationId ?? uuidV7(),
   entityType: input.entityType ?? 'listItem',
@@ -118,6 +119,7 @@ const entry = (input: {
   baseVersion: input.baseVersion,
   op: input.op ?? 'upsert',
   patch: input.patch ?? {},
+  ...(input.base === undefined ? {} : { base: input.base }),
   clientUpdatedAt: input.at ?? NOW(),
 })
 
@@ -3184,5 +3186,132 @@ describe('inherited visibility is parent-gated (ADR-0011)', () => {
       _tag: 'rejected',
       code: 'VisibilityInherited',
     })
+  })
+})
+
+describe('three-way field merge (§6)', () => {
+  const task = (
+    entityId: string,
+    baseVersion: number,
+    patch: Record<string, unknown>,
+    options: { readonly base?: Record<string, unknown>; readonly at?: string },
+  ) =>
+    entry({
+      entityType: 'task',
+      entityId,
+      baseVersion,
+      patch,
+      ...options,
+    })
+
+  const pushAs = (h: Harness, userId: string, entries: Array<SyncPushEntry>) =>
+    push(h, { userId, householdId: HOUSEHOLD, entries })
+
+  const seedTask = async (h: Harness): Promise<string> => {
+    const id = uuidV7()
+    await pushAs(h, USER_A, [
+      task(id, 0, { title: 'اول', priority: 'medium' }, {}),
+    ])
+    return id
+  }
+
+  it('keeps an older offline edit of a field nobody else changed', async () => {
+    const h = makeHarness()
+    const id = await seedTask(h)
+
+    // B changes the priority and lands first, with a correct clock.
+    await pushAs(h, USER_B, [
+      task(id, 1, { priority: 'high' }, { base: { priority: 'medium' } }),
+    ])
+    // A renamed offline earlier (an older clock), and syncs last.
+    const rename = nonRejected(
+      await pushAs(h, USER_A, [
+        task(id, 1, { title: 'دوم' }, { base: { title: 'اول' }, at: PAST }),
+      ]),
+    )
+    expect(rename._tag).toBe('conflict')
+    expect(rename.item?.data).toMatchObject({ title: 'دوم', priority: 'high' })
+  })
+
+  it('settles a real same-field race by LWW, with a future clock clamped to now', async () => {
+    const h = makeHarness()
+    const id = await seedTask(h)
+    await pushAs(h, USER_B, [
+      task(id, 1, { title: 'ب' }, { base: { title: 'اول' } }),
+    ])
+
+    // Both changed the title: the older edit loses.
+    const older = nonRejected(
+      await pushAs(h, USER_A, [
+        task(id, 1, { title: 'الف' }, { base: { title: 'اول' }, at: PAST }),
+      ]),
+    )
+    expect(older._tag).toBe('conflict')
+    expect(older.item?.data.title).toBe('ب')
+
+    // A row stamped ahead of this isolate's clock (another isolate's skew):
+    // a device clock further ahead still cannot beat it, because the edit
+    // time is clamped to the server's now.
+    h.db
+      .prepare('UPDATE tasks SET updated_at = ? WHERE id = ?')
+      .run(new Date(Date.now() + 30_000).toISOString(), id)
+    const fast = nonRejected(
+      await pushAs(h, USER_A, [
+        task(
+          id,
+          1,
+          { title: 'ساعت تند' },
+          {
+            base: { title: 'اول' },
+            at: new Date(Date.now() + 3_600_000).toISOString(),
+          },
+        ),
+      ]),
+    )
+    expect(fast.item?.data.title).toBe('ب')
+  })
+
+  it('keeps whole-patch LWW for an entry without a base (older clients)', async () => {
+    const h = makeHarness()
+    const id = await seedTask(h)
+    await pushAs(h, USER_B, [task(id, 1, { priority: 'high' }, {})])
+
+    const legacy = nonRejected(
+      await pushAs(h, USER_A, [task(id, 1, { title: 'دوم' }, { at: PAST })]),
+    )
+    expect(legacy._tag).toBe('conflict')
+    expect(legacy.item?.data).toMatchObject({ title: 'اول', priority: 'high' })
+  })
+
+  it('still lets a completion win and a delete win', async () => {
+    const h = makeHarness()
+    const id = await seedTask(h)
+    await pushAs(h, USER_B, [
+      task(id, 1, { status: 'done' }, { base: { status: 'todo' } }),
+    ])
+
+    // A newer reopen-to-doing races the completion: done wins.
+    const doing = nonRejected(
+      await pushAs(h, USER_A, [
+        task(
+          id,
+          1,
+          { status: 'doing', title: 'سوم' },
+          { base: { status: 'todo', title: 'اول' } },
+        ),
+      ]),
+    )
+    expect(doing.item?.data).toMatchObject({ status: 'done', title: 'سوم' })
+
+    // B deletes; A's offline edit with a matching base cannot resurrect it.
+    await pushAs(h, USER_B, [
+      entry({ entityType: 'task', entityId: id, baseVersion: 3, op: 'delete' }),
+    ])
+    const revived = nonRejected(
+      await pushAs(h, USER_A, [
+        task(id, 3, { priority: 'low' }, { base: { priority: 'medium' } }),
+      ]),
+    )
+    expect(revived._tag).toBe('tombstone')
   })
 })

@@ -46,6 +46,15 @@ export interface CasUpdate<A, E> {
   readonly write: (current: A, next: A) => Effect.Effect<boolean, E>
   /** The typed error raised once every attempt has lost. */
   readonly conflict: () => E
+  /**
+   * The version the caller last saw (`updateEnvelope.baseVersion`). When set,
+   * a write planned against any other version fails with `conflict` instead of
+   * overwriting a change the caller never saw; a no-op plan still answers the
+   * current row. Omitted, the update applies to whatever row it reads.
+   */
+  readonly baseVersion?: A extends { readonly version: number }
+    ? number | undefined
+    : never
 }
 
 /**
@@ -109,6 +118,13 @@ const retryingUpdate = <A, E>(input: CasUpdate<A, E>): Effect.Effect<A, E> =>
       const current = yield* input.read
       const next = yield* input.plan(current)
       if (next === null) return Option.some(current)
+      if (
+        input.baseVersion !== undefined &&
+        (current as { readonly version?: unknown }).version !==
+          input.baseVersion
+      ) {
+        return yield* Effect.fail(input.conflict())
+      }
       const applied = yield* input.write(current, next)
       return applied ? Option.some(next) : Option.none()
     }),

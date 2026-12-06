@@ -381,6 +381,24 @@ const sameData = (
 ): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 /**
+ * One field's value against the client's base. A missing value is `null` on
+ * both sides (the client records a field its mirror lacked as `null`), and
+ * object keys are compared in sorted order, so a reordered timing or
+ * frequency object still counts as unchanged.
+ */
+const sameValue = (a: unknown, b: unknown): boolean =>
+  canonicalJson(a) === canonicalJson(b)
+
+const canonicalJson = (value: unknown): string =>
+  JSON.stringify(value ?? null, (_key, inner: unknown) =>
+    inner !== null && typeof inner === 'object' && !Array.isArray(inner)
+      ? Object.fromEntries(
+          Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : 1)),
+        )
+      : inner,
+  )
+
+/**
  * Allowlist the patch against the registry's writable fields, dropping unknown
  * keys and values that fail a field guard. Client field names are never
  * interpolated into SQL — the registry maps them to trusted columns.
@@ -1118,17 +1136,33 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
             continue
           }
 
-          // 3. Conflict: field-level LWW on the fields in the patch, with
-          // checklist done-wins / task completion as the settled exception
-          // (§6.3/§6.5).
+          // 3. Conflict: a three-way field merge. A patched field whose stored
+          // value still equals the client's base applies; a field both sides
+          // changed goes to the newer edit, with the client clock clamped to
+          // ours (no edit is dated after it arrived). Checklist done-wins
+          // / task completion stay the settled exception (§6.3/§6.5).
+          const base = entry.base
+          const uncontested =
+            base === undefined
+              ? undefined
+              : new Set(
+                  Object.keys(updatePatch).filter(
+                    field =>
+                      Object.hasOwn(base, field) &&
+                      sameValue(base[field], current.data[field]),
+                  ),
+                )
           const incomingNewer =
-            Date.parse(asIso(entry.clientUpdatedAt)) >
-            Date.parse(current.updatedAt)
+            Math.min(
+              Date.parse(asIso(entry.clientUpdatedAt)),
+              Date.parse(now),
+            ) > Date.parse(current.updatedAt)
           const merged = definition.merge({
             current: current.data,
             patch: updatePatch,
             incomingNewer,
             conflict: true,
+            ...(uncontested === undefined ? {} : { uncontested }),
             now,
           })
           const validated = yield* validateEntry(

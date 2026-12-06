@@ -237,8 +237,10 @@ export const mutationEnvelope = <const Id extends Schema.Top>(id: Id) =>
 /**
  * `{ id, clientMutationId, baseVersion?, patch }` — every update.
  *
- * `baseVersion` is the version the client last saw; it is informational for the
- * service's compare-and-set, which re-reads and retries on a lost race.
+ * `baseVersion` is the version the client last saw. When present, a write
+ * against any other stored version fails with the aggregate's conflict error
+ * instead of overwriting a change the client never saw; when omitted, the
+ * service applies the patch to the row it re-reads (retrying a lost race).
  */
 export const updateEnvelope = <
   const Id extends Schema.Top,

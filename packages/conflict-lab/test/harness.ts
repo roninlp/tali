@@ -357,6 +357,8 @@ export interface Device {
   readonly cursor: { value: number }
   /** Mutation ids this device has queued. */
   readonly mutationIds: Set<string>
+  /** How far this device's clock runs ahead (negative: behind) of the real one. */
+  readonly clockSkewMs: number
 }
 
 let writes = 0
@@ -370,6 +372,7 @@ export const tick = (): string => {
 export const openDevice = async (
   account: Account,
   label: string,
+  clockSkewMs = 0,
 ): Promise<Device> => {
   const telemetry = newTelemetry()
   const options: TransportOptions = { telemetry }
@@ -386,6 +389,7 @@ export const openDevice = async (
     versions: new Map(),
     cursor: { value: 0 },
     mutationIds: new Set(),
+    clockSkewMs,
   }
   return device
 }
@@ -836,7 +840,7 @@ export interface QueuedWrite {
   readonly entityId: string
   readonly op: 'upsert' | 'delete'
   readonly patch: Readonly<Record<string, unknown>>
-  /** Explicit LWW/edit instant, so a race test never depends on the clock. */
+  /** Explicit edit instant; defaults to the device's (skewed) clock. */
   readonly now?: string
 }
 
@@ -868,7 +872,7 @@ export const queueWrite = async (
   await device.store.writeLocal({
     ...rest,
     clientMutationId,
-    ...(now === undefined ? {} : { now }),
+    now: now ?? new Date(Date.now() + device.clockSkewMs).toISOString(),
   })
   // An unsent upsert folds into the newest unsent upsert for the same entity
   // and keeps *that* entry's `clientMutationId`, so only ids that reached the

@@ -224,6 +224,7 @@ export const openLocalStore = async (
             queued.result[queued.result.length - 1],
             write,
             now,
+            current,
           )
           if (folded !== undefined) {
             outbox.put(folded)

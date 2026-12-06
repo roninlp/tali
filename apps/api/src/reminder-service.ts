@@ -590,6 +590,7 @@ export class ReminderService extends Context.Service<ReminderService>()(
           if (Option.isSome(replayed)) return replayed.value
 
           return yield* casUpdate({
+            baseVersion: input.baseVersion,
             read: readReminder(viewer, input.id, false),
             plan: current =>
               Effect.gen(function* () {

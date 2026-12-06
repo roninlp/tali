@@ -117,6 +117,55 @@ describe('local store', () => {
     store.close()
   })
 
+  it('records the pre-edit value of each patched field as the base', async () => {
+    const store = await open(freshUser())
+    const id = uuidV7()
+
+    // A create has no row to be based on.
+    await writeName(store, id, 'اول')
+    expect((await store.pending())[0]!.base).toBeUndefined()
+    const [created] = await store.pending()
+    await store.markSent([created!.clientMutationId])
+    await store.ack([created!.clientMutationId], [serverRow(id, 1, 'اول')])
+
+    // An edit of a synced row records what the row said before it; a field
+    // the row lacks is based on `null`.
+    await writeName(store, id, 'دوم')
+    expect((await store.pending())[0]!.base).toEqual({ name: 'اول' })
+
+    // Folding keeps the earliest base of a field and adds newly touched ones.
+    await writeName(store, id, 'سوم')
+    await store.writeLocal({
+      entityType: 'listItem',
+      entityId: id,
+      op: 'upsert',
+      patch: { done: true },
+    })
+    const pending = await store.pending()
+    expect(pending).toHaveLength(1)
+    expect(pending[0]).toMatchObject({
+      patch: { name: 'سوم', done: true },
+      base: { name: 'اول', done: null },
+    })
+    store.close()
+  })
+
+  it('keeps an entry without a base base-less when a later edit folds in', async () => {
+    const store = await open(freshUser())
+    const id = uuidV7()
+    await writeName(store, id, 'اول')
+    await store.writeLocal({
+      entityType: 'listItem',
+      entityId: id,
+      op: 'upsert',
+      patch: { done: true },
+    })
+    const pending = await store.pending()
+    expect(pending).toHaveLength(1)
+    expect(pending[0]!.base).toBeUndefined()
+    store.close()
+  })
+
   it('keeps the chain serial once an entry has been sent', async () => {
     const store = await open(freshUser())
     const id = uuidV7()

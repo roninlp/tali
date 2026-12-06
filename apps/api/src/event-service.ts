@@ -451,6 +451,7 @@ export class EventService extends Context.Service<EventService>()(
           if (Option.isSome(replayed)) return replayed.value
 
           return yield* casUpdate({
+            baseVersion: input.baseVersion,
             read: readEvent(viewer, input.id, false),
             plan: current =>
               Effect.gen(function* () {

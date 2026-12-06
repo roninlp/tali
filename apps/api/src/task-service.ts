@@ -808,6 +808,7 @@ export class TaskService extends Context.Service<TaskService>()('TaskService', {
         if (Option.isSome(replayed)) return replayed.value
 
         return yield* casUpdate({
+          baseVersion: input.baseVersion,
           read: loadTask(viewer, input.id),
           plan: current =>
             Effect.gen(function* () {

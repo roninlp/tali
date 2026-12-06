@@ -186,6 +186,48 @@ describe('Task RPC round-trip', () => {
     expect(missingSession._tag).toBe('Unauthorized')
   })
 
+  it('refuses an update whose baseVersion is behind the stored row', async () => {
+    const h = await makeHarness()
+    const id = uuidV7() as TaskId
+
+    const result = await h.withClient(TOKEN_A, client =>
+      Effect.gen(function* () {
+        yield* client.CreateTask({
+          id,
+          clientMutationId: 'base-c',
+          title: 'یک',
+        })
+        // Another writer moves the row to version 2.
+        yield* client.UpdateTask({
+          id,
+          clientMutationId: 'base-other',
+          patch: { priority: 'high' },
+        })
+        const stale = yield* client
+          .UpdateTask({
+            id,
+            clientMutationId: 'base-stale',
+            baseVersion: 1,
+            patch: { title: 'کهنه' },
+          })
+          .pipe(Effect.flip)
+        const current = yield* client.UpdateTask({
+          id,
+          clientMutationId: 'base-current',
+          baseVersion: 2,
+          patch: { title: 'تازه' },
+        })
+        return { stale, current }
+      }),
+    )
+    expect(result.stale._tag).toBe('TaskConflict')
+    expect(result.current).toMatchObject({
+      title: 'تازه',
+      priority: 'high',
+      version: 3,
+    })
+  })
+
   it('replays the same mutation id without a second write', async () => {
     const h = await makeHarness()
     const id = uuidV7() as TaskId

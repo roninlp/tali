@@ -454,6 +454,7 @@ export class ListService extends Context.Service<ListService>()('ListService', {
         if (Option.isSome(replayed)) return replayed.value
 
         return yield* casUpdate({
+          baseVersion: input.baseVersion,
           read: loadList(viewer, input.id),
           plan: current =>
             Effect.gen(function* () {
@@ -726,6 +727,7 @@ export class ListService extends Context.Service<ListService>()('ListService', {
         if (Option.isSome(replayed)) return replayed.value
 
         return yield* casUpdate({
+          baseVersion: input.baseVersion,
           read: loadItem(viewer, input.id),
           plan: current =>
             Effect.gen(function* () {

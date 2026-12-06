@@ -430,6 +430,7 @@ export class NoteService extends Context.Service<NoteService>()('NoteService', {
       readonly viewer: NoteViewer
       readonly id: NoteId
       readonly includeTrashed: boolean
+      readonly baseVersion?: number | undefined
       readonly plan: (
         current: Note,
       ) => Effect.Effect<Note | null, NoteServiceError>
@@ -440,6 +441,7 @@ export class NoteService extends Context.Service<NoteService>()('NoteService', {
     }): Effect.Effect<Note, NoteServiceError> =>
       casUpdate<Note, NoteServiceError | typeof NOTE_CAS_EXHAUSTED>({
         read: readNote(input.viewer, input.id, input.includeTrashed),
+        baseVersion: input.baseVersion,
         plan: input.plan,
         write: input.write,
         conflict: () => NOTE_CAS_EXHAUSTED,
@@ -479,6 +481,7 @@ export class NoteService extends Context.Service<NoteService>()('NoteService', {
           viewer,
           id: input.id,
           includeTrashed: false,
+          baseVersion: input.baseVersion,
           plan: current =>
             Effect.gen(function* () {
               const next = yield* patchNote(viewer, current, input.patch, now)

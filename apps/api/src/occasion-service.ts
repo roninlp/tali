@@ -487,6 +487,7 @@ export class OccasionService extends Context.Service<OccasionService>()(
           }
 
           return yield* casUpdate({
+            baseVersion: input.baseVersion,
             read: readOccasion(viewer, input.id, false),
             plan: current =>
               Effect.gen(function* () {
