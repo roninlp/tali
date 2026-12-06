@@ -1,10 +1,10 @@
 # Tali — Offline-first Sync Protocol (Draft)
 
-> **Status:** PROTOTYPE — decision-ready draft for the owner + developer to settle live. Not a final contract.
+> **Status:** Living spec — the code cites it as the reference for the `/sync/*` protocol (push, pull, bootstrap, conflicts). Parts still read as the original draft (its decision points (DP-n) and recommendations); where it and the code disagree, the code is authoritative and the gap is a doc bug. Status reviewed 2026-12-07.
 > **Ticket:** [#8](https://github.com/roninlp/tali/issues/8) (HITL grilling — this doc prepares the decisions, it does not close them).
 > **Builds on:** [#7](https://github.com/roninlp/tali/issues/7) `docs/domain-model-draft.md` (settled domain model) and the settled transport/DB decisions on the [map #1](https://github.com/roninlp/tali/issues/1).
 > **Source authority:** `docs/must-have-feature-map.html` §7 (data & sync contracts), CC-02 ("Offline-first sync"), CC-03 ("Soft delete, undo, and trash"); `docs/research/effect-drizzle-d1.md` (D1 atomicity via `batch()`, no transactions); `docs/research/effect-rpc-solidstart.md` (sync = plain HTTP, not RPC).
-> **Effect version:** v4.0.5 (vendored at `repos/effect`). Wire shapes are `@effect/schema` (`Schema.*`) codecs shared by `web` and `api` via `packages/domain`.
+> **Effect version:** 4.2 (pnpm catalog; vendored at `repos/effect`; the draft was written against v4.0.5). Wire shapes are `@effect/schema` (`Schema.*`) codecs shared by `web` and `api` via `packages/domain`.
 
 ---
 

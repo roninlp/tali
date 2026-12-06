@@ -3,6 +3,7 @@ import { Context, Effect, Layer, Option } from 'effect'
 import type { Email, LoginKey } from '@tali/domain'
 
 import { authApi, type AuthFailure } from '../lib/auth-api'
+import { clearCachedPreferences } from '../lib/preferences-cache'
 import {
   cacheSession,
   clearCachedSession,
@@ -96,12 +97,19 @@ export class SessionStore extends Context.Service<
             ),
 
         signOut: pushEndpoint =>
-          authApi
-            .logout(Option.getOrUndefined(pushEndpoint))
-            .pipe(
-              Effect.ignoreCause,
-              Effect.andThen(Effect.sync(() => clearCachedSession())),
+          authApi.logout(Option.getOrUndefined(pushEndpoint)).pipe(
+            Effect.ignoreCause,
+            // Drop this user's cached display preferences with the profile,
+            // so a shared device keeps nothing of theirs after sign-out.
+            Effect.andThen(
+              Effect.sync(() => {
+                Option.map(readCachedSession(), session =>
+                  clearCachedPreferences(session.user.id),
+                )
+                clearCachedSession()
+              }),
             ),
+          ),
       }
     },
   )

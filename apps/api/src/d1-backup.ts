@@ -6,6 +6,7 @@ import {
   makeBackupManifest,
   planBackupRetention,
 } from '@tali/domain/backup'
+import { sha256Hex } from './bytes.js'
 import { dumpDatabase } from './d1-dump.js'
 
 /**
@@ -57,13 +58,6 @@ export const backupRetentionDays = (env: BackupEnv): number => {
 
 /** No query/result renaming: the dump must preserve physical column names. */
 export const dumpLayer = (db: D1Database) => D1Client.layer({ db })
-
-export const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
-  const digest = await crypto.subtle.digest('SHA-256', bytes)
-  return [...new Uint8Array(digest)]
-    .map(byte => byte.toString(16).padStart(2, '0'))
-    .join('')
-}
 
 /** R2 accepts at most 1000 keys in one `delete` call. */
 export const R2_DELETE_BATCH = 1000
@@ -120,7 +114,7 @@ export const runD1Backup = async (
     createdAt: now,
     database,
     bytes: bytes.byteLength,
-    sha256: await sha256Hex(bytes),
+    sha256: await Effect.runPromise(sha256Hex(bytes)),
     tables: dump.tables,
     retentionDays,
   })

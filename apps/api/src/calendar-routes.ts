@@ -13,6 +13,7 @@ import {
   fail,
   noHouseholdFailure,
   requestUrl,
+  unauthorizedFailure,
 } from './http-envelope.js'
 import { principalResolver, requireHousehold } from './principal.js'
 
@@ -87,7 +88,7 @@ export const CalendarRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
             NoHousehold: noHouseholdFailure,
           },
           () => fail(500, 'InternalError', 'Unexpected server error', true),
@@ -128,7 +129,7 @@ export const CalendarRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
             NoHousehold: noHouseholdFailure,
           },
           () => fail(500, 'InternalError', 'Unexpected server error', true),

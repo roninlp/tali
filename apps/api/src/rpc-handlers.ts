@@ -1,4 +1,5 @@
 import { Effect } from 'effect'
+import { Cookies } from 'effect/http'
 import type { Headers } from 'effect/http/Headers'
 import type { Rpc } from 'effect/rpc'
 import { ApiRpcs } from '@tali/rpc'
@@ -42,15 +43,6 @@ import { TaskService, type TaskViewer } from './task-service.js'
  * buckets are computed in the user's wall clock.
  */
 
-const cookieToken = (cookie: string | undefined): string | undefined => {
-  if (cookie === undefined) return undefined
-  for (const part of cookie.split(';')) {
-    const [name, ...rest] = part.trim().split('=')
-    if (name === SESSION_COOKIE) return rest.join('=')
-  }
-  return undefined
-}
-
 /**
  * The edge always resolves `weekStart` from the stored preferences, so it can
  * promise what the service-level `TaskViewer` leaves optional.
@@ -89,7 +81,10 @@ export const viewerFromHeaders = (
   client: Rpc.ServerClient,
   headers: Headers,
 ): Effect.Effect<RpcViewer, Unauthorized | NoHousehold, AuthService> => {
-  const token = cookieToken(headers['cookie'])
+  // The parser behind `request.cookies` on the plain-HTTP routes.
+  const token: string | undefined = Cookies.parseHeader(
+    headers['cookie'] ?? '',
+  )[SESSION_COOKIE]
   if (token === undefined) {
     return Effect.fail(new Unauthorized())
   }

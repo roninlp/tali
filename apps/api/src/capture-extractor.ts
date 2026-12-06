@@ -29,6 +29,7 @@ import {
   formatJalaliDate,
 } from '@tali/domain'
 import type { UserId, WeekStart } from '@tali/domain'
+import { sha256Hex } from './bytes.js'
 import { makeDraftTools } from './capture-tools.js'
 
 /**
@@ -193,25 +194,8 @@ export const captureSystemPrompt = (input: ExtractInput): string => {
 
 // ── Live layer ────────────────────────────────────────────────────────────
 
-const sessionIdFor = (
-  userId: string,
-): Effect.Effect<string, ModelUnavailable> =>
-  Effect.tryPromise({
-    try: async () => {
-      const bytes = new TextEncoder().encode(userId)
-      const digest = await crypto.subtle.digest('SHA-256', bytes)
-      const hex = Array.from(new Uint8Array(digest), byte =>
-        byte.toString(16).padStart(2, '0'),
-      ).join('')
-      return `ses_${hex.slice(0, 32)}`
-    },
-    catch: error =>
-      new ModelUnavailable({
-        message: `could not derive the OpenCode session id: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      }),
-  })
+const sessionIdFor = (userId: string): Effect.Effect<string> =>
+  sha256Hex(userId).pipe(Effect.map(hex => `ses_${hex.slice(0, 32)}`))
 
 /**
  * The gateway needs the session header on every request, and it rejects a

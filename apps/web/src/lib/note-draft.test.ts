@@ -8,8 +8,7 @@ import {
 } from './note-draft'
 
 /**
- * Ported from `apps/web/src/lib/notes/notes.test.ts` and `saver.test.ts`:
- * draft parsing and reconciliation. A draft never clobbers newer server text,
+ * Draft parsing and reconciliation. A draft never clobbers newer server text,
  * but a queued local edit or our own ack keeps the user's typing.
  */
 

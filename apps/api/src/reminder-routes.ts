@@ -11,6 +11,7 @@ import {
   json,
   noHouseholdFailure,
   requestUrl,
+  unauthorizedFailure,
   unexpectedFailure,
 } from './http-envelope.js'
 import {
@@ -85,7 +86,7 @@ export const ReminderRoutes = HttpRouter.use(router =>
         fail(400, 'BadRequest', 'Reminder response is not valid'),
       ReminderConflict: () =>
         fail(409, 'Conflict', 'Reminder changed concurrently', true),
-      Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+      Unauthorized: unauthorizedFailure,
       NoHousehold: noHouseholdFailure,
     }
 

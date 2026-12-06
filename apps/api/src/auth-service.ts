@@ -243,8 +243,9 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
     /**
      * Resolve the cookie's session and principal in one joined read (session,
      * user, membership, stored preferences). Reads are free; a renewal is a
-     * write, so only the cookie-bearing `/auth/me` route asks for one, and only
-     * once the remaining lifetime is below `SESSION_RENEW_THRESHOLD_MS`.
+     * write, so only the auth routes that can re-stamp the cookie ask for one
+     * (`meWithRenewal`), and only once the remaining lifetime is below
+     * `SESSION_RENEW_THRESHOLD_MS`.
      */
     const resolveSession =
       (renew: boolean) =>
@@ -319,9 +320,11 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
 
     /**
      * Resolve the principal and slide the session when it is close to expiry.
-     * Only `GET /auth/me` uses this: it can re-stamp the cookie in the same
-     * response, so the browser and the row keep expiring together. Extending
-     * the row without the cookie would strand the browser on a dead session.
+     * Only the auth routes that re-stamp the cookie in the same response use
+     * this (`GET /auth/me`, `POST /auth/change-password`, `POST /household`,
+     * `POST /household/join`), so the browser and the row keep expiring
+     * together. Extending the row without the cookie would strand the browser
+     * on a dead session.
      */
     const meWithRenewal = resolveSession(true)
 

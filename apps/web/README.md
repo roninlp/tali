@@ -34,9 +34,10 @@ Other scripts:
 pnpm --filter @tali/web typecheck
 pnpm --filter @tali/web test
 pnpm --filter @tali/web build
-pnpm --filter @tali/web lint
-pnpm --filter @tali/web format
 ```
+
+Lint and format run workspace-wide from the root: `pnpm lint`, `pnpm format`
+(or `vp check` for both).
 
 ## AI-assisted development
 
@@ -62,8 +63,14 @@ src/app/pages/         Today, Tasks, Lists, Notes, Habits, Calendar, Reminders,
 src/app/ui/            Kit primitives (button, field, picker, confirm), icons,
                        page chrome
 src/lib/               Framework-free HTTP/RPC clients, write helpers, push
+src/sync/              IndexedDB mirror connection helpers (open/close/describe)
+src/ui/                Framework-free Stream helpers (the screen clock)
 src/mirror.ts          Mirror row projection shared by every local-first screen
-src/page/*-model.ts    Pure screen projections
+src/*-model.ts         Pure models outside a single page (habits, lists,
+                       preferences); session.ts and household-summary.ts are
+                       the Model shapes of the session and household
+src/page/              Pure screen projections (*-model.ts) and the /tasks
+                       view cache
 src/styles.css         Tailwind v4 theme tokens and shared primitives
 worker.ts              Deployed Worker: serves the assets and proxies /api/*
 ```

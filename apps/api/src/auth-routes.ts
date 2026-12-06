@@ -17,6 +17,7 @@ import {
   json,
   requestUrl,
   SESSION_COOKIE,
+  unauthorizedFailure,
   unexpectedFailure,
 } from './http-envelope'
 
@@ -193,7 +194,7 @@ export const AuthRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
             InvalidCredentials: () =>
               fail(401, 'InvalidCredentials', 'Current login key is incorrect'),
             RateLimited: rateLimited('Too many attempts'),
@@ -255,7 +256,7 @@ export const AuthRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
           },
           unexpectedFailure('Malformed request body'),
         ),
@@ -277,7 +278,7 @@ export const AuthRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
             AlreadyInHousehold: () =>
               fail(
                 409,
@@ -305,7 +306,7 @@ export const AuthRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
             AlreadyInHousehold: () =>
               fail(
                 409,

@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { Effect } from 'effect'
 import { describe, expect, it } from 'vite-plus/test'
 import {
   BACKUP_PREFIX,
@@ -9,7 +10,8 @@ import {
   parseBackupManifest,
   planBackupRetention,
 } from '@tali/domain/backup'
-import { runD1Backup, sha256Hex } from '../src/d1-backup.js'
+import { sha256Hex } from '../src/bytes.js'
+import { runD1Backup } from '../src/d1-backup.js'
 import { renderSqlDump } from '../src/d1-dump.js'
 import { FakeD1 } from './fake-d1.js'
 import { FakeR2 } from './fake-r2.js'
@@ -211,7 +213,7 @@ describe('nightly backup runner', () => {
       expect(manifest?.tables.find(table => table.name === 'notes')?.rows).toBe(
         1,
       )
-      expect(manifest?.sha256).toBe(await sha256Hex(bytes))
+      expect(manifest?.sha256).toBe(await Effect.runPromise(sha256Hex(bytes)))
       expect(manifest?.bytes).toBe(bytes.byteLength)
     }
 

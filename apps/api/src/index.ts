@@ -1,8 +1,7 @@
-import { Layer, String as Str } from 'effect'
+import { Layer } from 'effect'
 import { HttpRouter } from 'effect/http'
-import { D1Client } from '@effect/sql-d1'
 import { CRON } from '@tali/config'
-import { makeAppLayer } from './http-layer.js'
+import { d1Layer, makeAppLayer } from './http-layer.js'
 import { makeCloudflareTracer } from './cloudflare-tracer.js'
 import { captureConfigOf } from './capture-extractor.js'
 import { runD1Backup } from './d1-backup.js'
@@ -158,15 +157,7 @@ export default {
       capture: captureConfigOf(env),
       registrationLimit: registrationLimitOf(env.REGISTRATION_MAX_PER_HOUR),
       tracer,
-    }).pipe(
-      Layer.provide(
-        D1Client.layer({
-          db: env.DB,
-          transformQueryNames: Str.camelToSnake,
-          transformResultNames: Str.snakeToCamel,
-        }),
-      ),
-    )
+    }).pipe(Layer.provide(d1Layer(env.DB)))
     const { handler, dispose } = HttpRouter.toWebHandler(app, {
       disableLogger: true,
     })

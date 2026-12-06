@@ -1,5 +1,4 @@
 import { Data, Effect, Layer, Result } from 'effect'
-import { D1Client } from '@effect/sql-d1'
 import { CAPTURE_RETENTION_MS } from '@tali/domain'
 import {
   CaptureRepo,
@@ -11,6 +10,7 @@ import {
   TrashPurgeRepo,
   TrashPurgeRepoLive,
 } from '@tali/sql'
+import { d1Layer } from './http-layer.js'
 import {
   LOGIN_ATTEMPTS_RETENTION_MS,
   LoginRateLimiter,
@@ -43,7 +43,7 @@ export const purgeLayer = (db: D1Database) =>
     CaptureRepoLive,
     SessionRepoLive,
     LoginRateLimiterLive,
-  ).pipe(Layer.provide(D1Client.layer({ db })))
+  ).pipe(Layer.provide(d1Layer(db)))
 
 /** One or more independent nightly steps failed; every step still ran. */
 export class TrashPurgeStepsFailed extends Data.TaggedError(

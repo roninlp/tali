@@ -39,9 +39,7 @@ import {
 export { boundsFor, dueLabel, shiftLocalDate, validTimeZone }
 
 /**
- * The Today dashboard's pure client model, ported from
- * `apps/web/src/lib/today/model.ts` and the formatting half of
- * `apps/web/src/routes/today.tsx`.
+ * The Today dashboard's pure client model and its formatting.
  *
  * Two inputs feed one view:
  *

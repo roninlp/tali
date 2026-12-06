@@ -33,8 +33,7 @@ import {
 import { EventRow } from './event-writes'
 
 /**
- * The calendar's client event adapter and edit-scope seam, ported from
- * `apps/web/src/lib/events/model.test.ts` and `.../scope.test.ts`.
+ * The calendar's client event adapter and edit-scope seam.
  */
 
 const NOW = '2026-10-30T09:30:00.000Z'

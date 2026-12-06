@@ -38,8 +38,7 @@ import {
 import { habitEntryRowsFromMirror, habitRowsFromMirror } from './mirror'
 
 /**
- * Ticket #66 at the client seam, ported from
- * `apps/web/src/lib/habits/model.test.ts`: habits are created and tapped
+ * Ticket #66 at the client seam: habits are created and tapped
  * locally first, the streak badge recomputes from the mirror (so it moves
  * before any sync and with the network down), the rate distinguishes "null"
  * from "0%", and the heatmap paints the same raw statuses the streak consumes.

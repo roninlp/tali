@@ -1,6 +1,7 @@
-import { Layer, Tracer } from 'effect'
+import { Layer, String as Str, Tracer } from 'effect'
 import { HttpMiddleware, HttpRouter, HttpServerResponse } from 'effect/http'
 import { RpcServer, RpcSerialization } from 'effect/rpc'
+import { D1Client } from '@effect/sql-d1'
 import { ApiRpcs } from '@tali/rpc'
 import {
   EventRepoLive,
@@ -146,10 +147,21 @@ const serverSpanName = (request: {
 }
 
 /**
+ * The one D1 `SqlClient` configuration for the fetch handler and the crons:
+ * camelCase in code, snake_case in the schema.
+ */
+export const d1Layer = (db: D1Database) =>
+  D1Client.layer({
+    db,
+    transformQueryNames: Str.camelToSnake,
+    transformResultNames: Str.snakeToCamel,
+  })
+
+/**
  * The full HTTP application layer: RPC + plain-HTTP sync + health.
  *
  * Requires `HttpRouter` (provided by `HttpRouter.toWebHandler`/`serve`) and
- * `SqlClient` (provided by `D1Client.layer({ db })`).
+ * `SqlClient` (provided by {@link d1Layer}).
  *
  * Dev routes are *conditionally registered* rather than guarded at runtime, so
  * a deployed Worker has no `/dev/reminders/sweep` route at all.

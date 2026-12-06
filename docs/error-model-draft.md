@@ -1,9 +1,9 @@
 # Tali — Error Model & Typed Error Hierarchy (Draft)
 
-> **Status:** PROTOTYPE — concrete draft for the owner + developer to react to. Not a final contract.
+> **Status:** Living spec — the code cites it as the reference for the error envelope and the typed error families. Parts still read as the original draft (its decision points (DP-n) and recommendations); where it and the code disagree, the code is authoritative and the gap is a doc bug. Status reviewed 2026-12-07.
 > **Ticket:** [#10](https://github.com/roninlp/tali/issues/10) (HITL prototype)
 > **Builds on:** [#7](https://github.com/roninlp/tali/issues/7) `docs/domain-model-draft.md` (settled domain model), [#8](https://github.com/roninlp/tali/issues/8) `docs/sync-protocol-draft.md` (settled sync protocol), and the settled transport decisions on the [map #1](https://github.com/roninlp/tali/issues/1).
-> **Source authority:** the scaffold (`packages/domain`, `packages/rpc`, `apps/api`) and the vendored Effect v4.0.5 at `repos/effect` — specifically `Data.ts` (`Data.TaggedError`), `sql/SqlError.ts` (the canonical `Schema.TaggedError` taxonomy + `isRetryable`), `rpc/Rpc.ts` (the `error` schema on `Rpc.make`), `rpc/RpcClientError.ts` (transport failures), and `http-api/HttpApiError.ts` (the `httpApiStatus` → HTTP status mapping).
+> **Source authority:** the scaffold (`packages/domain`, `packages/rpc`, `apps/api`) and Effect 4.2 (pnpm catalog; vendored at `repos/effect`, written against v4.0.5) — specifically `Data.ts` (`Data.TaggedError`), `sql/SqlError.ts` (the canonical `Schema.TaggedError` taxonomy + `isRetryable`), `rpc/Rpc.ts` (the `error` schema on `Rpc.make`), `rpc/RpcClientError.ts` (transport failures), and `http-api/HttpApiError.ts` (the `httpApiStatus` → HTTP status mapping).
 
 ---
 

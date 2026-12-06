@@ -14,7 +14,7 @@ import { Session } from '../session'
 import { type HttpResult, requestJson } from './http'
 
 /**
- * The plain-HTTP auth client, ported from `apps/web/src/lib/auth-api.ts`.
+ * The plain-HTTP auth client.
  *
  * Auth rides plain HTTP rather than Effect RPC because the session cookie is
  * set and cleared by the raw response. Every call sends `credentials: include`

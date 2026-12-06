@@ -13,8 +13,7 @@ import {
 } from '../lists-model'
 
 /**
- * List/ListItem mirror writes, ported from `apps/web/src/lib/lists/mirror.ts`
- * (ticket #39).
+ * List/ListItem mirror writes (ticket #39).
  *
  * Every helper commits the mirror row and its outbox entry in one
  * `writeLocal` transaction before resolving, so the screen is correct offline

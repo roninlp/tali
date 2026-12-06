@@ -7,6 +7,7 @@ import {
   json,
   noHouseholdFailure,
   requestUrl,
+  unauthorizedFailure,
   unexpectedFailure,
 } from './http-envelope.js'
 import {
@@ -85,7 +86,7 @@ export const SyncRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
             NoHousehold: noHouseholdFailure,
           },
           unexpectedFailure(),
@@ -130,7 +131,7 @@ export const SyncRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
             NoHousehold: noHouseholdFailure,
           },
           unexpectedFailure(),
@@ -156,7 +157,7 @@ export const SyncRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
             NoHousehold: noHouseholdFailure,
             UnsupportedSyncEntity: (error: UnsupportedSyncEntity) =>
               fail(

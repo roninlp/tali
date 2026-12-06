@@ -379,9 +379,6 @@ importers:
       '@tali/sync-client':
         specifier: workspace:*
         version: link:../../packages/sync-client
-      '@tali/telemetry':
-        specifier: workspace:*
-        version: link:../../packages/telemetry
       effect:
         specifier: 'catalog:'
         version: 4.2.0

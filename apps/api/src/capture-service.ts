@@ -34,6 +34,7 @@ import {
   CaptureRateLimiter,
   CaptureRateLimiterLive,
 } from './capture-rate-limiter.js'
+import { sha256Hex } from './bytes.js'
 import { CAPTURE_TIMEOUT_SECONDS, Extractor } from './capture-extractor.js'
 import { EventService, EventServiceLive } from './event-service.js'
 import { HabitService, HabitServiceLive } from './habit-service.js'
@@ -265,16 +266,6 @@ export class CaptureService extends Context.Service<CaptureService>()(
           }))
         }).pipe(Effect.withSpan('capture.dissect'))
 
-      const sha256Hex = async (value: string): Promise<string> => {
-        const digest = await crypto.subtle.digest(
-          'SHA-256',
-          new TextEncoder().encode(value),
-        )
-        return Array.from(new Uint8Array(digest), byte =>
-          byte.toString(16).padStart(2, '0'),
-        ).join('')
-      }
-
       /**
        * `f(captureId, draftIndex, draftHash)` (ADR-0012 §5). A retry of the
        * same reviewed draft produces the same key, so the create service's
@@ -285,10 +276,11 @@ export class CaptureService extends Context.Service<CaptureService>()(
         draftIndex: number,
         draft: CaptureDraft,
       ): Effect.Effect<string> =>
-        Effect.promise(async () => {
-          const hash = await sha256Hex(JSON.stringify(draft))
-          return `capture:${captureId}:${draftIndex}:${hash.slice(0, 32)}`
-        })
+        sha256Hex(JSON.stringify(draft)).pipe(
+          Effect.map(
+            hash => `capture:${captureId}:${draftIndex}:${hash.slice(0, 32)}`,
+          ),
+        )
 
       const createdRow = (
         row: {

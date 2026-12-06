@@ -74,8 +74,7 @@ const asPeopleItems = Schema.decodeUnknownOption(
 )
 
 /**
- * The calendar's event lane, ported from `apps/web/src/lib/events/model.ts`
- * and `apps/web/src/lib/events/scope.ts`.
+ * The calendar's event lane.
  *
  * The mirror row is projected into the structural shape the shared
  * `eventOccurrences` builder consumes, so the offline grid cannot disagree

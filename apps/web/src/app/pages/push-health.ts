@@ -12,7 +12,7 @@ import { PushDiagnosticsRows } from '../ui/push-diagnostics'
 export { PushDiagnosticsRows } from '../ui/push-diagnostics'
 
 /**
- * The device's notification health, ported from `src/push.ts`.
+ * The device's notification health.
  *
  * The panel is the same one `/settings` embeds: the VAPID key, the browser and
  * secure-context gates, the permission, this device's subscription and the

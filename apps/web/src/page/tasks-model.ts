@@ -23,7 +23,7 @@ import { dateTimeFormat } from '../lib/date-format'
 import type { ProjectRow, TagRow, TaskRow } from '../mirror'
 
 /**
- * The `/tasks` client model, ported from `apps/web/src/lib/tasks/model.ts`.
+ * The `/tasks` client model.
  *
  * Everything the board renders is derived from the IndexedDB mirror, and every
  * write goes through the store first: the mirror row and the outbox entry

@@ -1,7 +1,7 @@
 import { Option, Schema } from 'effect'
 
 /**
- * Crash-safe note drafts, ported from `apps/web/src/lib/notes/draft.ts`.
+ * Crash-safe note drafts.
  *
  * The draft lives in the local store's `drafts` object store, so it survives a
  * reload or a sudden close even when the debounced mirror write never ran. It

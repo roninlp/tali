@@ -2,7 +2,11 @@ import { Effect } from 'effect'
 import { HttpRouter, HttpServerRequest } from 'effect/http'
 import { PreferencesPatch } from '@tali/domain'
 import { AuthService } from './auth-service.js'
-import { fail, json, unexpectedFailure } from './http-envelope.js'
+import {
+  json,
+  unauthorizedFailure,
+  unexpectedFailure,
+} from './http-envelope.js'
 import {
   principalResolver,
   profileDefaults,
@@ -39,7 +43,7 @@ export const PreferencesRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
           },
           unexpectedFailure('Malformed preferences'),
         ),
@@ -64,7 +68,7 @@ export const PreferencesRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
           },
           unexpectedFailure('Malformed preferences'),
         ),

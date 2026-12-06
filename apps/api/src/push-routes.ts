@@ -7,7 +7,12 @@ import {
 } from '@tali/domain'
 import { PushSubscriptionRepo } from '@tali/sql'
 import { AuthService } from './auth-service.js'
-import { fail, json, unexpectedFailure } from './http-envelope.js'
+import {
+  fail,
+  json,
+  unauthorizedFailure,
+  unexpectedFailure,
+} from './http-envelope.js'
 import { sessionResolver } from './principal.js'
 import { PushConfig } from '@tali/push'
 
@@ -93,7 +98,7 @@ export const PushRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
           },
           unexpectedFailure('Malformed push subscription'),
         ),

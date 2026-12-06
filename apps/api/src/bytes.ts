@@ -29,8 +29,10 @@ const encoder = new TextEncoder()
 export const randomToken = (bytes: number): string =>
   toHex(crypto.getRandomValues(new Uint8Array(bytes)))
 
-export const sha256Hex = (value: string): Effect.Effect<string> =>
+/** Lowercase hex SHA-256 of a string (UTF-8) or of raw bytes. */
+export const sha256Hex = (value: string | Uint8Array): Effect.Effect<string> =>
   Effect.promise(async () => {
-    const digest = await crypto.subtle.digest('SHA-256', encoder.encode(value))
+    const bytes = typeof value === 'string' ? encoder.encode(value) : value
+    const digest = await crypto.subtle.digest('SHA-256', bytes)
     return toHex(new Uint8Array(digest))
   })
