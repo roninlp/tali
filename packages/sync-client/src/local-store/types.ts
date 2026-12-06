@@ -169,7 +169,9 @@ export interface LocalStore {
 
   /**
    * Apply server-authoritative rows. Rows with a pending local mutation are
-   * left alone, so a refresh never clobbers unsent local intent.
+   * left alone, so a refresh never clobbers unsent local intent, and a row
+   * older than the mirror's (a lower `version`) is skipped, so a stale pull
+   * page never rolls back a newer acked row.
    */
   mergeServer: (rows: ReadonlyArray<ServerRow>) => Promise<number>
 
@@ -182,6 +184,11 @@ export interface LocalStore {
    * mirror row keeps a durable marker. `resolved` clears a marker when a later
    * result for the entity landed without carrying an authoritative row.
    *
+   * The server version each row (or `resolved` ref with a `version`) carries
+   * becomes the `baseVersion` of that entity's still-queued, unsent entries in
+   * the same transaction, so the next link chains off the acked write even
+   * when a later push pass sends it.
+   *
    * It deliberately does **not** touch the pull cursor: a push's highest `seq`
    * is not contiguous with what this device has pulled, so moving the cursor to
    * it would skip a remote change committed between the pull and the push. The
@@ -191,7 +198,7 @@ export interface LocalStore {
     clientMutationIds: ReadonlyArray<string>,
     rows?: ReadonlyArray<ServerRow>,
     failures?: ReadonlyArray<SyncFailure & EntityRef>,
-    resolved?: ReadonlyArray<EntityRef>,
+    resolved?: ReadonlyArray<EntityRef & { readonly version?: number }>,
   ) => Promise<void>
 
   /**
@@ -211,6 +218,9 @@ export interface LocalStore {
    * a row is no longer visible to this user (a visibility flip, or a hard
    * purge), which is "remove from mirror", not a soft delete
    * (`docs/sync-protocol-draft.md` §3.1/DP-9).
+   *
+   * A row with queued outbox entries is kept: dropping it would lose unsynced
+   * work, and a refused push needs the row to carry its failure marker.
    */
   removeFromMirror: (
     entityType: SyncEntityType,
@@ -219,7 +229,8 @@ export interface LocalStore {
 
   /**
    * Empty the mirror without touching the outbox, cursor or drafts. Used by
-   * the sync engine when a stale cursor forces a re-bootstrap.
+   * the sync engine when a stale cursor forces a re-bootstrap. Rows with
+   * queued outbox entries are kept, as in `removeFromMirror`.
    */
   clearMirror: () => Promise<void>
 

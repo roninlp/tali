@@ -126,7 +126,37 @@ const readSnapshot = (
 type Running = Readonly<{
   userId: string
   store: LocalStore
+  /** Tells this user's other tabs that the shared mirror changed. */
+  channel: BroadcastChannel | undefined
 }>
+
+/**
+ * Run one pass under the user's Web Lock, so two tabs (or a pass the timeout
+ * abandoned, which keeps running) never drain the same outbox at once.
+ * `ifAvailable` skips the pass while another holds the lock instead of
+ * queueing behind it, so an abandoned pass can never wedge the cadence.
+ * Without the Locks API the pass runs unguarded.
+ */
+export type PassLocks = Pick<LockManager, 'request'>
+
+export const withPassLock = <A>(
+  locks: PassLocks | undefined,
+  name: string,
+  run: () => Promise<A>,
+): Promise<A | undefined> =>
+  locks === undefined
+    ? run()
+    : locks.request(name, { ifAvailable: true }, lock =>
+        lock === null ? undefined : run(),
+      )
+
+const passLocks = (): PassLocks | undefined =>
+  typeof navigator === 'undefined' ? undefined : navigator.locks
+
+const openChannel = (userId: string): BroadcastChannel | undefined =>
+  typeof BroadcastChannel === 'undefined'
+    ? undefined
+    : new BroadcastChannel(`tali-sync:${userId}`)
 
 const canRunPass = (snapshot: SyncSnapshot): boolean =>
   snapshot.status === 'ready' &&
@@ -225,8 +255,22 @@ export class Sync extends Context.Service<
       const connectivity = yield* Query.Connectivity
       const visibility = yield* Query.Visibility
 
+      // Another tab wrote to (or synced) this user's mirror.
+      const remoteChanges = yield* Queue.sliding<void>(1)
       const current = SubscriptionRef.get(ref)
       const wake = Queue.offer(triggers, undefined).pipe(Effect.asVoid)
+
+      // A `stop` racing a pass or write may have closed the channel already.
+      const announce = (channel: BroadcastChannel | undefined) =>
+        Effect.try({
+          try: () => channel?.postMessage('changed'),
+          catch: cause => new SyncPassFailure({ cause }),
+        }).pipe(Effect.ignore)
+
+      const closeRunning = (value: Running) =>
+        Effect.sync(() => value.channel?.close()).pipe(
+          Effect.andThen(closeStore(value.store).pipe(Effect.ignore)),
+        )
 
       const refreshNow = Effect.gen(function* () {
         const maybeRunning = yield* Ref.get(running)
@@ -251,7 +295,7 @@ export class Sync extends Context.Service<
 
         if (Option.isNone(maybeRunning)) return
 
-        const { store } = maybeRunning.value
+        const { store, userId, channel } = maybeRunning.value
         yield* SubscriptionRef.update(ref, value => ({
           ...value,
           isSyncing: true,
@@ -261,7 +305,10 @@ export class Sync extends Context.Service<
         // backs off instead of leaving `isSyncing` stuck forever.
         const result = yield* Effect.result(
           Effect.tryPromise({
-            try: () => engine.sync(store),
+            try: () =>
+              withPassLock(passLocks(), `tali-sync:${userId}`, () =>
+                engine.sync(store),
+              ),
             catch: cause => new SyncPassFailure({ cause }),
           }).pipe(
             Effect.timeoutOrElse({
@@ -275,6 +322,7 @@ export class Sync extends Context.Service<
         )
 
         const maybeAfter = yield* Effect.result(readSnapshot(store))
+        yield* announce(channel)
 
         const unauthorized =
           Result.isFailure(result) &&
@@ -337,6 +385,11 @@ export class Sync extends Context.Service<
           Effect.ignoreCause,
         ),
       )
+      yield* Effect.forkScoped(
+        Effect.forever(
+          Queue.take(remoteChanges).pipe(Effect.andThen(refreshNow)),
+        ),
+      )
 
       const setOnline = (isOnline: boolean) =>
         SubscriptionRef.update(ref, value => ({ ...value, isOnline })).pipe(
@@ -365,7 +418,7 @@ export class Sync extends Context.Service<
             const existing = yield* Ref.get(running)
 
             if (Option.isSome(existing)) {
-              yield* closeStore(existing.value.store).pipe(Effect.ignore)
+              yield* closeRunning(existing.value)
               yield* Ref.set(running, Option.none())
             }
 
@@ -398,9 +451,17 @@ export class Sync extends Context.Service<
               return
             }
 
+            const channel = openChannel(userId)
+
+            if (channel !== undefined) {
+              channel.onmessage = () => {
+                Queue.offerUnsafe(remoteChanges, undefined)
+              }
+            }
+
             yield* Ref.set(
               running,
-              Option.some({ userId, store: opened.success }),
+              Option.some({ userId, store: opened.success, channel }),
             )
 
             const openedSnapshot = yield* Effect.result(
@@ -421,7 +482,7 @@ export class Sync extends Context.Service<
           const maybeRunning = yield* Ref.getAndSet(running, Option.none())
 
           if (Option.isSome(maybeRunning)) {
-            yield* closeStore(maybeRunning.value.store).pipe(Effect.ignore)
+            yield* closeRunning(maybeRunning.value)
           }
 
           yield* SubscriptionRef.set(ref, initialSnapshot())
@@ -459,6 +520,7 @@ export class Sync extends Context.Service<
             yield* SubscriptionRef.update(ref, value =>
               Result.isSuccess(read) ? { ...value, ...read.success } : value,
             )
+            yield* announce(maybeRunning.value.channel)
             yield* Ref.set(lastActivity, now)
             yield* wake
 

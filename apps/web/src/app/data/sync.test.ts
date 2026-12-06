@@ -1,9 +1,15 @@
-import { Effect, Fiber, Queue, Ref } from 'effect'
+import { Effect, Fiber, Predicate, Queue, Ref } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { assert, it } from '@effect/vitest'
 
-import { type SyncSnapshot, initialSnapshot, runCadence } from './sync'
+import {
+  type SyncSnapshot,
+  initialSnapshot,
+  type PassLocks,
+  runCadence,
+  withPassLock,
+} from './sync'
 
 const IDLE_DELAY_MS = 30_000
 
@@ -47,4 +53,92 @@ it.effect('the wake that makes a pass runnable starts it at once', () =>
 
     yield* Fiber.interrupt(fiber)
   }),
+)
+
+/** The Web Locks call a pass makes, with exclusive named locks. */
+const fakeLocks = (): PassLocks => {
+  const held = new Set<string>()
+
+  const request = async <T>(
+    name: string,
+    optionsOrCallback: LockOptions | LockGrantedCallback<T>,
+    maybeCallback?: LockGrantedCallback<T>,
+  ): Promise<Awaited<T>> => {
+    const isShortForm = Predicate.isFunction(optionsOrCallback)
+    const options = isShortForm ? {} : optionsOrCallback
+
+    const callback = isShortForm ? optionsOrCallback : maybeCallback
+
+    if (callback === undefined) {
+      throw new Error('a lock request needs a callback')
+    }
+
+    if (held.has(name)) {
+      if (options.ifAvailable === true) {
+        return await callback(null)
+      }
+
+      throw new Error('the fake only supports ifAvailable')
+    }
+
+    held.add(name)
+
+    try {
+      return await callback({ name, mode: 'exclusive' })
+    } finally {
+      held.delete(name)
+    }
+  }
+
+  return { request }
+}
+
+it.effect(
+  'a pass never overlaps one still holding the lock, even abandoned',
+  () =>
+    Effect.promise(async () => {
+      const locks = fakeLocks()
+      let release: () => void = () => {}
+      let runs = 0
+
+      // A pass the cadence timed out on keeps running and keeps the lock.
+      const abandoned = withPassLock(locks, 'tali-sync:u1', () => {
+        runs += 1
+
+        return new Promise<string>(resolve => {
+          release = () => resolve('first')
+        })
+      })
+
+      // The next pass (another tab, or this tab after the timeout) skips.
+      const skipped = await withPassLock(locks, 'tali-sync:u1', async () => {
+        runs += 1
+
+        return 'second'
+      })
+
+      assert.strictEqual(skipped, undefined)
+      assert.strictEqual(runs, 1)
+
+      // Another user's lock is independent.
+      assert.strictEqual(
+        await withPassLock(locks, 'tali-sync:u2', async () => 'other'),
+        'other',
+      )
+
+      release()
+      assert.strictEqual(await abandoned, 'first')
+
+      // Once released, the next pass runs.
+      assert.strictEqual(
+        await withPassLock(locks, 'tali-sync:u1', async () => 'third'),
+        'third',
+      )
+
+      // Without the Locks API the pass runs unguarded.
+      assert.strictEqual(
+        await withPassLock(undefined, 'tali-sync:u1', async () => 'plain'),
+        'plain',
+      )
+    }),
 )

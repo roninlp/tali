@@ -191,6 +191,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   SignedIn: { session: Session },
   CompletedHousehold: { householdId: Schema.String },
   CompletedSignOut: {},
+  ExpiredSession: {},
   RequestedSignOut: {},
   ToggledTheme: {},
 })
@@ -223,6 +224,35 @@ export class SignOut extends Command.Service<SignOut>()('auth/SignOut', {
     }),
   )
 }
+
+/**
+ * Forgets the cached profile after the server rejected the cookie. Unlike
+ * `SignOut` there is nothing to tell the server, and the user's local mirror
+ * and outbox stay on the device for the next sign-in.
+ */
+export class ClearSession extends Command.Service<ClearSession>()(
+  'auth/ClearSession',
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const store = yield* SessionStore
+
+      return () => store.clear
+    }),
+  )
+}
+
+/**
+ * The sync engine halts on `Unauthorized`: the cookie expired or was revoked.
+ * The root turns that into a sign-in prompt instead of a silent pill.
+ */
+const sessionExpiry = Stream.unwrap(
+  Effect.map(Sync, sync => sync.changes),
+).pipe(
+  Stream.filter(snapshot => snapshot.isHalted),
+  Stream.take(1),
+  Stream.as(AppMessage.ExpiredSession()),
+)
 
 /** Opens the local mirror for the signed-in user and starts the engine. */
 export class StartSync extends Command.Service<StartSync>()('sync/StartSync', {
@@ -825,6 +855,29 @@ const AppDefinition = Html.component({
         .run(StopSync.make())
         .run(navigate(AppRoute.Login())),
 
+    // Local writes and the outbox stay in this user's IndexedDB mirror;
+    // `StopSync` only closes it, and signing back in as the same user reopens
+    // it and pushes what was queued.
+    ExpiredSession: $ =>
+      $.set({
+        ...$.model,
+        session: Option.none(),
+        isAccountOpen: false,
+        route: AppRoute.Login(),
+      })
+        .run(ClearSession.make(), StopSync.make())
+        .run(navigate(AppRoute.Login()))
+        .run(
+          Notify.make({
+            id: 'session-expired',
+            title: 'نشست شما به پایان رسید',
+            description: Option.some(
+              'دوباره وارد شوید؛ تغییرهای این دستگاه پس از ورود همگام می‌شوند.',
+            ),
+            tone: 'Warning',
+          }),
+        ),
+
     ToggledTheme: $ => {
       const current = resolvedThemeId(
         $.model.themeChoice,
@@ -845,6 +898,8 @@ const AppDefinition = Html.component({
     Router.subscription(AppRoute, model.route, route =>
       AppMessage.ChangedRoute({ route }),
     ),
+    Option.isSome(model.session) &&
+      Subscription.make('app/session-expiry', sessionExpiry),
     // The system scheme can change while the app is open (a phone switching
     // at sunset, or the OS settings), so it is watched, not sampled once.
     HtmlSubscription.onMediaQuery('(prefers-color-scheme: dark)', dark =>
@@ -954,6 +1009,7 @@ export const App = AppDefinition.pipe(
   Component.provide([
     SaveSession.layer,
     SignOut.layer,
+    ClearSession.layer,
     SaveTheme.layer,
     StartSync.layer,
     SetSyncHousehold.layer,

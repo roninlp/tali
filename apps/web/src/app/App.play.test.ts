@@ -1,4 +1,4 @@
-import { Effect, Layer, Option, Stream } from 'effect'
+import { Effect, Layer, Option, Ref, Stream } from 'effect'
 import { Router } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Toaster } from 'effect/ui/kit'
@@ -181,3 +181,54 @@ it.layer(appLayer('/household', Option.some(alice(null))), {
     }),
   )
 })
+
+const haltedSync = (calls: Ref.Ref<ReadonlyArray<string>>) =>
+  Layer.succeed(Sync, {
+    snapshot: Effect.succeed(initialSnapshot()),
+    // The engine met `Unauthorized`: the cookie expired mid-session.
+    changes: Stream.concat(
+      Stream.make(initialSnapshot(), {
+        ...initialSnapshot(),
+        status: 'ready' as const,
+        isHalted: true,
+      }),
+      Stream.never,
+    ),
+    refresh: Effect.void,
+    start: () => Ref.update(calls, all => [...all, 'start']),
+    stop: Ref.update(calls, all => [...all, 'stop']),
+    setHousehold: () => Effect.void,
+    write: () => Effect.die('the play test has no local store'),
+  })
+
+it.effect('sends a user whose session expired mid-sync to the login page', () =>
+  Effect.gen(function* () {
+    const calls = yield* Ref.make<ReadonlyArray<string>>([])
+    const cleared = yield* Ref.make(false)
+
+    const layer = Layer.mergeAll(
+      Router.memory({ routes: AppRoute, url: '/today' }),
+      Layer.succeed(SessionStore, {
+        restore: Effect.succeedSome(alice('h1')),
+        save: () => Effect.void,
+        clear: Ref.set(cleared, true),
+        signIn: () => Effect.succeed({ ok: true as const, value: alice('h1') }),
+        signOut: Effect.die('an expired session is not a sign-out'),
+      }),
+      testCredentials,
+      haltedSync(calls),
+      testPush,
+      Toaster.layer,
+      TestHost.layer(),
+    )
+
+    yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, appProps)
+      yield* play.expect(loginHeading).toExist()
+      assert.strictEqual(yield* currentUrl, '/login')
+      assert.isTrue(yield* Ref.get(cleared))
+      // The mirror is closed, not wiped: the outbox waits for the next sign-in.
+      assert.deepStrictEqual(yield* Ref.get(calls), ['start', 'stop'])
+    }).pipe(Effect.provide(layer))
+  }),
+)

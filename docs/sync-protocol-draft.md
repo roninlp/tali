@@ -108,7 +108,7 @@ The store keeps a local `sent` flag that is set immediately before a push leaves
 }
 ```
 
-- `baseVersion` is the **optimistic concurrency** anchor. When a client edits a row it recorded `baseVersion = <version it last saw>`. The next edit to *the same row* from the same client chains off the version the server assigned to the previous edit — so per-entity causal order is preserved (see §4.3). Until that response arrives the client has not seen a newer server version, so a second edit queued against the same row stores the **same** anchor; the push engine substitutes the version returned for the preceding entry of that entity when it sends the chain.
+- `baseVersion` is the **optimistic concurrency** anchor. When a client edits a row it recorded `baseVersion = <version it last saw>`. The next edit to *the same row* from the same client chains off the version the server assigned to the previous edit — so per-entity causal order is preserved (see §4.3). Until that response arrives the client has not seen a newer server version, so a second edit queued against the same row stores the **same** anchor; the push engine substitutes the version returned for the preceding entry of that entity when it sends the chain, and the ack that drops the preceding entry rewrites the stored anchor of the entity's remaining unsent entries to that version in the same transaction, so a link sent by a later pass (after a reload or a failed pass) still chains off the acked write.
 - `patch` is **partial** (only fields the user actually changed), which is what makes field-level LWW possible (two users editing *different* fields of one row don't clobber each other).
 
 ### 4.2 Server apply (idempotent + atomic on D1)
