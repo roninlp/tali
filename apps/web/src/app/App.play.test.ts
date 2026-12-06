@@ -2,12 +2,14 @@ import { Effect, Layer, Option, Stream } from 'effect'
 import { Router } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Toaster } from 'effect/ui/kit'
-import { TestHost } from 'effect/ui/testing'
+import { Locator, TestHost } from 'effect/ui/testing'
+import { afterEach, vi } from 'vite-plus/test'
 
 import { assert, it } from '@effect/vitest'
 import { LoginKey } from '@tali/domain'
 
 import type { Session } from '../session'
+import { jsonResponse, stubFetch } from '../test-http'
 import { App, appProps } from './App'
 import { CredentialDeriver } from './credentials'
 import { PushService, initialPushSnapshot } from './data/push'
@@ -144,3 +146,38 @@ it.layer(appLayer('/today', Option.some(alice(null))))(
     )
   },
 )
+
+it.layer(appLayer('/household', Option.some(alice(null))), {
+  buildPerTest: true,
+})('App creating a household', it => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it.effect('keeps the invite card, then continues to Today', () =>
+    Effect.gen(function* () {
+      stubFetch(
+        jsonResponse(201, {
+          household: { id: 'h1', name: 'خانه', inviteCode: '0123456789abcdef' },
+        }),
+      )
+      const play = yield* HtmlPlay.make(App, appProps)
+      yield* play.expect(householdHeading).toExist()
+      yield* play.click(HtmlLocator.role('button', { name: 'ساخت خانه' }))
+      // The session now has a household, but the creator still needs the code.
+      yield* play
+        .expect(HtmlLocator.role('heading', { name: 'خانه ساخته شد' }))
+        .toExist()
+      yield* play
+        .expect(Locator.testId('household-invite-code'))
+        .toHaveText('0123456789abcdef')
+      assert.strictEqual(yield* currentUrl, '/household')
+
+      yield* play.click(HtmlLocator.role('button', { name: 'ادامه به امروز' }))
+      yield* play
+        .expect(HtmlLocator.role('heading', { name: 'امروز' }))
+        .toExist()
+      assert.strictEqual(yield* currentUrl, '/today')
+    }),
+  )
+})

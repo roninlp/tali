@@ -36,8 +36,13 @@ const Main = BrowserHost.mount(
     BrowserRouter.layer({ routes: AppRoute }),
     FetchHttpClient.layer,
     SessionStore.layer,
-    Sync.layer,
-    PushService.layer,
+    // Sync and Push are built beside the mount, not inside it, so they need
+    // the browser host for the document's `Query.Connectivity` and
+    // `Query.Visibility`. Without it both read the always-true defaults and
+    // never see the device go offline, come back, or hide the tab.
+    Layer.mergeAll(Sync.layer, PushService.layer).pipe(
+      Layer.provide(BrowserHost.layer()),
+    ),
     Toaster.layer,
     CredentialDeriver.layer,
     devTools,

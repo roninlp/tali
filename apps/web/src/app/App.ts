@@ -795,26 +795,20 @@ const AppDefinition = Html.component({
         .run(navigate(AppRoute.Today()))
     },
 
-    // Creating a house stores it on the session right away (so a reload lands
-    // inside the app), but keeps the Household route: the card with the invite
-    // code only exists there, and «ادامه به امروز» is the navigation.
-    CreatedHousehold: ($, { householdId }) => {
-      const session = Option.match($.model.session, {
-        onNone: () => Option.none<Session>(),
-        onSome: current => Option.some({ ...current, householdId }),
-      })
-
-      return $.set({ ...$.model, session }).run(
-        ...Option.match(session, {
-          onNone: () => [] as const,
-          onSome: current =>
-            [
-              SaveSession.make({ session: current }),
-              SetSyncHousehold.make({ hasHousehold: hasHousehold(current) }),
-            ] as const,
-        }),
-      )
-    },
+    // Creating a house saves it with the session right away (so a reload lands
+    // inside the app) and points sync at it, but leaves the Model's session
+    // household-less until «ادامه به امروز» (`CompletedHousehold`): the guard
+    // sends a member away from Household, and the card with the invite code
+    // only exists there.
+    CreatedHousehold: ($, { householdId }) =>
+      Option.match($.model.session, {
+        onNone: () => $.model,
+        onSome: current =>
+          $.run(
+            SaveSession.make({ session: { ...current, householdId } }),
+            SetSyncHousehold.make({ hasHousehold: true }),
+          ),
+      }),
 
     RequestedSignOut: $ =>
       $.evolve({ isSigningOut: true, isAccountOpen: false }).run(

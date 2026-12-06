@@ -128,6 +128,54 @@ type Running = Readonly<{
   store: LocalStore
 }>
 
+const canRunPass = (snapshot: SyncSnapshot): boolean =>
+  snapshot.status === 'ready' &&
+  snapshot.hasHousehold &&
+  snapshot.isOnline &&
+  !snapshot.isHalted
+
+/**
+ * The pass loop. A write, a focus or the cadence delay wakes the next pass;
+ * the pass is the same either way, and the delay starts again after it.
+ *
+ * A wake that arrives while no pass can run (the store is still opening, the
+ * device is offline, there is no household yet) is what makes one runnable:
+ * `start`, a reconnect or a new household. That wake starts a pass at once
+ * rather than being spent on the re-check and leaving the first pull, or the
+ * outbox drain, to wait a whole cadence delay.
+ */
+export const runCadence = (options: {
+  readonly snapshot: Effect.Effect<SyncSnapshot>
+  readonly triggers: Queue.Dequeue<void>
+  readonly nextDelay: Effect.Effect<number>
+  readonly runPass: Effect.Effect<void>
+}): Effect.Effect<never> =>
+  Effect.gen(function* () {
+    let isWoken = false
+
+    while (true) {
+      if (!canRunPass(yield* options.snapshot)) {
+        yield* Queue.take(options.triggers)
+        isWoken = true
+        continue
+      }
+
+      if (!isWoken) {
+        const delay = yield* options.nextDelay
+
+        yield* Queue.take(options.triggers).pipe(
+          Effect.timeoutOrElse({
+            duration: delay,
+            orElse: () => Effect.void,
+          }),
+        )
+      }
+
+      isWoken = false
+      yield* options.runPass
+    }
+  })
+
 /** A host signal, such as connectivity, as a never-ending stream. */
 const signalEvents = (signal: Query.Signal): Stream.Stream<boolean> =>
   Stream.callback<boolean>(queue =>
@@ -266,50 +314,29 @@ export class Sync extends Context.Service<
         ),
       )
 
-      const cadence = Effect.gen(function* () {
-        while (true) {
-          const base = yield* current
+      const nextDelay = Effect.gen(function* () {
+        const base = yield* current
+        const now = yield* Clock.currentTimeMillis
+        const sample = yield* Random.next
+        const failureCount = yield* Ref.get(failures)
+        const activeAt = yield* Ref.get(lastActivity)
 
-          const canRun =
-            base.status === 'ready' &&
-            base.hasHousehold &&
-            base.isOnline &&
-            !base.isHalted
+        return syncDelayMs(
+          {
+            failures: failureCount,
+            visibility: base.isVisible ? 'visible' : 'hidden',
+            lastActivity: activeAt,
+            now,
+          },
+          () => sample,
+        )
+      })
 
-          if (!canRun) {
-            yield* Queue.take(triggers)
-            continue
-          }
-
-          const now = yield* Clock.currentTimeMillis
-          const sample = yield* Random.next
-          const failureCount = yield* Ref.get(failures)
-          const activeAt = yield* Ref.get(lastActivity)
-
-          const delay = syncDelayMs(
-            {
-              failures: failureCount,
-              visibility: base.isVisible ? 'visible' : 'hidden',
-              lastActivity: activeAt,
-              now,
-            },
-            () => sample,
-          )
-
-          // A write, a focus or the cadence delay wakes the next pass; the
-          // pass is the same either way, and the delay starts again after it.
-          yield* Queue.take(triggers).pipe(
-            Effect.timeoutOrElse({
-              duration: delay,
-              orElse: () => Effect.void,
-            }),
-          )
-
-          yield* runPass
-        }
-      }).pipe(Effect.ignoreCause)
-
-      yield* Effect.forkScoped(cadence)
+      yield* Effect.forkScoped(
+        runCadence({ snapshot: current, triggers, nextDelay, runPass }).pipe(
+          Effect.ignoreCause,
+        ),
+      )
 
       const setOnline = (isOnline: boolean) =>
         SubscriptionRef.update(ref, value => ({ ...value, isOnline })).pipe(
