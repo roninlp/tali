@@ -216,6 +216,15 @@ operational:
   if a table ever grows beyond Worker memory, the dump needs per-table paging
   (and a larger CPU budget) and would then have to give up the single-batch
   snapshot or rely on D1 Time Travel bookmarks instead.
+- **Size ceiling.** A Worker has 128 MB. The job holds the rows and the
+  rendered script together, then the script and its UTF-8 bytes (one encoding,
+  reused for the upload and the SHA-256), so peak memory is roughly three times
+  the `.sql` size (more, since rows as JS objects outweigh their SQL text).
+  Treat a dump of about **30 MB** (the manifest's `bytes`; an estimate, not a
+  measurement) as the ceiling; past that, move to per-table paging into an R2
+  multipart upload before the nightly job starts failing on memory. Streaming
+  the upload alone would not lift it: the single-batch read still materializes
+  every row.
 - `wrangler d1 execute --file` is subject to D1's statement-size limit. The dump
   splits `INSERT`s at 60 KB / 100 rows, measured in UTF-8 bytes (so Persian text
   gets the same margin). A single row larger than the 60 KB budget cannot be

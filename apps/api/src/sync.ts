@@ -9,7 +9,6 @@ import {
   requestUrl,
   unexpectedFailure,
 } from './http-envelope.js'
-import { PreferencesService } from './preferences-service.js'
 import {
   principalResolver,
   requireHousehold,
@@ -53,7 +52,7 @@ export const SyncRoutes = HttpRouter.use(router =>
     const auth = yield* AuthService
     const sync = yield* SyncService
     const session = sessionResolver(auth)
-    const principal = principalResolver(auth, yield* PreferencesService)
+    const principal = principalResolver(auth)
 
     yield* router.add(
       'GET',

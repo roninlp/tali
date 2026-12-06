@@ -24,6 +24,7 @@ import {
   type InviteCode,
   type SessionContext,
   type UserId,
+  type UserPreferences,
 } from '@tali/domain'
 import {
   HouseholdRepo,
@@ -240,29 +241,34 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
       })
 
     /**
-     * Resolve the cookie's session and principal. Reads are free; a renewal is
-     * a write, so only the cookie-bearing `/auth/me` route asks for one, and
-     * only once the remaining lifetime is below `SESSION_RENEW_THRESHOLD_MS`.
+     * Resolve the cookie's session and principal in one joined read (session,
+     * user, membership, stored preferences). Reads are free; a renewal is a
+     * write, so only the cookie-bearing `/auth/me` route asks for one, and only
+     * once the remaining lifetime is below `SESSION_RENEW_THRESHOLD_MS`.
      */
     const resolveSession =
       (renew: boolean) =>
       (
         token: string,
       ): Effect.Effect<
-        { readonly context: SessionContext; readonly renewed: boolean },
+        {
+          readonly context: SessionContext
+          readonly preferences: Option.Option<UserPreferences>
+          readonly renewed: boolean
+        },
         Unauthorized
       > =>
         Effect.gen(function* () {
           const tokenHash = yield* sha256Hex(token)
           const found = yield* sessions
-            .findByTokenHash(tokenHash)
+            .findPrincipalByTokenHash(tokenHash)
             .pipe(Effect.orDie)
           if (Option.isNone(found)) {
             return yield* new Unauthorized()
           }
-          const session = found.value
+          const { user, householdId, preferences } = found.value
           const now = Date.now()
-          const expiresAt = Date.parse(session.expiresAt)
+          const expiresAt = Date.parse(found.value.expiresAt)
           // A corrupted timestamp must fail closed, not become an immortal session.
           if (!Number.isFinite(expiresAt) || expiresAt <= now) {
             yield* sessions.deleteByTokenHash(tokenHash).pipe(Effect.orDie)
@@ -277,17 +283,9 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
               })
               .pipe(Effect.orDie)
           }
-          const user = yield* users.findById(session.userId).pipe(Effect.orDie)
-          const membership = yield* memberships
-            .findByUserId(user.id)
-            .pipe(Effect.orDie)
           return {
-            context: {
-              user: toUserProfile(user),
-              householdId: Option.isSome(membership)
-                ? membership.value.householdId
-                : null,
-            },
+            context: { user: toUserProfile(user), householdId },
+            preferences,
             renewed,
           }
         })
@@ -300,6 +298,23 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
     const me = (token: string): Effect.Effect<SessionContext, Unauthorized> =>
       resolveSession(false)(token).pipe(
         Effect.map(resolved => resolved.context),
+      )
+
+    /**
+     * `me` plus the user's stored preferences row (`none` when never saved),
+     * from the same single read. The defaults fallback lives in `principal.ts`.
+     */
+    const principal = (
+      token: string,
+    ): Effect.Effect<
+      {
+        readonly context: SessionContext
+        readonly preferences: Option.Option<UserPreferences>
+      },
+      Unauthorized
+    > =>
+      resolveSession(false)(token).pipe(
+        Effect.map(({ context, preferences }) => ({ context, preferences })),
       )
 
     /**
@@ -392,6 +407,7 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
       changePassword,
       logout,
       me,
+      principal,
       meWithRenewal,
       createHousehold,
       joinHousehold,

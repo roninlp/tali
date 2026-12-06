@@ -674,9 +674,10 @@ const purgeTagReferences =
       return [
         sql`
           INSERT INTO change_feed
-            (household_id, entity_type, entity_id, op, version, updated_at, owner_id, visibility)
+            (household_id, entity_type, entity_id, op, version, updated_at, owner_id, visibility,
+             prev_visibility)
           SELECT household_id, ${entityType}, id, 'upsert', version + 1, ${input.now},
-                 owner_id, visibility
+                 owner_id, visibility, visibility
           FROM ${tableRef}
           WHERE deleted_at IS NULL AND ${hasTag} AND ${tagNotLive}
         `,
@@ -712,9 +713,10 @@ const purgeProjectReferences =
     return [
       sql`
         INSERT INTO change_feed
-          (household_id, entity_type, entity_id, op, version, updated_at, owner_id, visibility)
+          (household_id, entity_type, entity_id, op, version, updated_at, owner_id, visibility,
+             prev_visibility)
         SELECT household_id, 'task', id, 'upsert', version + 1, ${input.now},
-               owner_id, visibility
+               owner_id, visibility, visibility
         FROM tasks
         WHERE deleted_at IS NULL AND ${sql.in('project_id', input.ids)} AND ${projectNotLive}
       `,

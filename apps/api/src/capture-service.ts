@@ -19,6 +19,7 @@ import {
   type DeleteCaptureInput,
   DraftIncomplete,
   type DissectCaptureInput,
+  ModelTimeout,
   type HouseholdId,
   type ListCapturesInput,
   type UserId,
@@ -33,7 +34,7 @@ import {
   CaptureRateLimiter,
   CaptureRateLimiterLive,
 } from './capture-rate-limiter.js'
-import { Extractor } from './capture-extractor.js'
+import { CAPTURE_TIMEOUT_SECONDS, Extractor } from './capture-extractor.js'
 import { EventService, EventServiceLive } from './event-service.js'
 import { HabitService, HabitServiceLive } from './habit-service.js'
 import { NoteService, NoteServiceLive } from './note-service.js'
@@ -59,6 +60,9 @@ import { TaskService, TaskServiceLive } from './task-service.js'
  * index that stopped; a retry replays the same keys, so `applied_mutations`
  * dedupes the earlier rows.
  */
+
+/** The model budget plus a margin for the D1 writes around it. */
+const STALE_PENDING_MS = (CAPTURE_TIMEOUT_SECONDS + 60) * 1000
 
 /** The viewer a Capture call runs as; owner-only, but it needs the household. */
 export interface CaptureViewer {
@@ -467,13 +471,33 @@ export class CaptureService extends Context.Service<CaptureService>()(
           Effect.withSpan('capture.commit'),
         )
 
+      /**
+       * A run settles its row before the model budget ends, unless the
+       * isolate died mid-call; then nothing ever will. Past the budget plus a
+       * margin, history reports such a row as the timeout it effectively was.
+       */
+      const settled = (capture: Capture, now: number): Capture =>
+        capture.status === 'pending' &&
+        now - Date.parse(capture.createdAt) > STALE_PENDING_MS
+          ? {
+              ...capture,
+              status: 'failed',
+              error: failureMessage(
+                new ModelTimeout({ seconds: CAPTURE_TIMEOUT_SECONDS }),
+              ),
+            }
+          : capture
+
       const list = (
         viewer: CaptureViewer,
         input: ListCapturesInput,
       ): Effect.Effect<ReadonlyArray<Capture>, CaptureServiceError> =>
         captures
           .listByOwner({ ownerId: viewer.userId, limit: input.limit ?? 20 })
-          .pipe(Effect.orDie)
+          .pipe(
+            Effect.map(rows => rows.map(row => settled(row, Date.now()))),
+            Effect.orDie,
+          )
 
       /**
        * Remove one owned history row. Another owner's row is indistinguishable

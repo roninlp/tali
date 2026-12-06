@@ -7,7 +7,6 @@ import {
 } from '@tali/domain'
 import { AuthService } from './auth-service.js'
 import { conditionalJson, fail, noHouseholdFailure } from './http-envelope.js'
-import { PreferencesService } from './preferences-service.js'
 import { principalResolver, requireHousehold } from './principal.js'
 import { TodayService, type TodayViewer } from './today-service.js'
 
@@ -32,9 +31,8 @@ import { TodayService, type TodayViewer } from './today-service.js'
 export const TodayRoutes = HttpRouter.use(router =>
   Effect.gen(function* () {
     const auth = yield* AuthService
-    const preferences = yield* PreferencesService
     const today = yield* TodayService
-    const principal = principalResolver(auth, preferences)
+    const principal = principalResolver(auth)
 
     yield* router.add(
       'GET',

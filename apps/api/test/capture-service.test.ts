@@ -9,6 +9,7 @@ import {
   type UserId,
   isEventCaptureDraft,
   localDateIn,
+  uuidV7,
 } from '@tali/domain'
 import { reminderFireAt } from '@tali/domain/reminder-policy'
 import {
@@ -614,6 +615,33 @@ describe('CaptureService.list', () => {
     const rows = await h.svc(svc => svc.list(viewer, {}))
     expect(rows).toHaveLength(1)
     expect(rows[0]?.ownerId).toBe(USER_A)
+  })
+  it('reports a run that never settled (the isolate died mid-call) as failed', async () => {
+    const h = makeHarness(replayLayer(FIVE_TEXT, fiveDrafts))
+    const insertPending = (text: string, ageMs: number) =>
+      h.db
+        .prepare(
+          `INSERT INTO capture (id, owner_id, text, status, drafts, created_ids,
+             dedupe_key, created_at)
+           VALUES (?, ?, ?, 'pending', '[]', '[]', ?, ?)`,
+        )
+        .run(
+          uuidV7(),
+          USER_A,
+          text,
+          text,
+          new Date(Date.now() - ageMs).toISOString(),
+        )
+    // Past the 60-second model budget plus margin: no run can still settle it.
+    insertPending('stuck', 5 * 60_000)
+    // Inside the budget: a live run may still settle it.
+    insertPending('live', 10_000)
+
+    const rows = await h.svc(svc => svc.list(viewer, {}))
+    const byId = new Map(rows.map(row => [row.text, row]))
+    expect(byId.get('stuck')).toMatchObject({ status: 'failed' })
+    expect(byId.get('stuck')?.error).not.toBeNull()
+    expect(byId.get('live')).toMatchObject({ status: 'pending', error: null })
   })
 })
 

@@ -46,6 +46,8 @@ export interface FeedRow {
   readonly updatedAt: string
   readonly ownerId: string
   readonly visibility: string
+  /** `private` / `shared`, `none` (created by this write) or `unknown`. */
+  readonly prevVisibility: string
 }
 
 /**
@@ -314,7 +316,8 @@ export class SyncRepo extends Context.Service<SyncRepo>()('SyncRepo', {
     }) =>
       sql<FeedRow>`
         SELECT seq, entity_type AS entityType, entity_id AS entityId, op, version,
-               updated_at AS updatedAt, owner_id AS ownerId, visibility
+               updated_at AS updatedAt, owner_id AS ownerId, visibility,
+               prev_visibility AS prevVisibility
         FROM change_feed
         WHERE household_id = ${input.householdId} AND seq > ${input.cursor}
         ORDER BY seq ASC
@@ -506,13 +509,25 @@ export class SyncRepo extends Context.Service<SyncRepo>()('SyncRepo', {
     /**
      * Append the feed row, but only if the entity write above changed a row.
      * Must run immediately before `recordApplied`.
+     *
+     * `prev_visibility` is the entity's visibility before this write: the
+     * snapshot on its latest feed row, `none` for a create, `unknown` when
+     * that row was already pruned. `/sync/pull` uses it to send a removal only
+     * to a member who could have held the row (migration 0017).
      */
     const appendFeed = (entry: FeedWrite): Statement.Statement<unknown> =>
       sql`
         INSERT INTO change_feed
-          (household_id, entity_type, entity_id, op, version, updated_at, owner_id, visibility)
+          (household_id, entity_type, entity_id, op, version, updated_at, owner_id,
+           visibility, prev_visibility)
         SELECT ${entry.householdId}, ${entry.entityType}, ${entry.entityId}, ${entry.op},
-               ${entry.version}, ${entry.updatedAt}, ${entry.ownerId}, ${entry.visibility}
+               ${entry.version}, ${entry.updatedAt}, ${entry.ownerId}, ${entry.visibility},
+               COALESCE(
+                 (SELECT visibility FROM change_feed
+                  WHERE entity_type = ${entry.entityType} AND entity_id = ${entry.entityId}
+                  ORDER BY seq DESC LIMIT 1),
+                 CASE WHEN ${entry.version} = 1 THEN 'none' ELSE 'unknown' END
+               )
         WHERE changes() = 1
       `
 

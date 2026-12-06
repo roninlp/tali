@@ -13,7 +13,6 @@ import {
   requestUrl,
   unexpectedFailure,
 } from './http-envelope.js'
-import { PreferencesService } from './preferences-service.js'
 import {
   NoHousehold,
   principalResolver,
@@ -51,9 +50,8 @@ const dispatchIdOf = (value: string | undefined): ReminderDispatchId | null => {
 export const ReminderRoutes = HttpRouter.use(router =>
   Effect.gen(function* () {
     const auth = yield* AuthService
-    const preferences = yield* PreferencesService
     const reminders = yield* ReminderService
-    const resolvePrincipal = principalResolver(auth, preferences)
+    const resolvePrincipal = principalResolver(auth)
 
     /**
      * The reminder viewer needs a household; the one typed verdict maps to the

@@ -1,5 +1,6 @@
 import { Effect } from 'effect'
 import type { Headers } from 'effect/http/Headers'
+import type { Rpc } from 'effect/rpc'
 import { ApiRpcs } from '@tali/rpc'
 import {
   CaptureForbidden,
@@ -22,7 +23,6 @@ import { SESSION_COOKIE } from './http-envelope.js'
 import { ListService } from './list-service.js'
 import { NoteService } from './note-service.js'
 import { OccasionService } from './occasion-service.js'
-import type { PreferencesService } from './preferences-service.js'
 import {
   type NoHousehold,
   principalFromToken,
@@ -57,18 +57,10 @@ const cookieToken = (cookie: string | undefined): string | undefined => {
  */
 type RpcViewer = TaskViewer & { readonly weekStart: WeekStart }
 
-export const viewerFromHeaders = (
-  headers: Headers,
-): Effect.Effect<
-  RpcViewer,
-  Unauthorized | NoHousehold,
-  AuthService | PreferencesService
-> =>
+const viewerFromToken = (
+  token: string,
+): Effect.Effect<RpcViewer, Unauthorized | NoHousehold, AuthService> =>
   Effect.gen(function* () {
-    const token = cookieToken(headers['cookie'])
-    if (token === undefined) {
-      return yield* new Unauthorized()
-    }
     const { context, preferences } = yield* principalFromToken(token)
     const householdId = yield* requireHousehold(context)
     return {
@@ -81,6 +73,43 @@ export const viewerFromHeaders = (
   })
 
 /**
+ * One viewer lookup per HTTP request, not per call. Over the HTTP protocol the
+ * RPC server mints a fresh `ServerClient` for every request, so a batched
+ * request's calls share it; keying by that object (and the token, should a
+ * call carry its own cookie) bounds the cache to the request, and the weak
+ * map lets it go with the request. A long-lived protocol (a socket) would
+ * cache per connection instead; only HTTP is mounted (`RpcLayer`).
+ */
+const viewerCache = new WeakMap<
+  Rpc.ServerClient,
+  Map<string, Effect.Effect<RpcViewer, Unauthorized | NoHousehold, AuthService>>
+>()
+
+export const viewerFromHeaders = (
+  client: Rpc.ServerClient,
+  headers: Headers,
+): Effect.Effect<RpcViewer, Unauthorized | NoHousehold, AuthService> => {
+  const token = cookieToken(headers['cookie'])
+  if (token === undefined) {
+    return Effect.fail(new Unauthorized())
+  }
+  return Effect.cached(viewerFromToken(token)).pipe(
+    Effect.flatMap(fresh => {
+      let byToken = viewerCache.get(client)
+      if (byToken === undefined) {
+        byToken = new Map()
+        viewerCache.set(client, byToken)
+      }
+      // Get-or-set in one synchronous step, so concurrent calls of a batch
+      // all await the first lookup.
+      const viewer = byToken.get(token) ?? fresh
+      byToken.set(token, viewer)
+      return viewer
+    }),
+  )
+}
+
+/**
  * Resolve the viewer, then run the handler.
  *
  * The guard is minted once (`requireHousehold` inside `viewerFromHeaders`),
@@ -90,15 +119,14 @@ export const viewerFromHeaders = (
  * handler itself — a real scope denial — passes through untouched.
  */
 const withViewer = <A, E, R, F>(
-  headers: Headers,
+  options: {
+    readonly client: Rpc.ServerClient
+    readonly headers: Headers
+  },
   forbidden: (reason: ForbiddenReason) => F,
   run: (viewer: RpcViewer) => Effect.Effect<A, E, R>,
-): Effect.Effect<
-  A,
-  E | F | Unauthorized,
-  AuthService | PreferencesService | R
-> =>
-  viewerFromHeaders(headers).pipe(
+): Effect.Effect<A, E | F | Unauthorized, AuthService | R> =>
+  viewerFromHeaders(options.client, options.headers).pipe(
     Effect.catchTag('NoHousehold', () => Effect.fail(forbidden('noHousehold'))),
     Effect.flatMap(run),
   )
@@ -126,206 +154,206 @@ const captureForbidden = (reason: ForbiddenReason) =>
   new CaptureForbidden({ reason })
 
 export const RpcHandlers = ApiRpcs.toLayer({
-  CreateList: (input, { headers }) =>
-    withViewer(headers, listForbidden, viewer =>
+  CreateList: (input, options) =>
+    withViewer(options, listForbidden, viewer =>
       ListService.pipe(Effect.flatMap(svc => svc.create(viewer, input))),
     ),
-  GetList: ({ id }, { headers }) =>
-    withViewer(headers, listForbidden, viewer =>
+  GetList: ({ id }, options) =>
+    withViewer(options, listForbidden, viewer =>
       ListService.pipe(Effect.flatMap(svc => svc.get(viewer, id))),
     ),
-  UpdateList: (input, { headers }) =>
-    withViewer(headers, listForbidden, viewer =>
+  UpdateList: (input, options) =>
+    withViewer(options, listForbidden, viewer =>
       ListService.pipe(Effect.flatMap(svc => svc.update(viewer, input))),
     ),
-  DeleteList: (input, { headers }) =>
-    withViewer(headers, listForbidden, viewer =>
+  DeleteList: (input, options) =>
+    withViewer(options, listForbidden, viewer =>
       ListService.pipe(Effect.flatMap(svc => svc.remove(viewer, input))),
     ),
-  ListLists: (_input, { headers }) =>
-    withViewer(headers, listForbidden, viewer =>
+  ListLists: (_input, options) =>
+    withViewer(options, listForbidden, viewer =>
       ListService.pipe(Effect.flatMap(svc => svc.list(viewer))),
     ),
 
-  CreateListItem: (input, { headers }) =>
-    withViewer(headers, listForbidden, viewer =>
+  CreateListItem: (input, options) =>
+    withViewer(options, listForbidden, viewer =>
       ListService.pipe(Effect.flatMap(svc => svc.createItem(viewer, input))),
     ),
-  AppendListItems: (input, { headers }) =>
-    withViewer(headers, listForbidden, viewer =>
+  AppendListItems: (input, options) =>
+    withViewer(options, listForbidden, viewer =>
       ListService.pipe(Effect.flatMap(svc => svc.appendItems(viewer, input))),
     ),
-  ListListItems: (input, { headers }) =>
-    withViewer(headers, listForbidden, viewer =>
+  ListListItems: (input, options) =>
+    withViewer(options, listForbidden, viewer =>
       ListService.pipe(Effect.flatMap(svc => svc.listItems(viewer, input))),
     ),
-  UpdateListItem: (input, { headers }) =>
-    withViewer(headers, listForbidden, viewer =>
+  UpdateListItem: (input, options) =>
+    withViewer(options, listForbidden, viewer =>
       ListService.pipe(Effect.flatMap(svc => svc.updateItem(viewer, input))),
     ),
-  SetListItemChecked: (input, { headers }) =>
-    withViewer(headers, listForbidden, viewer =>
+  SetListItemChecked: (input, options) =>
+    withViewer(options, listForbidden, viewer =>
       ListService.pipe(
         Effect.flatMap(svc => svc.setItemChecked(viewer, input)),
       ),
     ),
-  DeleteListItem: (input, { headers }) =>
-    withViewer(headers, listForbidden, viewer =>
+  DeleteListItem: (input, options) =>
+    withViewer(options, listForbidden, viewer =>
       ListService.pipe(Effect.flatMap(svc => svc.deleteItem(viewer, input))),
     ),
-  ReorderListItems: (input, { headers }) =>
-    withViewer(headers, listForbidden, viewer =>
+  ReorderListItems: (input, options) =>
+    withViewer(options, listForbidden, viewer =>
       ListService.pipe(Effect.flatMap(svc => svc.reorder(viewer, input))),
     ),
 
-  CreateTask: (input, { headers }) =>
-    withViewer(headers, taskForbidden, viewer =>
+  CreateTask: (input, options) =>
+    withViewer(options, taskForbidden, viewer =>
       TaskService.pipe(Effect.flatMap(svc => svc.create(viewer, input))),
     ),
-  GetTask: ({ id }, { headers }) =>
-    withViewer(headers, taskForbidden, viewer =>
+  GetTask: ({ id }, options) =>
+    withViewer(options, taskForbidden, viewer =>
       TaskService.pipe(Effect.flatMap(svc => svc.get(viewer, id))),
     ),
-  UpdateTask: (input, { headers }) =>
-    withViewer(headers, taskForbidden, viewer =>
+  UpdateTask: (input, options) =>
+    withViewer(options, taskForbidden, viewer =>
       TaskService.pipe(Effect.flatMap(svc => svc.update(viewer, input))),
     ),
-  MoveTask: (input, { headers }) =>
-    withViewer(headers, taskForbidden, viewer =>
+  MoveTask: (input, options) =>
+    withViewer(options, taskForbidden, viewer =>
       TaskService.pipe(Effect.flatMap(svc => svc.move(viewer, input))),
     ),
-  StartTask: (input, { headers }) =>
-    withViewer(headers, taskForbidden, viewer =>
+  StartTask: (input, options) =>
+    withViewer(options, taskForbidden, viewer =>
       TaskService.pipe(Effect.flatMap(svc => svc.start(viewer, input))),
     ),
-  CompleteTask: (input, { headers }) =>
-    withViewer(headers, taskForbidden, viewer =>
+  CompleteTask: (input, options) =>
+    withViewer(options, taskForbidden, viewer =>
       TaskService.pipe(Effect.flatMap(svc => svc.complete(viewer, input))),
     ),
-  UndoTask: (input, { headers }) =>
-    withViewer(headers, taskForbidden, viewer =>
+  UndoTask: (input, options) =>
+    withViewer(options, taskForbidden, viewer =>
       TaskService.pipe(Effect.flatMap(svc => svc.undo(viewer, input))),
     ),
-  ListTasks: (input, { headers }) =>
-    withViewer(headers, taskForbidden, viewer =>
+  ListTasks: (input, options) =>
+    withViewer(options, taskForbidden, viewer =>
       TaskService.pipe(Effect.flatMap(svc => svc.list(viewer, input))),
     ),
-  GetTaskBuckets: (_input, { headers }) =>
-    withViewer(headers, taskForbidden, viewer =>
+  GetTaskBuckets: (_input, options) =>
+    withViewer(options, taskForbidden, viewer =>
       TaskService.pipe(Effect.flatMap(svc => svc.buckets(viewer))),
     ),
 
-  CreateProject: (input, { headers }) =>
-    withViewer(headers, taskForbidden, viewer =>
+  CreateProject: (input, options) =>
+    withViewer(options, taskForbidden, viewer =>
       TaskService.pipe(Effect.flatMap(svc => svc.createProject(viewer, input))),
     ),
-  RenameProject: (input, { headers }) =>
-    withViewer(headers, taskForbidden, viewer =>
+  RenameProject: (input, options) =>
+    withViewer(options, taskForbidden, viewer =>
       TaskService.pipe(Effect.flatMap(svc => svc.renameProject(viewer, input))),
     ),
-  ListProjects: (_input, { headers }) =>
-    withViewer(headers, taskForbidden, viewer =>
+  ListProjects: (_input, options) =>
+    withViewer(options, taskForbidden, viewer =>
       TaskService.pipe(Effect.flatMap(svc => svc.listProjects(viewer))),
     ),
 
-  CreateTag: (input, { headers }) =>
-    withViewer(headers, taskForbidden, viewer =>
+  CreateTag: (input, options) =>
+    withViewer(options, taskForbidden, viewer =>
       TaskService.pipe(Effect.flatMap(svc => svc.createTag(viewer, input))),
     ),
-  RenameTag: (input, { headers }) =>
-    withViewer(headers, taskForbidden, viewer =>
+  RenameTag: (input, options) =>
+    withViewer(options, taskForbidden, viewer =>
       TaskService.pipe(Effect.flatMap(svc => svc.renameTag(viewer, input))),
     ),
-  ListTags: (_input, { headers }) =>
-    withViewer(headers, taskForbidden, viewer =>
+  ListTags: (_input, options) =>
+    withViewer(options, taskForbidden, viewer =>
       TaskService.pipe(Effect.flatMap(svc => svc.listTags(viewer))),
     ),
 
   // ── Notes ─────────────────────────────────────────────────────────────
 
-  CreateNote: (input, { headers }) =>
-    withViewer(headers, noteForbidden, viewer =>
+  CreateNote: (input, options) =>
+    withViewer(options, noteForbidden, viewer =>
       NoteService.pipe(Effect.flatMap(svc => svc.create(viewer, input))),
     ),
-  GetNote: ({ id }, { headers }) =>
-    withViewer(headers, noteForbidden, viewer =>
+  GetNote: ({ id }, options) =>
+    withViewer(options, noteForbidden, viewer =>
       NoteService.pipe(Effect.flatMap(svc => svc.get(viewer, id))),
     ),
-  SaveNote: (input, { headers }) =>
-    withViewer(headers, noteForbidden, viewer =>
+  SaveNote: (input, options) =>
+    withViewer(options, noteForbidden, viewer =>
       NoteService.pipe(Effect.flatMap(svc => svc.save(viewer, input))),
     ),
-  UpdateNote: (input, { headers }) =>
-    withViewer(headers, noteForbidden, viewer =>
+  UpdateNote: (input, options) =>
+    withViewer(options, noteForbidden, viewer =>
       NoteService.pipe(Effect.flatMap(svc => svc.update(viewer, input))),
     ),
-  SetNotePinned: (input, { headers }) =>
-    withViewer(headers, noteForbidden, viewer =>
+  SetNotePinned: (input, options) =>
+    withViewer(options, noteForbidden, viewer =>
       NoteService.pipe(Effect.flatMap(svc => svc.setPinned(viewer, input))),
     ),
-  SetNoteArchived: (input, { headers }) =>
-    withViewer(headers, noteForbidden, viewer =>
+  SetNoteArchived: (input, options) =>
+    withViewer(options, noteForbidden, viewer =>
       NoteService.pipe(Effect.flatMap(svc => svc.setArchived(viewer, input))),
     ),
-  SetNoteTags: (input, { headers }) =>
-    withViewer(headers, noteForbidden, viewer =>
+  SetNoteTags: (input, options) =>
+    withViewer(options, noteForbidden, viewer =>
       NoteService.pipe(Effect.flatMap(svc => svc.setTags(viewer, input))),
     ),
-  TrashNote: (input, { headers }) =>
-    withViewer(headers, noteForbidden, viewer =>
+  TrashNote: (input, options) =>
+    withViewer(options, noteForbidden, viewer =>
       NoteService.pipe(Effect.flatMap(svc => svc.trash(viewer, input))),
     ),
-  RestoreNote: (input, { headers }) =>
-    withViewer(headers, noteForbidden, viewer =>
+  RestoreNote: (input, options) =>
+    withViewer(options, noteForbidden, viewer =>
       NoteService.pipe(Effect.flatMap(svc => svc.restore(viewer, input))),
     ),
-  ListNotes: (input, { headers }) =>
-    withViewer(headers, noteForbidden, viewer =>
+  ListNotes: (input, options) =>
+    withViewer(options, noteForbidden, viewer =>
       NoteService.pipe(Effect.flatMap(svc => svc.list(viewer, input))),
     ),
-  ListPinnedNotes: (_input, { headers }) =>
-    withViewer(headers, noteForbidden, viewer =>
+  ListPinnedNotes: (_input, options) =>
+    withViewer(options, noteForbidden, viewer =>
       NoteService.pipe(Effect.flatMap(svc => svc.listPinned(viewer))),
     ),
-  ListTrashNotes: (_input, { headers }) =>
-    withViewer(headers, noteForbidden, viewer =>
+  ListTrashNotes: (_input, options) =>
+    withViewer(options, noteForbidden, viewer =>
       NoteService.pipe(Effect.flatMap(svc => svc.listTrash(viewer))),
     ),
 
   // ── Events ────────────────────────────────────────────────────────────
 
-  CreateEvent: (input, { headers }) =>
-    withViewer(headers, eventForbidden, viewer =>
+  CreateEvent: (input, options) =>
+    withViewer(options, eventForbidden, viewer =>
       EventService.pipe(Effect.flatMap(svc => svc.create(viewer, input))),
     ),
-  GetEvent: ({ id }, { headers }) =>
-    withViewer(headers, eventForbidden, viewer =>
+  GetEvent: ({ id }, options) =>
+    withViewer(options, eventForbidden, viewer =>
       EventService.pipe(Effect.flatMap(svc => svc.get(viewer, id))),
     ),
-  UpdateEvent: (input, { headers }) =>
-    withViewer(headers, eventForbidden, viewer =>
+  UpdateEvent: (input, options) =>
+    withViewer(options, eventForbidden, viewer =>
       EventService.pipe(Effect.flatMap(svc => svc.update(viewer, input))),
     ),
-  DeleteEvent: (input, { headers }) =>
-    withViewer(headers, eventForbidden, viewer =>
+  DeleteEvent: (input, options) =>
+    withViewer(options, eventForbidden, viewer =>
       EventService.pipe(Effect.flatMap(svc => svc.delete(viewer, input))),
     ),
-  ListEvents: (input, { headers }) =>
-    withViewer(headers, eventForbidden, viewer =>
+  ListEvents: (input, options) =>
+    withViewer(options, eventForbidden, viewer =>
       EventService.pipe(Effect.flatMap(svc => svc.list(viewer, input))),
     ),
-  ListEventOccurrences: (input, { headers }) =>
-    withViewer(headers, eventForbidden, viewer =>
+  ListEventOccurrences: (input, options) =>
+    withViewer(options, eventForbidden, viewer =>
       EventService.pipe(Effect.flatMap(svc => svc.occurrences(viewer, input))),
     ),
-  EditEventOccurrence: (input, { headers }) =>
-    withViewer(headers, eventForbidden, viewer =>
+  EditEventOccurrence: (input, options) =>
+    withViewer(options, eventForbidden, viewer =>
       EventService.pipe(
         Effect.flatMap(svc => svc.editOccurrence(viewer, input)),
       ),
     ),
-  DeleteEventOccurrence: (input, { headers }) =>
-    withViewer(headers, eventForbidden, viewer =>
+  DeleteEventOccurrence: (input, options) =>
+    withViewer(options, eventForbidden, viewer =>
       EventService.pipe(
         Effect.flatMap(svc => svc.deleteOccurrence(viewer, input)),
       ),
@@ -333,103 +361,103 @@ export const RpcHandlers = ApiRpcs.toLayer({
 
   // ── Habits ────────────────────────────────────────────────────────────
 
-  CreateHabit: (input, { headers }) =>
-    withViewer(headers, habitForbidden, viewer =>
+  CreateHabit: (input, options) =>
+    withViewer(options, habitForbidden, viewer =>
       HabitService.pipe(Effect.flatMap(svc => svc.create(viewer, input))),
     ),
-  GetHabit: ({ id }, { headers }) =>
-    withViewer(headers, habitForbidden, viewer =>
+  GetHabit: ({ id }, options) =>
+    withViewer(options, habitForbidden, viewer =>
       HabitService.pipe(Effect.flatMap(svc => svc.get(viewer, id))),
     ),
-  UpdateHabit: (input, { headers }) =>
-    withViewer(headers, habitForbidden, viewer =>
+  UpdateHabit: (input, options) =>
+    withViewer(options, habitForbidden, viewer =>
       HabitService.pipe(Effect.flatMap(svc => svc.update(viewer, input))),
     ),
-  DeleteHabit: (input, { headers }) =>
-    withViewer(headers, habitForbidden, viewer =>
+  DeleteHabit: (input, options) =>
+    withViewer(options, habitForbidden, viewer =>
       HabitService.pipe(Effect.flatMap(svc => svc.delete(viewer, input))),
     ),
-  RestoreHabit: (input, { headers }) =>
-    withViewer(headers, habitForbidden, viewer =>
+  RestoreHabit: (input, options) =>
+    withViewer(options, habitForbidden, viewer =>
       HabitService.pipe(Effect.flatMap(svc => svc.restore(viewer, input))),
     ),
-  ListHabits: (_input, { headers }) =>
-    withViewer(headers, habitForbidden, viewer =>
+  ListHabits: (_input, options) =>
+    withViewer(options, habitForbidden, viewer =>
       HabitService.pipe(Effect.flatMap(svc => svc.list(viewer))),
     ),
-  LogHabitEntry: (input, { headers }) =>
-    withViewer(headers, habitForbidden, viewer =>
+  LogHabitEntry: (input, options) =>
+    withViewer(options, habitForbidden, viewer =>
       HabitService.pipe(Effect.flatMap(svc => svc.logEntry(viewer, input))),
     ),
-  ListHabitEntries: (input, { headers }) =>
-    withViewer(headers, habitForbidden, viewer =>
+  ListHabitEntries: (input, options) =>
+    withViewer(options, habitForbidden, viewer =>
       HabitService.pipe(Effect.flatMap(svc => svc.entries(viewer, input))),
     ),
 
   // ── Reminders ──────────────────────────────────────────────────────────
-  CreateReminder: (input, { headers }) =>
-    withViewer(headers, reminderForbidden, viewer =>
+  CreateReminder: (input, options) =>
+    withViewer(options, reminderForbidden, viewer =>
       ReminderService.pipe(Effect.flatMap(svc => svc.create(viewer, input))),
     ),
-  GetReminder: ({ id }, { headers }) =>
-    withViewer(headers, reminderForbidden, viewer =>
+  GetReminder: ({ id }, options) =>
+    withViewer(options, reminderForbidden, viewer =>
       ReminderService.pipe(Effect.flatMap(svc => svc.get(viewer, id))),
     ),
-  UpdateReminder: (input, { headers }) =>
-    withViewer(headers, reminderForbidden, viewer =>
+  UpdateReminder: (input, options) =>
+    withViewer(options, reminderForbidden, viewer =>
       ReminderService.pipe(Effect.flatMap(svc => svc.update(viewer, input))),
     ),
-  DeleteReminder: (input, { headers }) =>
-    withViewer(headers, reminderForbidden, viewer =>
+  DeleteReminder: (input, options) =>
+    withViewer(options, reminderForbidden, viewer =>
       ReminderService.pipe(Effect.flatMap(svc => svc.delete(viewer, input))),
     ),
-  ListReminders: (input, { headers }) =>
-    withViewer(headers, reminderForbidden, viewer =>
+  ListReminders: (input, options) =>
+    withViewer(options, reminderForbidden, viewer =>
       ReminderService.pipe(Effect.flatMap(svc => svc.list(viewer, input))),
     ),
 
   // ── Occasions ─────────────────────────────────────────────────────────
 
-  CreateOccasion: (input, { headers }) =>
-    withViewer(headers, occasionForbidden, viewer =>
+  CreateOccasion: (input, options) =>
+    withViewer(options, occasionForbidden, viewer =>
       OccasionService.pipe(Effect.flatMap(svc => svc.create(viewer, input))),
     ),
-  GetOccasion: ({ id }, { headers }) =>
-    withViewer(headers, occasionForbidden, viewer =>
+  GetOccasion: ({ id }, options) =>
+    withViewer(options, occasionForbidden, viewer =>
       OccasionService.pipe(Effect.flatMap(svc => svc.get(viewer, id))),
     ),
-  UpdateOccasion: (input, { headers }) =>
-    withViewer(headers, occasionForbidden, viewer =>
+  UpdateOccasion: (input, options) =>
+    withViewer(options, occasionForbidden, viewer =>
       OccasionService.pipe(Effect.flatMap(svc => svc.update(viewer, input))),
     ),
-  DeleteOccasion: (input, { headers }) =>
-    withViewer(headers, occasionForbidden, viewer =>
+  DeleteOccasion: (input, options) =>
+    withViewer(options, occasionForbidden, viewer =>
       OccasionService.pipe(Effect.flatMap(svc => svc.delete(viewer, input))),
     ),
-  ListOccasions: (_input, { headers }) =>
-    withViewer(headers, occasionForbidden, viewer =>
+  ListOccasions: (_input, options) =>
+    withViewer(options, occasionForbidden, viewer =>
       OccasionService.pipe(Effect.flatMap(svc => svc.list(viewer))),
     ),
-  ListOccasionOccurrences: (input, { headers }) =>
-    withViewer(headers, occasionForbidden, viewer =>
+  ListOccasionOccurrences: (input, options) =>
+    withViewer(options, occasionForbidden, viewer =>
       OccasionService.pipe(
         Effect.flatMap(svc => svc.occurrences(viewer, input)),
       ),
     ),
-  ListOccasionReminders: (input, { headers }) =>
-    withViewer(headers, occasionForbidden, viewer =>
+  ListOccasionReminders: (input, options) =>
+    withViewer(options, occasionForbidden, viewer =>
       OccasionService.pipe(
         Effect.flatMap(svc => svc.advanceReminders(viewer, input)),
       ),
     ),
-  MaterialiseOccasionReminders: (input, { headers }) =>
-    withViewer(headers, occasionForbidden, viewer =>
+  MaterialiseOccasionReminders: (input, options) =>
+    withViewer(options, occasionForbidden, viewer =>
       OccasionService.pipe(
         Effect.flatMap(svc => svc.materialiseReminders(viewer, input)),
       ),
     ),
-  PrepareOccasionTask: (input, { headers }) =>
-    withViewer(headers, occasionForbidden, viewer =>
+  PrepareOccasionTask: (input, options) =>
+    withViewer(options, occasionForbidden, viewer =>
       OccasionService.pipe(
         Effect.flatMap(svc => svc.prepareTask(viewer, input)),
       ),
@@ -437,20 +465,20 @@ export const RpcHandlers = ApiRpcs.toLayer({
 
   // ── Capture ───────────────────────────────────────────────────────────
 
-  DissectCapture: (input, { headers }) =>
-    withViewer(headers, captureForbidden, viewer =>
+  DissectCapture: (input, options) =>
+    withViewer(options, captureForbidden, viewer =>
       CaptureService.pipe(Effect.flatMap(svc => svc.dissect(viewer, input))),
     ),
-  CommitCapture: (input, { headers }) =>
-    withViewer(headers, captureForbidden, viewer =>
+  CommitCapture: (input, options) =>
+    withViewer(options, captureForbidden, viewer =>
       CaptureService.pipe(Effect.flatMap(svc => svc.commit(viewer, input))),
     ),
-  ListCaptures: (input, { headers }) =>
-    withViewer(headers, captureForbidden, viewer =>
+  ListCaptures: (input, options) =>
+    withViewer(options, captureForbidden, viewer =>
       CaptureService.pipe(Effect.flatMap(svc => svc.list(viewer, input))),
     ),
-  DeleteCapture: (input, { headers }) =>
-    withViewer(headers, captureForbidden, viewer =>
+  DeleteCapture: (input, options) =>
+    withViewer(options, captureForbidden, viewer =>
       CaptureService.pipe(Effect.flatMap(svc => svc.remove(viewer, input))),
     ),
 })

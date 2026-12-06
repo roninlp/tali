@@ -14,7 +14,6 @@ import {
   noHouseholdFailure,
   requestUrl,
 } from './http-envelope.js'
-import { PreferencesService } from './preferences-service.js'
 import { principalResolver, requireHousehold } from './principal.js'
 
 /**
@@ -57,9 +56,8 @@ const dateParam = (
 export const CalendarRoutes = HttpRouter.use(router =>
   Effect.gen(function* () {
     const auth = yield* AuthService
-    const preferences = yield* PreferencesService
     const calendar = yield* CalendarService
-    const principal = principalResolver(auth, preferences)
+    const principal = principalResolver(auth)
 
     yield* router.add(
       'GET',

@@ -23,10 +23,14 @@ import { D1Client } from '@effect/sql-d1'
  *   database restored from it is a new feed history and clients re-bootstrap
  *   instead of trusting cursors from the history the restore rolled back.
  *
- * The dump is intentionally **not** a streaming format: the product is a
- * two-user household, so the whole script fits comfortably in a Worker's
- * memory. The row/statement batching below keeps each `INSERT` small enough
- * for D1's statement-size limit, which is what makes a large note body safe.
+ * The dump is intentionally **not** a streaming format: the single-batch read
+ * materializes every row at once anyway, and the product is a two-user
+ * household, so the whole script fits in a Worker's 128 MB. Peak memory is
+ * roughly the rows plus the script (while rendering), then the script plus its
+ * UTF-8 bytes (while uploading): about three times the dump size. See the size
+ * ceiling in `docs/backup-restore.md`. The row/statement batching below keeps
+ * each `INSERT` small enough for D1's statement-size limit, which is what makes
+ * a large note body safe.
  */
 
 export interface SchemaStatement {
@@ -46,9 +50,9 @@ export interface TableStat {
 }
 
 export interface DatabaseDump {
+  /** The script. The caller encodes it once for upload and hashing. */
   readonly sql: string
   readonly tables: ReadonlyArray<TableStat>
-  readonly bytes: number
 }
 
 /** Create tables in the order the migrations created them (parents first). */
@@ -262,13 +266,13 @@ export const dumpDatabase: Effect.Effect<
     rows: (results[index] ?? []) as ReadonlyArray<Record<string, unknown>>,
   }))
 
-  const dump = renderSqlDump({ schema: kept, tables })
+  // No byte count here: encoding the script just to measure it was a second
+  // full-size copy while every row was still held. The backup encodes it once.
   return {
-    sql: dump,
+    sql: renderSqlDump({ schema: kept, tables }),
     tables: tables.map(table => ({
       name: table.name,
       rows: table.rows.length,
     })),
-    bytes: new TextEncoder().encode(dump).byteLength,
   }
 })

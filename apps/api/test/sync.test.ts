@@ -512,7 +512,7 @@ describe('sync engine', () => {
     expect(feedCount(h.db)).toBe(before)
   })
 
-  it('scopes the feed to the household and turns a private flip into a removal', async () => {
+  it('scopes the feed to the household and keeps a private row from the spouse', async () => {
     const h = makeHarness()
     const shared = uuidV7()
     const priv = uuidV7()
@@ -537,8 +537,9 @@ describe('sync engine', () => {
     })
     expect(forB.entries.map(item => item.entityId)).toEqual([shared])
     expect(forB.items.map(item => item.entityId)).toEqual([shared])
-    // DP-9: the spouse's private row is "remove from mirror", not invisible.
-    expect(forB.removed).toContainEqual({
+    // ADR-0011: a row private from creation never reaches the spouse, not
+    // even as a removal id (a flip to private still does; see below).
+    expect(forB.removed).not.toContainEqual({
       entityType: 'listItem',
       entityId: priv,
     })
@@ -1091,7 +1092,11 @@ describe('sync engine', () => {
         .filter(item => item.entityType === 'task')
         .map(item => item.entityId),
     ).toEqual([shared])
-    expect(forB.removed).toContainEqual({ entityType: 'task', entityId: priv })
+    // Private from creation: not even its id reaches the other member.
+    expect(forB.removed).not.toContainEqual({
+      entityType: 'task',
+      entityId: priv,
+    })
 
     const boot = await h.run(
       Effect.gen(function* () {
@@ -2440,6 +2445,185 @@ describe('visibility policy (ADR-0011)', () => {
     })
   })
 
+  it('never sends the partner a removal id for a row private from creation', async () => {
+    const h = makeHarness()
+    const taskId = uuidV7()
+    const listId = uuidV7()
+    const itemId = uuidV7()
+    const habitId = uuidV7()
+    const habitEntryId = uuidV7()
+
+    await push(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      entries: [
+        entry({
+          entityType: 'task',
+          entityId: taskId,
+          baseVersion: 0,
+          patch: { title: 'خصوصی', visibility: 'private' },
+        }),
+        entry({
+          entityType: 'list',
+          entityId: listId,
+          baseVersion: 0,
+          patch: { title: 'فهرست', visibility: 'private' },
+        }),
+        entry({
+          entityType: 'habit',
+          entityId: habitId,
+          baseVersion: 0,
+          patch: {
+            title: 'ورزش',
+            frequency: { _tag: 'daily' },
+            timeZone: 'UTC',
+            visibility: 'private',
+          },
+        }),
+      ],
+    })
+    await push(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      entries: [
+        entry({
+          entityType: 'listItem',
+          entityId: itemId,
+          baseVersion: 0,
+          patch: { name: 'شیر', listId },
+        }),
+        entry({
+          entityType: 'habitEntry',
+          entityId: habitEntryId,
+          baseVersion: 0,
+          patch: {
+            habitId,
+            localDate: '2026-10-20',
+            timeZone: 'UTC',
+            status: 'done',
+          },
+        }),
+        entry({
+          entityType: 'task',
+          entityId: taskId,
+          baseVersion: 1,
+          patch: { title: 'باز هم خصوصی' },
+        }),
+      ],
+    })
+    await push(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      entries: [
+        entry({
+          entityType: 'task',
+          entityId: taskId,
+          baseVersion: 2,
+          op: 'delete',
+        }),
+      ],
+    })
+
+    const ids = [taskId, listId, itemId, habitId, habitEntryId]
+    const partner = await pull(h, {
+      userId: USER_B,
+      householdId: HOUSEHOLD,
+      cursor: 0,
+    })
+    expect(partner.removed).toEqual([])
+    for (const id of ids) expect(JSON.stringify(partner)).not.toContain(id)
+
+    // The owner still gets every row (the deleted task as a tombstone).
+    const owner = await pull(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      cursor: 0,
+    })
+    expect(owner.removed).toEqual([])
+    expect(new Set(owner.items.map(item => item.entityId))).toEqual(
+      new Set(ids),
+    )
+
+    // A feed row from before migration 0017 has no recorded predecessor, so
+    // it keeps the old behaviour and is sent as a removal.
+    h.db
+      .prepare(
+        "UPDATE change_feed SET prev_visibility = 'unknown' WHERE entity_id = ?",
+      )
+      .run(taskId)
+    const legacy = await pull(h, {
+      userId: USER_B,
+      householdId: HOUSEHOLD,
+      cursor: 0,
+    })
+    expect(legacy.removed).toEqual([{ entityType: 'task', entityId: taskId }])
+  })
+
+  it('removes an un-shared row once, then keeps its private edits from the partner', async () => {
+    const h = makeHarness()
+    const taskId = uuidV7()
+
+    await push(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      entries: [
+        entry({
+          entityType: 'task',
+          entityId: taskId,
+          baseVersion: 0,
+          patch: { title: 'مشترک' },
+        }),
+      ],
+    })
+    const held = await pull(h, {
+      userId: USER_B,
+      householdId: HOUSEHOLD,
+      cursor: 0,
+    })
+    expect(held.items.map(item => item.entityId)).toEqual([taskId])
+
+    await push(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      entries: [
+        entry({
+          entityType: 'task',
+          entityId: taskId,
+          baseVersion: 1,
+          patch: { visibility: 'private' },
+        }),
+      ],
+    })
+    const unshared = await pull(h, {
+      userId: USER_B,
+      householdId: HOUSEHOLD,
+      cursor: held.nextCursor,
+    })
+    expect(unshared.items).toEqual([])
+    expect(unshared.removed).toEqual([{ entityType: 'task', entityId: taskId }])
+
+    // Later private edits are private activity: no further removal ids.
+    await push(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      entries: [
+        entry({
+          entityType: 'task',
+          entityId: taskId,
+          baseVersion: 2,
+          patch: { title: 'حالا خصوصی' },
+        }),
+      ],
+    })
+    const after = await pull(h, {
+      userId: USER_B,
+      householdId: HOUSEHOLD,
+      cursor: unshared.nextCursor,
+    })
+    expect(after.removed).toEqual([])
+    expect(JSON.stringify(after)).not.toContain(taskId)
+  })
+
   it("inherits a list item's visibility from its list and refuses to widen it", async () => {
     const h = makeHarness()
     const listId = uuidV7()
@@ -3005,7 +3189,8 @@ describe('inherited visibility is parent-gated (ADR-0011)', () => {
       cursor: 0,
     })
     expect(partner.items.find(item => item.entityId === itemId)).toBeUndefined()
-    expect(partner.removed).toContainEqual({
+    // Private from creation, so the partner never learns its id either.
+    expect(partner.removed).not.toContainEqual({
       entityType: 'listItem',
       entityId: itemId,
     })

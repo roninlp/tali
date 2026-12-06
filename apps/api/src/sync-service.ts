@@ -1590,12 +1590,24 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
                 : parentAllowsChild(parent, input)
           const visible = ownVisible && inheritedVisible
 
+          // A removal is owed only to a member who could hold the row: their
+          // own, or shared after this write or before it. A partner's row
+          // that was private all along never reaches them, not even as an id
+          // (ADR-0011). `unknown` (pre-0017 rows, or a pruned predecessor)
+          // keeps the old always-remove behaviour.
+          const mayHold =
+            row.ownerId === input.userId ||
+            row.prevVisibility === 'unknown' ||
+            row.prevVisibility === 'shared' ||
+            feedVisibility(row.entityType, row.visibility) === 'shared'
+
           // A list/habit that becomes invisible (private to the other member,
           // or hard-purged) must remove its children from the partner's mirror
           // even when those children have no new feed rows of their own.
           if (
             (row.entityType === 'list' || row.entityType === 'habit') &&
-            (state === undefined || !ownVisible)
+            (state === undefined || !ownVisible) &&
+            mayHold
           ) {
             parentsToCascade.push({
               entityType: row.entityType,
@@ -1627,7 +1639,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
 
           // DP-9: a spouse's visibility flip must reach this mirror as a
           // removal. It is not a delete and queues no mutation.
-          addRemoved(row)
+          if (mayHold) addRemoved(row)
         }
 
         if (parentsToCascade.length > 0) {

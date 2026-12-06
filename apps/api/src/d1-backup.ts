@@ -112,6 +112,7 @@ export const runD1Backup = async (
   const dump = await Effect.runPromise(
     Effect.provide(dumpDatabase, dumpLayer(env.DB)),
   )
+  // The one encoding of the script: uploaded, hashed and measured as is.
   const bytes = new TextEncoder().encode(dump.sql)
   const database = env.BACKUP_DATABASE_NAME?.trim() || 'tali'
   const retentionDays = backupRetentionDays(env)

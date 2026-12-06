@@ -17,7 +17,7 @@ const PREFERENCE_COLUMNS =
   `checked_item_placement AS checkedItemPlacement, ` +
   `created_at AS createdAt, updated_at AS updatedAt`
 
-interface PreferencesRow extends Omit<
+export interface PreferencesRow extends Omit<
   UserPreferences,
   'dashboardSectionOrder'
 > {
@@ -28,7 +28,8 @@ const asSectionOrder = Schema.decodeOption(
   Schema.fromJsonString(Schema.Array(DashboardSection)),
 )
 
-const toPreferences = (row: PreferencesRow): UserPreferences =>
+/** A stored row (camelCase columns) → the domain value. */
+export const toPreferences = (row: PreferencesRow): UserPreferences =>
   new UserPreferences({
     ...row,
     dashboardSectionOrder: Option.getOrElse(

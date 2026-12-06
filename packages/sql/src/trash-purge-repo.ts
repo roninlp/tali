@@ -149,9 +149,11 @@ export class TrashPurgeRepo extends Context.Service<TrashPurgeRepo>()(
         const scope = definition.scope
         return sql`
           INSERT INTO change_feed
-            (household_id, entity_type, entity_id, op, version, updated_at, owner_id, visibility)
+            (household_id, entity_type, entity_id, op, version, updated_at, owner_id, visibility,
+             prev_visibility)
           SELECT ${sql.literal(scope.householdId)}, ${definition.entityType}, id, 'delete',
-                 version, ${now}, ${sql.literal(scope.ownerId)}, ${sql.literal(scope.visibility)}
+                 version, ${now}, ${sql.literal(scope.ownerId)}, ${sql.literal(scope.visibility)},
+                 ${sql.literal(scope.visibility)}
           FROM ${sql.literal(definition.table)}
           WHERE ${sql.literal(scope.householdId)} IS NOT NULL AND ${where}
         `

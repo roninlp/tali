@@ -26,7 +26,7 @@ export const PreferencesRoutes = HttpRouter.use(router =>
   Effect.gen(function* () {
     const auth = yield* AuthService
     const preferences = yield* PreferencesService
-    const principal = principalResolver(auth, preferences)
+    const principal = principalResolver(auth)
     const session = sessionResolver(auth)
 
     yield* router.add(

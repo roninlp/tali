@@ -107,11 +107,15 @@ export class FakeD1 {
    */
   statementCalls = 0
 
+  /** The SQL of every executed statement, in order (batch members included). */
+  readonly executedSql: Array<string> = []
+
   constructor(readonly db: DatabaseSync) {}
 
   prepare(sql: string): BoundStatement {
     return new BoundStatement(this.db, sql, [], () => {
       this.statementCalls += 1
+      this.executedSql.push(sql)
     })
   }
 

@@ -229,6 +229,41 @@ describe('trash purge through sync', () => {
     expect(foreign.entries).toEqual([])
   })
 
+  it('tells only the owner about a purged row that was private from creation', async () => {
+    const h = makeHarness()
+    const { taskId: sharedTask } = await seed(h)
+    const privateTask = uuidV7()
+    await push(h, USER_A, [
+      entry({
+        entityType: 'task',
+        entityId: privateTask,
+        baseVersion: 0,
+        patch: { title: 'خصوصی', visibility: 'private' },
+      }),
+    ])
+    await push(h, USER_A, [
+      entry({
+        entityType: 'task',
+        entityId: privateTask,
+        baseVersion: 1,
+        op: 'delete',
+      }),
+    ])
+    const cursor = maxSeq(h)
+
+    expect((await purge(h)).purged).toBe(1)
+
+    const owner = await pull(h, USER_A, cursor)
+    expect(owner.removed).toEqual([
+      { entityType: 'task', entityId: privateTask },
+    ])
+    const partner = await pull(h, USER_B, cursor)
+    expect(partner.removed).toEqual([])
+    expect(JSON.stringify(partner)).not.toContain(privateTask)
+    // The shared rows the partner holds are untouched.
+    expect(JSON.stringify(partner)).not.toContain(sharedTask)
+  })
+
   it('answers a queued edit of a purged row with a tombstone instead of re-creating it', async () => {
     const h = makeHarness()
     const { habitId, taskId } = await seed(h)
