@@ -33,7 +33,8 @@ The five flows:
 
 The flows target the accessibility tree (`getByRole`, `getByLabel`) wherever the
 markup has a name, and a `data-` attribute only where it does not
-(`[data-today-source]`, `li[data-done]`, `[data-calendar-*]`). Class names are
+(the household invite code's `data-testid`, `[data-offline]` on Today's source
+status, `[data-calendar-*]`). Class names are
 not a contract: the Tailwind refactor removed `.today-list`, `.lists-item` and
 `.lists-index-card`, and the suite went red until the selectors moved. If a flow
 needs a hook that does not exist, add a real `aria-label` first — the a11y pass
@@ -65,10 +66,10 @@ are exercised through the production code path immediately behind the tap.
 
 **Offline reload.** The SPA is served by Vite and `public/sw.js` deliberately
 caches no app shell, so `context.setOffline(true)` + `reload()` cannot load the
-document at all. Flow 2 cuts only the API origin (`localhost:8787`), reloads,
-and lets the app boot from IndexedDB and the cached session. The visible badge
-is therefore "ارتباط با سرور برقرار نشد؛ نمایش از حافظهٔ محلی", not the
-navigator-offline wording. A real app-shell cache is outside the Must scope.
+document at all. Flow 2 cuts only the API origin (`localhost:8787`), makes
+`navigator.onLine` report false, reloads, and lets the app boot from IndexedDB
+and the cached session; reconnecting flips `navigator.onLine` back and fires
+`online`. A real app-shell cache is outside the Must scope.
 
 **Notification Done.** `alchemy dev` cannot deliver Web Push, and Playwright
 cannot click an OS notification. Flow 4 writes the record the service worker

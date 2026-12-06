@@ -44,7 +44,14 @@ export default defineConfig({
     { name: 'seed', testMatch: /seed\.setup\.ts/ },
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      // `E2E_BROWSER_CHANNEL=chrome` runs on the installed Google Chrome where
+      // Playwright's own browser download is unavailable.
+      use: {
+        ...devices['Desktop Chrome'],
+        ...(process.env.E2E_BROWSER_CHANNEL === undefined
+          ? {}
+          : { channel: process.env.E2E_BROWSER_CHANNEL }),
+      },
       dependencies: ['seed'],
     },
   ],
