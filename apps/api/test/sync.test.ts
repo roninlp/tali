@@ -61,6 +61,7 @@ const pull = (
     readonly householdId: string
     readonly cursor: number
     readonly limit?: number
+    readonly epoch?: string
   },
 ): Promise<SyncPullResponse> =>
   harness.run(
@@ -91,6 +92,7 @@ const bootstrap = (
     readonly userId: string
     readonly householdId: string
     readonly offset?: number
+    readonly pageToken?: string
     readonly limit?: number
   },
 ): Promise<SyncBootstrapResponse> =>
@@ -2089,6 +2091,213 @@ describe('sync engine', () => {
     expect(stale.resetRequired).toBe(true)
     expect(stale.entries).toEqual([])
     expect(stale.nextCursor).toBe(7)
+  })
+})
+
+describe('restored database (sync epoch)', () => {
+  const epochOf = (h: Harness): string =>
+    (
+      h.db.prepare('SELECT epoch FROM sync_meta WHERE id = 1').get() as {
+        readonly epoch: string
+      }
+    ).epoch
+
+  const seedOne = async (h: Harness): Promise<number> => {
+    const result = await push(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      entries: [entry({ entityId: uuidV7(), baseVersion: 0 })],
+    })
+    return result.cursor
+  }
+
+  it('requires a reset for a cursor ahead of the newest feed row', async () => {
+    const h = makeHarness()
+    const seq = await seedOne(h)
+
+    // The restored feed ends at `seq`; this device had already pulled past it.
+    const ahead = await pull(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      cursor: seq + 5,
+    })
+    expect(ahead.resetRequired).toBe(true)
+    expect(ahead.entries).toEqual([])
+    expect(ahead.nextCursor).toBe(seq + 5)
+
+    const current = await pull(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      cursor: seq,
+    })
+    expect(current.resetRequired).toBe(false)
+  })
+
+  it('returns the epoch from pull and bootstrap, and resets a client on a different one', async () => {
+    const h = makeHarness()
+    const epoch = epochOf(h)
+    expect(epoch).toMatch(/^[0-9a-f]{32}$/)
+    const seq = await seedOne(h)
+
+    const boot = await bootstrap(h, { userId: USER_A, householdId: HOUSEHOLD })
+    expect(boot.epoch).toBe(epoch)
+    expect(boot.cursor).toBe(seq)
+
+    const same = await pull(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      cursor: 0,
+      epoch,
+    })
+    expect(same.resetRequired).toBe(false)
+    expect(same.epoch).toBe(epoch)
+    expect(same.items).toHaveLength(1)
+
+    // A restore rotated the epoch and new writes moved the feed past the old
+    // cursor: only the epoch can still tell the two histories apart.
+    h.db.exec(
+      'UPDATE sync_meta SET epoch = lower(hex(randomblob(16))) WHERE id = 1',
+    )
+    await seedOne(h)
+    const stale = await pull(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      cursor: seq,
+      epoch,
+    })
+    expect(stale.resetRequired).toBe(true)
+    expect(stale.entries).toEqual([])
+    expect(stale.epoch).toBe(epochOf(h))
+    expect(stale.epoch).not.toBe(epoch)
+  })
+
+  it('keeps serving a client that predates the epoch (no epoch sent)', async () => {
+    const h = makeHarness()
+    const seq = await seedOne(h)
+    h.db.exec(
+      'UPDATE sync_meta SET epoch = lower(hex(randomblob(16))) WHERE id = 1',
+    )
+    const second = await seedOne(h)
+
+    const legacy = await pull(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      cursor: seq,
+    })
+    expect(legacy.resetRequired).toBe(false)
+    expect(legacy.items).toHaveLength(1)
+    expect(legacy.nextCursor).toBe(second)
+  })
+})
+
+describe('bootstrap keyset paging', () => {
+  /** Walk every page by token; returns the ids in delivery order. */
+  const walk = async (
+    h: Harness,
+    limit: number,
+    between?: (page: number, delivered: ReadonlyArray<string>) => void,
+  ): Promise<ReadonlyArray<string>> => {
+    const ids: Array<string> = []
+    let pageToken: string | undefined
+    for (let page = 0; page < 100; page += 1) {
+      const result = await bootstrap(h, {
+        userId: USER_A,
+        householdId: HOUSEHOLD,
+        limit,
+        ...(pageToken === undefined ? {} : { pageToken }),
+      })
+      ids.push(...result.items.map(item => item.entityId))
+      if (!result.hasMore) {
+        expect(result.nextPageToken).toBeUndefined()
+        return ids
+      }
+      expect(result.nextPageToken).toBeDefined()
+      pageToken = result.nextPageToken
+      between?.(page, ids)
+    }
+    throw new Error('bootstrap never finished')
+  }
+
+  /** Tasks and notes that all share one `updated_at` (ties across tables). */
+  const seedTies = (h: Harness, count: number): ReadonlyArray<string> => {
+    const at = '2026-02-01T00:00:00.000Z'
+    const ids: Array<string> = []
+    for (let index = 0; index < count; index += 1) {
+      const id = uuidV7()
+      ids.push(id)
+      const table = index % 2 === 0 ? 'tasks' : 'notes'
+      h.db.exec(`
+        INSERT INTO ${table} (id, title, owner_id, household_id, created_at, updated_at, version)
+        VALUES ('${id}', 'ردیف ${index}', '${USER_A}', '${HOUSEHOLD}', '${at}', '${at}', 1)
+      `)
+    }
+    return ids
+  }
+
+  it('returns every row exactly once across pages, ties on updated_at included', async () => {
+    const h = makeHarness()
+    const ids = seedTies(h, 7)
+    const early = uuidV7()
+    h.db.exec(`
+      INSERT INTO occasions
+        (id, title, owner_id, household_id, origin_date, created_at, updated_at, version)
+      VALUES ('${early}', 'زودتر', '${USER_A}', '${HOUSEHOLD}', '2026-01-04',
+        '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 1)
+    `)
+
+    for (const limit of [1, 2, 3, 500]) {
+      const seen = await walk(h, limit)
+      expect(seen).toHaveLength(ids.length + 1)
+      expect(new Set(seen).size).toBe(seen.length)
+      expect(seen[0]).toBe(early)
+      expect([...seen].sort()).toEqual([...ids, early].sort())
+    }
+  })
+
+  it('does not lose a row when an earlier row is updated between page requests', async () => {
+    const h = makeHarness()
+    const ids = seedTies(h, 6)
+
+    // After the first page, a row the device already received is updated
+    // (it moves to the end of the order). Offset paging shifted every later
+    // row one place left and skipped the one at the page boundary.
+    let moved: string | undefined
+    const seen = await walk(h, 2, (page, delivered) => {
+      if (page !== 0) return
+      moved = delivered[0]
+      for (const table of ['tasks', 'notes']) {
+        h.db
+          .prepare(
+            `UPDATE ${table} SET updated_at = '2026-03-01T00:00:00.000Z', version = 2 WHERE id = ?`,
+          )
+          .run(moved ?? '')
+      }
+    })
+
+    expect(moved).toBeDefined()
+    // Every row arrives; the updated one is delivered again at its new position.
+    expect(new Set(seen)).toEqual(new Set(ids))
+    expect(seen.filter(id => id === moved)).toHaveLength(2)
+  })
+
+  it('still pages by the legacy offset for clients that predate the token', async () => {
+    const h = makeHarness()
+    const ids = seedTies(h, 5)
+    const seen: Array<string> = []
+    let offset = 0
+    for (;;) {
+      const page = await bootstrap(h, {
+        userId: USER_A,
+        householdId: HOUSEHOLD,
+        offset,
+        limit: 2,
+      })
+      seen.push(...page.items.map(item => item.entityId))
+      expect(page.nextOffset).toBe(offset + page.items.length)
+      if (!page.hasMore) break
+      offset = page.nextOffset
+    }
+    expect([...seen].sort()).toEqual([...ids].sort())
   })
 })
 

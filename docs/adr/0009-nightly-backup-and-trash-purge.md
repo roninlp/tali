@@ -83,8 +83,12 @@ The backup target had two plausible shapes:
   query budget.
 - **A Worker-written SQL script to R2.** `d1-dump.ts` reads `sqlite_schema`
   (including the FTS5 virtual table, excluding its shadow tables) and one
-  `SELECT *` per table, then renders an importable script with chunked
-  multi-row `INSERT`s. `d1-backup.ts` writes
+  `SELECT *` per table — all tables in one `D1Client.batch()`, which D1 runs as
+  a single transaction, so the dump is a consistent snapshot — then renders an
+  importable script with chunked multi-row `INSERT`s. The script ends by
+  rotating `sync_meta.epoch` (migration 0016): a restored database is a new
+  feed history, and a device holding the old epoch re-bootstraps instead of
+  trusting a cursor the restored feed reuses. `d1-backup.ts` writes
   `backups/<UTC date>/<database>.sql` and, **after it**,
   `backups/<UTC date>/manifest.json`.
 - **The manifest is the commit marker.** It records the size, SHA-256, per-table

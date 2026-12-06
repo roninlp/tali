@@ -15,7 +15,7 @@ import {
   resolveInheritedVisibility,
   type SyncBootstrapResponse,
   type SyncEntityRow,
-  type SyncEntityType,
+  SyncEntityType,
   type SyncPullResponse,
   SyncPushEntry,
   type SyncPushResponse,
@@ -28,6 +28,7 @@ import {
   SyncRepo,
   SyncRepoLive,
   type AppliedMutation,
+  type BootstrapKey,
   type EntityRef,
   type FeedRow,
   type ResolvedSyncEntityDefinition,
@@ -55,6 +56,32 @@ export const FEED_RETENTION_MS = 90 * 24 * 60 * 60 * 1000
 const DEFAULT_PULL_LIMIT = 500
 const MAX_PULL_LIMIT = 1000
 const MAX_PUSH_ENTRIES = 200
+
+/**
+ * The bootstrap keyset token: the last page row's `(updatedAt, entityType,
+ * entityId)` as a JSON tuple. Clients treat it as opaque.
+ */
+const BootstrapPageToken = Schema.fromJsonString(
+  Schema.Tuple([Schema.String, SyncEntityType, Schema.String]),
+)
+const decodePageToken = Schema.decodeUnknownOption(BootstrapPageToken)
+const encodePageToken = Schema.encodeSync(BootstrapPageToken)
+
+/** A bootstrap `pageToken` as a keyset position, or `undefined` if malformed. */
+export const decodeBootstrapPageToken = (
+  token: string,
+): BootstrapKey | undefined =>
+  Option.match(decodePageToken(token), {
+    onNone: () => undefined,
+    onSome: ([updatedAt, entityType, entityId]) => ({
+      updatedAt,
+      entityType,
+      entityId,
+    }),
+  })
+
+const bootstrapPageToken = (key: BootstrapKey): string =>
+  encodePageToken([key.updatedAt, key.entityType, key.entityId])
 
 /**
  * Hard ceiling on the D1 batches one push may issue, including its first
@@ -1350,6 +1377,8 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
       readonly householdId: string
       readonly cursor: number
       readonly limit?: number
+      /** The epoch the client's cursor belongs to; absent from older clients. */
+      readonly epoch?: string | undefined
     }): Effect.Effect<SyncPullResponse> =>
       Effect.gen(function* () {
         const limit = Math.min(
@@ -1364,14 +1393,30 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
         // The feed can't serve entries between the cursor and the oldest
         // retained seq. Cursor 0 on an aged feed is stale too: fresh mirrors
         // re-bootstrap rather than silently missing live rows (§3.2/DP-8).
-        // An empty feed with a non-zero cursor is the same situation (a wiped
-        // or restored database): the client must re-bootstrap rather than keep
-        // a mirror the feed can no longer correct. A trash purge never empties
-        // the feed: each purged row leaves one removal row for this pull.
-        const min = yield* repo.minSeq
+        //
+        // A cursor *ahead* of the newest feed row (an empty feed included)
+        // belongs to another database history: a wiped or restored database
+        // whose feed restarted below it. A trash purge never empties the feed
+        // (each purged row leaves one removal row for this pull), and AUTOINCREMENT
+        // never reuses a seq, so on a live database this cannot happen.
+        //
+        // Once new writes push the restored feed past an old cursor, only the
+        // epoch can tell the histories apart: a client that sent the epoch it
+        // bootstrapped from and finds a different one must re-bootstrap. A
+        // client that predates the epoch sends none and gets the first two
+        // checks only.
+        const position = yield* repo.feedPosition
+        const min = position.minSeq
+        const epochChanged =
+          input.epoch !== undefined &&
+          position.epoch !== undefined &&
+          input.epoch !== position.epoch
         const resetRequired =
-          (Option.isSome(min) && input.cursor < min.value - 1) ||
-          (Option.isNone(min) && input.cursor > 0)
+          epochChanged ||
+          input.cursor > position.maxSeq ||
+          (Option.isSome(min) && input.cursor < min.value - 1)
+        const epoch =
+          position.epoch === undefined ? {} : { epoch: position.epoch }
         if (resetRequired) {
           return {
             entries: [],
@@ -1380,6 +1425,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
             nextCursor: input.cursor,
             hasMore: false,
             resetRequired: true,
+            ...epoch,
           }
         }
 
@@ -1512,13 +1558,17 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
           nextCursor,
           hasMore,
           resetRequired: false,
+          ...epoch,
         }
       }).pipe(Effect.orDie)
 
     const bootstrap = (input: {
       readonly userId: string
       readonly householdId: string
+      /** Legacy paging for clients that predate `pageToken`. */
       readonly offset?: number
+      /** The previous page's `nextPageToken`; wins over `offset`. */
+      readonly pageToken?: string | undefined
       readonly limit?: number
     }): Effect.Effect<SyncBootstrapResponse> =>
       Effect.gen(function* () {
@@ -1527,14 +1577,25 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
           MAX_PULL_LIMIT,
         )
         const offset = Math.max(input.offset ?? 0, 0)
+        const after =
+          input.pageToken === undefined
+            ? undefined
+            : decodeBootstrapPageToken(input.pageToken)
+        if (input.pageToken !== undefined && after === undefined) {
+          // The route refuses a malformed token with a 400 before this runs.
+          return yield* Effect.die(new Error('invalid bootstrap page token'))
+        }
         // Read the high-water cursor *before* the visible rows. A write that
         // lands during paging then has a `seq` above the cursor and is delivered
         // by the next incremental pull; reading it afterwards could skip a row
-        // that the page did not include.
-        const cursor = yield* repo.maxSeq
+        // that the page did not include. The client keeps the first page's
+        // cursor, i.e. the position before any row was read.
+        const position = yield* repo.feedPosition
+        const cursor = position.maxSeq
         const refs = yield* repo.bootstrapPage({
           householdId: input.householdId,
           userId: input.userId,
+          after,
           offset,
           limit,
         })
@@ -1567,9 +1628,20 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
           return parentAllowsChild(parent, input)
         })
 
-        // `nextOffset` advances over the refs consumed, not the visible rows,
-        // so a filtered page can never make the client re-read or skip a ref.
-        return { items, nextOffset: offset + page.length, hasMore, cursor }
+        // `nextOffset` / `nextPageToken` advance over the refs consumed, not
+        // the visible rows, so a filtered page can never make the client
+        // re-read or skip a ref.
+        const last = page.at(-1)
+        return {
+          items,
+          nextOffset: offset + page.length,
+          hasMore,
+          cursor,
+          ...(hasMore && last !== undefined
+            ? { nextPageToken: bootstrapPageToken(last) }
+            : {}),
+          ...(position.epoch === undefined ? {} : { epoch: position.epoch }),
+        }
       }).pipe(Effect.orDie)
 
     return { pull, bootstrap, push }

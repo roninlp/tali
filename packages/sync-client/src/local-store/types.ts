@@ -225,7 +225,25 @@ export interface LocalStore {
 
   /** The last feed `seq` applied to the mirror (0 = nothing seen yet). */
   cursor: () => Promise<number>
-  setCursor: (seq: number) => Promise<void>
+  /**
+   * Advance the cursor (never backwards: a stale pull must not rewind it).
+   * `epoch`, when given, records the server database epoch the cursor belongs
+   * to; a pull only returns the epoch the client sent, or the server's when
+   * the client had none yet.
+   */
+  setCursor: (seq: number, epoch?: string) => Promise<void>
+  /**
+   * The server database epoch the cursor belongs to; `undefined` before the
+   * first pull/bootstrap against a server that reports one.
+   */
+  epoch: () => Promise<string | undefined>
+  /**
+   * Replace the cursor and its epoch after a completed bootstrap. Unlike
+   * `setCursor` it may move the cursor **backwards**: a restored server's feed
+   * restarts below the cursor this device held, and keeping the old, higher
+   * cursor would skip every change up to it.
+   */
+  resetCursor: (seq: number, epoch: string | undefined) => Promise<void>
 
   /** Draft text survives a reload without touching the sync path. */
   saveDraft: (key: string, value: string) => Promise<void>

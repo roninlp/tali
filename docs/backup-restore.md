@@ -59,7 +59,8 @@ It covers:
 - one backup + manifest per night for N nights, manifest verification and the
   retention window (including “never delete the newest complete backup”);
 - a full rebuild: migrations → dump → fresh database → sync bootstrap + push +
-  pull + FTS search.
+  pull + FTS search, with a rotated sync epoch that resets a device holding
+  the old one.
 
 To drive the **real Worker** path locally, boot the stack and invoke the
 scheduled handler with a real cron expression. `alchemy dev` also runs its own
@@ -157,6 +158,32 @@ Create a separate Worker environment/stage bound to the restored database, or
 rename/re-point the D1 binding in `infra/alchemy.run.ts` and redeploy. Never
 import over the live database: the script is not an incremental migration.
 
+**The sync epoch must change on every restore.** A restored `change_feed`
+restarts below the cursors live devices already hold, so new writes would
+reuse `seq` numbers those devices have passed and they would silently miss
+them (and keep rows the restore rolled back). `sync_meta.epoch` (migration
+0016) names the feed history: devices send it with every pull and re-bootstrap
+when it differs. The dump's last statement rotates it, so an import of a
+nightly dump needs no extra step. Confirm it differs from the live database:
+
+```sh
+pnpm dlx wrangler d1 execute tali-restore-drill --remote \
+  --command "SELECT epoch FROM sync_meta;"
+```
+
+Any **other** restore path (D1 Time Travel, a hand-made import, a dump taken
+before migration 0016 applied) must rotate it explicitly before devices
+reconnect:
+
+```sh
+pnpm dlx wrangler d1 execute <database> --remote \
+  --command "UPDATE sync_meta SET epoch = lower(hex(randomblob(16)));"
+```
+
+Devices whose cursor is ahead of the restored feed's newest `seq` are reset
+even without the epoch; the epoch is what still catches them once new writes
+have moved the feed past their cursor.
+
 ## Deploy-only step (not exercised in this repo)
 
 The deploy path has never been exercised here (#44: no Cloudflare credentials),
@@ -183,9 +210,12 @@ operational:
 
 - The provider's D1 export endpoint cannot export this database because
   `notes_fts` is an FTS5 virtual table; that is why the Worker writes the dump.
-- One `SELECT *` per table means the dump is loaded into Worker memory. The
-  product is a two-user household; if a table ever grows beyond Worker memory,
-  the dump needs per-table paging (and a larger CPU budget).
+- The dump reads every table with one `SELECT *` inside **one** D1 batch, so
+  it is a consistent snapshot (a batch is a single transaction), and the whole
+  database is loaded into Worker memory. The product is a two-user household;
+  if a table ever grows beyond Worker memory, the dump needs per-table paging
+  (and a larger CPU budget) and would then have to give up the single-batch
+  snapshot or rely on D1 Time Travel bookmarks instead.
 - `wrangler d1 execute --file` is subject to D1's statement-size limit. The dump
   splits `INSERT`s at 60 KB / 100 rows, measured in UTF-8 bytes (so Persian text
   gets the same margin). A single row larger than the 60 KB budget cannot be

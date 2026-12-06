@@ -50,10 +50,15 @@ const page = <A>(pages: ReadonlyArray<A>): (() => A) => {
 }
 
 const transport = (parts: {
-  readonly pull?: (cursor: number, limit: number) => Promise<SyncPullResponse>
+  readonly pull?: (
+    cursor: number,
+    limit: number,
+    epoch?: string,
+  ) => Promise<SyncPullResponse>
   readonly bootstrap?: (
     offset: number,
     limit: number,
+    pageToken?: string,
   ) => Promise<SyncBootstrapResponse>
   readonly push?: (
     entries: ReadonlyArray<SyncPushEntry>,
@@ -533,6 +538,137 @@ describe('client sync engine', () => {
     expect(await store.get('listItem', stale)).toBeUndefined()
     expect(await store.get('listItem', fresh)).toBeDefined()
     expect(await store.cursor()).toBe(41)
+    store.close()
+  })
+
+  it('re-bootstraps on a new server epoch and moves the cursor back to the restored feed', async () => {
+    const store = await open()
+    const rolledBack = uuidV7()
+    const restored = uuidV7()
+    await store.mergeServer([
+      {
+        entityType: 'listItem',
+        entityId: rolledBack,
+        version: 3,
+        updatedAt: '2026-10-19T08:00:00.000Z',
+        deletedAt: null,
+        data: { name: 'بعد از نسخهٔ پشتیبان' },
+      },
+    ])
+    // This device synced the live database up to seq 50 in epoch "live".
+    await store.setCursor(50, 'live')
+
+    // The server was restored from a backup (feed ends at 41, epoch
+    // "restored") and new writes then moved its feed past 50: only the epoch
+    // can tell the histories apart.
+    const pulls: Array<{ cursor: number; epoch: string | undefined }> = []
+    const bootstraps: Array<string | undefined> = []
+    const engine = createSyncEngine(
+      transport({
+        pull: async (cursor, _limit, epoch) => {
+          pulls.push({ cursor, epoch })
+          return epoch === 'restored'
+            ? { ...emptyPull(cursor), epoch: 'restored' }
+            : { ...emptyPull(cursor), resetRequired: true, epoch: 'restored' }
+        },
+        bootstrap: async (_offset, _limit, pageToken) => {
+          bootstraps.push(pageToken)
+          return pageToken === undefined
+            ? {
+                items: [],
+                nextOffset: 0,
+                hasMore: true,
+                cursor: 41,
+                nextPageToken: 'page-2',
+                epoch: 'restored',
+              }
+            : {
+                items: [
+                  {
+                    entityType: 'listItem',
+                    entityId: restored,
+                    version: 2,
+                    updatedAt: '2026-10-18T08:00:00.000Z',
+                    deletedAt: null,
+                    data: { name: 'بازیابی‌شده' },
+                  },
+                ],
+                nextOffset: 1,
+                hasMore: false,
+                cursor: 60,
+                epoch: 'restored',
+              }
+        },
+      }),
+    )
+
+    await engine.sync(store)
+
+    expect(pulls).toEqual([{ cursor: 50, epoch: 'live' }])
+    // Keyset paging: the second page is requested by the first page's token.
+    expect(bootstraps).toEqual([undefined, 'page-2'])
+    // The row the restore rolled back is gone; the restored one is mirrored.
+    expect(await store.get('listItem', rolledBack)).toBeUndefined()
+    expect(await store.get('listItem', restored)).toBeDefined()
+    // The first page's cursor wins, even though it is below the old one.
+    expect(await store.cursor()).toBe(41)
+    expect(await store.epoch()).toBe('restored')
+
+    await engine.sync(store)
+    expect(pulls.at(-1)).toEqual({ cursor: 41, epoch: 'restored' })
+    expect(bootstraps).toHaveLength(2)
+    store.close()
+  })
+
+  it('adopts the server epoch from a pull when the device has none yet', async () => {
+    const store = await open()
+    await store.setCursor(7)
+    const sent: Array<string | undefined> = []
+    const engine = createSyncEngine(
+      transport({
+        pull: async (cursor, _limit, epoch) => {
+          sent.push(epoch)
+          return { ...emptyPull(cursor), epoch: 'server' }
+        },
+      }),
+    )
+
+    await engine.sync(store)
+    expect(await store.epoch()).toBe('server')
+    expect(await store.cursor()).toBe(7)
+    await engine.sync(store)
+    expect(sent).toEqual([undefined, 'server'])
+    store.close()
+  })
+
+  it('keeps working against a server that reports no epoch or page token', async () => {
+    const store = await open()
+    const offsets: Array<number> = []
+    const engine = createSyncEngine(
+      transport({
+        pull: async (cursor, _limit, epoch) => {
+          expect(epoch).toBeUndefined()
+          return cursor === 0
+            ? { ...emptyPull(0), resetRequired: true }
+            : emptyPull(cursor)
+        },
+        bootstrap: async offset => {
+          offsets.push(offset)
+          return {
+            items: [],
+            nextOffset: offset + 1,
+            hasMore: offset < 2,
+            cursor: 9,
+          }
+        },
+      }),
+    )
+
+    await engine.sync(store)
+    expect(offsets).toEqual([0, 1, 2])
+    expect(await store.cursor()).toBe(9)
+    expect(await store.epoch()).toBeUndefined()
+    await engine.sync(store)
     store.close()
   })
 
@@ -1433,5 +1569,35 @@ describe('the HTTP transport error envelope', () => {
     await expect(
       httpSyncTransport({ baseUrl: '' }).pull(0, 10),
     ).rejects.toMatchObject({ code: 'sync-failed', retryable: true })
+  })
+})
+
+describe('the HTTP transport query', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('sends the epoch and the bootstrap page token only when it has them', async () => {
+    const urls: Array<string> = []
+    vi.stubGlobal('fetch', (url: string) => {
+      urls.push(url)
+      const body = url.startsWith('/sync/pull')
+        ? emptyPull(0)
+        : { items: [], nextOffset: 0, hasMore: false, cursor: 0 }
+      return Promise.resolve(new Response(JSON.stringify(body)))
+    })
+    const http = httpSyncTransport({ baseUrl: '' })
+
+    await http.pull(3, 10)
+    await http.pull(3, 10, 'a b')
+    await http.bootstrap(0, 10)
+    await http.bootstrap(2, 10, '["t","task","x&y"]')
+
+    expect(urls).toEqual([
+      '/sync/pull?cursor=3&limit=10',
+      '/sync/pull?cursor=3&limit=10&epoch=a%20b',
+      '/sync/bootstrap?offset=0&limit=10',
+      `/sync/bootstrap?offset=2&limit=10&pageToken=${encodeURIComponent('["t","task","x&y"]')}`,
+    ])
   })
 })

@@ -101,13 +101,22 @@ const count = (
 describe('restore drill', () => {
   it('rebuilds a database from the nightly dump and runs the sync engine against it', async () => {
     const source = makeSource()
+    const sourceFake = new FakeD1(source)
 
     // The same dump path the nightly Worker runs.
     const dump = await Effect.runPromise(
       Effect.provide(
         dumpDatabase,
-        D1Client.layer({ db: new FakeD1(source).asD1Database() }),
+        D1Client.layer({ db: sourceFake.asD1Database() }),
       ),
+    )
+
+    // Every table is read in ONE batch (one D1 transaction), so the dump is a
+    // consistent snapshot rather than per-table reads interleaved with writes.
+    expect(sourceFake.batchCalls).toBe(1)
+    expect(sourceFake.batchStatementCounts).toEqual([dump.tables.length])
+    expect(dump.tables.map(table => table.name)).toEqual(
+      expect.arrayContaining(['change_feed', 'notes', 'sync_meta', 'tasks']),
     )
 
     expect(dump.sql).toContain('CREATE VIRTUAL TABLE')
@@ -118,6 +127,19 @@ describe('restore drill', () => {
     // Restore into a genuinely empty database: the dump carries schema + data.
     const restored = new DatabaseSync(':memory:')
     restored.exec(dump.sql)
+
+    // The import starts a new sync epoch: the restored feed is a different
+    // history from the one live devices hold cursors into.
+    const epochOf = (db: DatabaseSync): string =>
+      (
+        db.prepare('SELECT epoch FROM sync_meta WHERE id = 1').get() as {
+          readonly epoch: string
+        }
+      ).epoch
+    const liveEpoch = epochOf(source)
+    expect(count(restored, 'SELECT COUNT(*) AS n FROM sync_meta')).toBe(1)
+    expect(epochOf(restored)).toMatch(/^[0-9a-f]{32}$/)
+    expect(epochOf(restored)).not.toBe(liveEpoch)
 
     expect(count(restored, 'SELECT COUNT(*) AS n FROM tasks')).toBe(1)
     expect(count(restored, 'SELECT COUNT(*) AS n FROM notes')).toBe(1)
@@ -164,11 +186,22 @@ describe('restore drill', () => {
             cursor: 0,
             limit: 50,
           })
-          return { bootstrap, pushed, pulled }
+          // A device that synced against the live database: its cursor is
+          // inside the restored feed, but its epoch is the live one.
+          const liveDevice = yield* sync.pull({
+            userId: USER,
+            householdId: HOUSEHOLD,
+            cursor: 1,
+            epoch: liveEpoch,
+          })
+          return { bootstrap, pushed, pulled, liveDevice }
         }),
         layer,
       ),
     )
+
+    expect(result.bootstrap.epoch).toBe(epochOf(restored))
+    expect(result.liveDevice.resetRequired).toBe(true)
 
     const bootstrapped = result.bootstrap.items.map(item => item.entityId)
     expect(bootstrapped).toEqual(

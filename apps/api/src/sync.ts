@@ -11,6 +11,7 @@ import {
 } from './http-envelope.js'
 import { requireHousehold, sessionResolver } from './principal.js'
 import {
+  decodeBootstrapPageToken,
   SyncContended,
   SyncEntityForbidden,
   SyncInvalidPatch,
@@ -65,11 +66,15 @@ export const SyncRoutes = HttpRouter.use(router =>
             'cursor and limit must be non-negative integers',
           )
         }
+        // Optional: a client that predates the epoch sends none (and gets no
+        // epoch check), see `SyncPullResponse.epoch`.
+        const epoch = url.searchParams.get('epoch') || undefined
         const page = yield* sync.pull({
           userId: context.user.id,
           householdId,
           cursor,
           limit,
+          epoch,
         })
         return yield* json(200, page)
       }).pipe(
@@ -100,10 +105,20 @@ export const SyncRoutes = HttpRouter.use(router =>
             'offset and limit must be non-negative integers',
           )
         }
+        // The keyset token wins over the legacy `offset` (clients that
+        // predate the token keep paging by offset).
+        const pageToken = url.searchParams.get('pageToken') || undefined
+        if (
+          pageToken !== undefined &&
+          decodeBootstrapPageToken(pageToken) === undefined
+        ) {
+          return yield* fail(400, 'BadRequest', 'pageToken is malformed')
+        }
         const page = yield* sync.bootstrap({
           userId: context.user.id,
           householdId,
           offset,
+          pageToken,
           limit,
         })
         return yield* json(200, page)

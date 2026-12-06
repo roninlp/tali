@@ -134,14 +134,28 @@ export const SyncPullResponse = Schema.Struct({
   /** Max `seq` actually returned (resumable), never below the request cursor. */
   nextCursor: Schema.Int,
   hasMore: Schema.Boolean,
-  /** True when the cursor predates the retained feed window; re-bootstrap. */
+  /**
+   * True when the cursor cannot be served incrementally: it predates the
+   * retained feed window, is ahead of the newest feed row, or belongs to
+   * another database epoch (a restored backup). The client re-bootstraps.
+   */
   resetRequired: Schema.Boolean,
+  /**
+   * The server's database epoch. The client stores it next to its cursor and
+   * sends it back on the next pull; a mismatch answers `resetRequired`.
+   * Optional so a client tolerates a server that predates it.
+   */
+  epoch: Schema.optional(Schema.String),
 })
 export type SyncPullResponse = Schema.Schema.Type<typeof SyncPullResponse>
 
 /**
  * Fresh install / cleared mirror / `resetRequired` (§3.3). Returns the visible
- * live rows, paged by `offset`, plus the feed cursor to continue incrementally.
+ * live rows plus the feed cursor to continue incrementally.
+ *
+ * Paged by keyset: pass `nextPageToken` back as `pageToken` for the next page.
+ * `nextOffset` is the legacy `offset` paging, kept for clients that predate
+ * the token; offset paging can skip a row that changes between page requests.
  */
 export const SyncBootstrapResponse = Schema.Struct({
   items: Schema.Array(SyncEntityRow),
@@ -149,6 +163,10 @@ export const SyncBootstrapResponse = Schema.Struct({
   hasMore: Schema.Boolean,
   /** Max feed `seq` at bootstrap; the client continues from here. */
   cursor: Schema.Int,
+  /** Opaque keyset token for the next page; present when `hasMore`. */
+  nextPageToken: Schema.optional(Schema.String),
+  /** The database epoch `cursor` belongs to (see `SyncPullResponse.epoch`). */
+  epoch: Schema.optional(Schema.String),
 })
 export type SyncBootstrapResponse = Schema.Schema.Type<
   typeof SyncBootstrapResponse

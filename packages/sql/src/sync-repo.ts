@@ -48,6 +48,32 @@ export interface FeedRow {
   readonly visibility: string
 }
 
+/**
+ * A bootstrap row's position in the global page order. The tuple is unique, so
+ * it is a total order and a keyset page token.
+ */
+export interface BootstrapKey {
+  readonly updatedAt: string
+  readonly entityType: SyncEntityType
+  readonly entityId: string
+}
+
+/**
+ * The bootstrap order in JS. SQLite orders with BINARY collation; keep the
+ * merge identical so a chunk-local LIMIT prefix cannot disagree with the
+ * global order (and with the keyset comparison in SQL).
+ */
+const compareBootstrapKeys = (left: BootstrapKey, right: BootstrapKey) => {
+  if (left.updatedAt !== right.updatedAt) {
+    return left.updatedAt < right.updatedAt ? -1 : 1
+  }
+  if (left.entityType !== right.entityType) {
+    return left.entityType < right.entityType ? -1 : 1
+  }
+  if (left.entityId === right.entityId) return 0
+  return left.entityId < right.entityId ? -1 : 1
+}
+
 interface AppliedRow {
   readonly clientMutationId: string
   readonly entityType: SyncEntityType
@@ -301,8 +327,19 @@ export class SyncRepo extends Context.Service<SyncRepo>()('SyncRepo', {
      *
      * The per-entity branches are `UNION ALL`ed with a literal entity type, so
      * paging/ordering is one global sequence: `updated_at`, then type/id as a
-     * stable tiebreak. Hydration happens in `findEntities` on the page refs —
-     * this query only decides *which* rows belong to the page.
+     * stable tiebreak. `(updatedAt, entityType, id)` is unique (an id belongs
+     * to one row per table), so it is a total order. Hydration happens in
+     * `findEntities` on the page refs — this query only decides *which* rows
+     * belong to the page.
+     *
+     * Paging is by **keyset**: `after` is the last key of the previous page and
+     * each branch reads only rows strictly after it. A row that is updated or
+     * trashed while a device bootstraps leaves its position without shifting
+     * the rows that follow it, so no row can fall into a page gap (an updated
+     * row moves to the end and is delivered again, which is harmless). The
+     * legacy `offset` form is kept for clients that predate the page token: it
+     * reads an `offset + limit` prefix per group and can skip a row at the
+     * boundary when an earlier row changes between page requests.
      *
      * D1's SQLite build caps a **compound SELECT at five terms**, while the
      * registry has more aggregates: one `UNION ALL` over every table fails with
@@ -314,18 +351,18 @@ export class SyncRepo extends Context.Service<SyncRepo>()('SyncRepo', {
     const bootstrapPage = (input: {
       readonly householdId: string
       readonly userId: string
+      readonly after?: BootstrapKey | undefined
       readonly offset: number
       readonly limit: number
     }) =>
       Effect.gen(function* () {
         // The global page can only draw rows that are inside every group's
         // `offset + limit + 1` prefix, so each chunk reads that many rows.
-        const prefix = input.offset + input.limit + 1
-        const rows: Array<{
-          readonly entityType: SyncEntityType
-          readonly id: string
-          readonly updatedAt: string
-        }> = []
+        // With a keyset `after`, the offset is 0.
+        const offset = input.after === undefined ? input.offset : 0
+        const prefix = offset + input.limit + 1
+        const after = input.after
+        const rows: Array<BootstrapKey> = []
 
         for (const group of chunked(
           registry.all(),
@@ -343,6 +380,11 @@ export class SyncRepo extends Context.Service<SyncRepo>()('SyncRepo', {
                 AND ${sql.literal(def.softDeleteColumn)} IS NULL
                 AND (${sql.literal(def.scope.ownerId)} = ${input.userId}
                   OR ${sql.literal(def.scope.visibility)} = 'shared')
+                ${
+                  after === undefined
+                    ? sql``
+                    : sql`AND (updated_at, ${def.entityType}, id) > (${after.updatedAt}, ${after.entityType}, ${after.entityId})`
+                }
             `,
           )
           rows.push(
@@ -354,25 +396,16 @@ export class SyncRepo extends Context.Service<SyncRepo>()('SyncRepo', {
             ${sql.join(' UNION ALL ', false)(branches)}
             ORDER BY updatedAt ASC, entityType ASC, id ASC
             LIMIT ${prefix}
-          `),
+          `).map(row => ({
+              entityType: row.entityType,
+              entityId: row.id,
+              updatedAt: row.updatedAt,
+            })),
           )
         }
 
-        rows.sort((left, right) => {
-          // SQLite orders with BINARY collation; keep the merge identical so a
-          // chunk-local LIMIT prefix cannot disagree with the global order.
-          if (left.updatedAt !== right.updatedAt) {
-            return left.updatedAt < right.updatedAt ? -1 : 1
-          }
-          if (left.entityType !== right.entityType) {
-            return left.entityType < right.entityType ? -1 : 1
-          }
-          if (left.id === right.id) return 0
-          return left.id < right.id ? -1 : 1
-        })
-        return rows
-          .slice(input.offset, input.offset + input.limit + 1)
-          .map(row => ({ entityType: row.entityType, entityId: row.id }))
+        rows.sort(compareBootstrapKeys)
+        return rows.slice(offset, offset + input.limit + 1)
       })
 
     /** Hydrate a page of bootstrap refs into wire rows. */
@@ -384,21 +417,30 @@ export class SyncRepo extends Context.Service<SyncRepo>()('SyncRepo', {
         }),
       )
 
-    const minSeq = Effect.gen(function* () {
-      const rows = yield* sql<{ minSeq: number | null }>`
-        SELECT MIN(seq) AS minSeq FROM change_feed
+    /**
+     * Where the feed stands, in one read: the oldest and newest retained `seq`
+     * and the database epoch (migration 0016). Pull uses all three to decide
+     * `resetRequired`; bootstrap hands `maxSeq` + `epoch` to the client.
+     */
+    const feedPosition = Effect.gen(function* () {
+      const rows = yield* sql<{
+        readonly minSeq: number | null
+        readonly maxSeq: number | null
+        readonly epoch: string | null
+      }>`
+        SELECT (SELECT MIN(seq) FROM change_feed) AS minSeq,
+               (SELECT MAX(seq) FROM change_feed) AS maxSeq,
+               (SELECT epoch FROM sync_meta WHERE id = 1) AS epoch
       `
-      const value = rows[0]?.minSeq
-      return value === null || value === undefined
-        ? Option.none<number>()
-        : Option.some(value)
-    })
-
-    const maxSeq = Effect.gen(function* () {
-      const rows = yield* sql<{ maxSeq: number | null }>`
-        SELECT MAX(seq) AS maxSeq FROM change_feed
-      `
-      return rows[0]?.maxSeq ?? 0
+      const row = rows[0]
+      return {
+        minSeq:
+          row?.minSeq === null || row?.minSeq === undefined
+            ? Option.none<number>()
+            : Option.some(row.minSeq),
+        maxSeq: row?.maxSeq ?? 0,
+        epoch: row?.epoch ?? undefined,
+      }
     })
 
     /** Bound feed growth + replay memory to the 90-day window (§DP-8). */
@@ -498,8 +540,7 @@ export class SyncRepo extends Context.Service<SyncRepo>()('SyncRepo', {
       pullFeed,
       bootstrapPage,
       bootstrapEntities,
-      minSeq,
-      maxSeq,
+      feedPosition,
       prune,
       writeEntity,
       indexStatements,

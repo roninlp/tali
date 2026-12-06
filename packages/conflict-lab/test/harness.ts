@@ -241,18 +241,24 @@ export const makeTransport = (
   }
 
   return {
-    pull: async (cursor, limit) => {
+    pull: async (cursor, limit, epoch) => {
       options.telemetry.pullRequests.push(cursor)
       const page = await call(
-        `/sync/pull?cursor=${cursor}&limit=${limit}`,
+        `/sync/pull?cursor=${cursor}&limit=${limit}${
+          epoch === undefined ? '' : `&epoch=${encodeURIComponent(epoch)}`
+        }`,
         SyncPullResponse,
       )
       options.telemetry.pullCursors.push(page.nextCursor)
       return page
     },
-    bootstrap: async (offset, limit) => {
+    bootstrap: async (offset, limit, pageToken) => {
       const page = await call(
-        `/sync/bootstrap?offset=${offset}&limit=${limit}`,
+        `/sync/bootstrap?offset=${offset}&limit=${limit}${
+          pageToken === undefined
+            ? ''
+            : `&pageToken=${encodeURIComponent(pageToken)}`
+        }`,
         SyncBootstrapResponse,
       )
       options.telemetry.pullCursors.push(page.cursor)
@@ -392,13 +398,17 @@ export const serverSnapshot = async (
 ): Promise<ReadonlyArray<SyncEntityRow>> => {
   const rows: Array<SyncEntityRow> = []
   let offset = 0
+  let pageToken: string | undefined
   for (;;) {
     const page = await makeTransport(account, {
       telemetry: newTelemetry(),
-    }).bootstrap(offset, 500)
+    }).bootstrap(offset, 500, pageToken)
     rows.push(...page.items)
     if (!page.hasMore) return rows
-    if (page.nextOffset <= offset) return rows
+    if (page.nextPageToken === undefined || page.nextPageToken === pageToken) {
+      return rows
+    }
+    pageToken = page.nextPageToken
     offset = page.nextOffset
   }
 }

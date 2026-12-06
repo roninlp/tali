@@ -41,6 +41,7 @@ const META = 'meta'
 const DRAFTS = 'drafts'
 
 const CURSOR_KEY = 'lastCursor'
+const EPOCH_KEY = 'serverEpoch'
 
 const databaseName = (userId: string): string => `tali.mirror.v1.${userId}`
 
@@ -461,10 +462,32 @@ export const openLocalStore = async (
       return typeof row?.value === 'number' ? row.value : 0
     },
 
-    async setCursor(seq) {
+    async setCursor(seq, epoch) {
       ensureOpen()
       const tx = db.transaction(META, 'readwrite')
       advanceCursor(tx.objectStore(META), seq)
+      if (epoch !== undefined) {
+        tx.objectStore(META).put({ key: EPOCH_KEY, value: epoch })
+      }
+      await txDone(tx)
+    },
+
+    async epoch() {
+      ensureOpen()
+      const tx = db.transaction(META, 'readonly')
+      const row = (await requestResult(tx.objectStore(META).get(EPOCH_KEY))) as
+        | { key: string; value: unknown }
+        | undefined
+      return typeof row?.value === 'string' ? row.value : undefined
+    },
+
+    async resetCursor(seq, epoch) {
+      ensureOpen()
+      const tx = db.transaction(META, 'readwrite')
+      const meta = tx.objectStore(META)
+      meta.put({ key: CURSOR_KEY, value: seq })
+      if (epoch === undefined) meta.delete(EPOCH_KEY)
+      else meta.put({ key: EPOCH_KEY, value: epoch })
       await txDone(tx)
     },
 

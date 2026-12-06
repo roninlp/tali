@@ -75,12 +75,15 @@ Denormalizing `ownerId` + `visibility` onto the feed entry is deliberate: the pu
 
 **Cursor too old (`resetRequired`):** the feed is retained for a window (see **DP-8**). If the client's `cursor` predates the retained window, the server responds `resetRequired: true` instead of a delta, and the client re-bootstraps. This is the safety net that lets us bound feed growth.
 
+**Cursor from another history (`resetRequired`, epoch):** a `seq` only means something inside one database history. Restoring a backup rolls the feed back, so new writes reuse seqs that live clients have already passed. The server therefore also resets a cursor **ahead of the newest feed row**, and every pull/bootstrap response carries the database `epoch` (`sync_meta`, migration 0016). The client stores the epoch next to its cursor and sends it as `?epoch=`; a different server epoch answers `resetRequired`. Restoring from a nightly dump rotates the epoch automatically; any other restore path must rotate it by hand (`docs/backup-restore.md` §5). A client that sends no epoch (a build that predates it) gets only the cursor checks; a client that has none yet adopts the epoch from its next pull page. A bootstrap **replaces** the stored cursor (it may move backwards onto a restored feed); a pull only ever advances it.
+
 ### 3.3 Bootstrap — `GET /sync/bootstrap`
 
 Returns, paged:
 - `context`: the current `User`, `Household`, `Membership`s, and the household `Tag` set (fetched whole, rarely change).
 - `items`: **all** visible common items (every `shared` + own-`private` live row), paged like pull.
-- `cursor`: the current max `seq`, so the client starts incremental pulls from "now".
+- `cursor`: the current max `seq`, so the client starts incremental pulls from "now". It is read before the page's rows, and the client keeps the first page's value, so a change committed while the pages are read is delivered by the next pull.
+- Paging is by **keyset** on the total order `(updatedAt, entityType, id)`: the response's opaque `nextPageToken` is passed back as `?pageToken=`. A row updated or trashed between page requests then cannot shift a later row into a gap (an updated row is simply delivered again at its new position). `offset`/`nextOffset` remain for clients that predate the token; offset paging can skip a row at a page boundary.
 
 ---
 

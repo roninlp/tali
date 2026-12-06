@@ -41,10 +41,24 @@ const PUSH_CHUNK = 200
 const REQUEST_TIMEOUT_MS = 15_000
 
 export interface SyncTransport {
-  readonly pull: (cursor: number, limit: number) => Promise<SyncPullResponse>
+  /**
+   * `epoch` is the server database epoch the cursor belongs to (absent until
+   * the client has seen one); a server whose epoch differs answers
+   * `resetRequired`.
+   */
+  readonly pull: (
+    cursor: number,
+    limit: number,
+    epoch?: string,
+  ) => Promise<SyncPullResponse>
+  /**
+   * `pageToken` is the previous page's `nextPageToken` (keyset paging); a
+   * server that predates it pages by `offset` and returns no token.
+   */
   readonly bootstrap: (
     offset: number,
     limit: number,
+    pageToken?: string,
   ) => Promise<SyncBootstrapResponse>
   readonly push: (
     entries: ReadonlyArray<SyncPushEntry>,
@@ -215,16 +229,22 @@ export interface HttpSyncTransportOptions {
 export const httpSyncTransport = (
   options: HttpSyncTransportOptions,
 ): SyncTransport => ({
-  pull: (cursor, limit) =>
+  pull: (cursor, limit, epoch) =>
     request(
       options.baseUrl,
-      `/sync/pull?cursor=${cursor}&limit=${limit}`,
+      `/sync/pull?cursor=${cursor}&limit=${limit}${
+        epoch === undefined ? '' : `&epoch=${encodeURIComponent(epoch)}`
+      }`,
       SyncPullResponse,
     ),
-  bootstrap: (offset, limit) =>
+  bootstrap: (offset, limit, pageToken) =>
     request(
       options.baseUrl,
-      `/sync/bootstrap?offset=${offset}&limit=${limit}`,
+      `/sync/bootstrap?offset=${offset}&limit=${limit}${
+        pageToken === undefined
+          ? ''
+          : `&pageToken=${encodeURIComponent(pageToken)}`
+      }`,
       SyncBootstrapResponse,
     ),
   push: entries =>
@@ -252,8 +272,12 @@ export interface SyncEngine {
 export const createSyncEngine = (transport: SyncTransport): SyncEngine => {
   const pullAll = async (store: LocalStore): Promise<void> => {
     let cursor = await store.cursor()
+    // The epoch this cursor belongs to. A device that has none yet (fresh, or
+    // upgraded from a build that predates it) adopts the server's from the
+    // first pull page instead of forcing a re-bootstrap.
+    let epoch = await store.epoch()
     for (;;) {
-      const page = await transport.pull(cursor, PULL_LIMIT)
+      const page = await transport.pull(cursor, PULL_LIMIT, epoch)
       if (page.resetRequired) {
         await bootstrapAll(store)
         return
@@ -262,34 +286,48 @@ export const createSyncEngine = (transport: SyncTransport): SyncEngine => {
       for (const row of page.removed) {
         await store.removeFromMirror(row.entityType, row.entityId)
       }
-      await store.setCursor(page.nextCursor)
+      await store.setCursor(page.nextCursor, page.epoch)
       cursor = page.nextCursor
+      epoch = page.epoch ?? epoch
       if (!page.hasMore) return
     }
   }
 
   /**
-   * A cursor older than the 90-day feed window cannot be served incrementally.
-   * The mirror is replaced from the visible live set; pending outbox rows are
-   * preserved (the server resolves their conflicts on push).
+   * A cursor the feed cannot serve incrementally (older than the 90-day
+   * window, ahead of the feed, or from another database epoch after a
+   * restore). The mirror is replaced from the visible live set; pending outbox
+   * rows are preserved (the server resolves their conflicts on push).
+   *
+   * The cursor is the first page's: the server reads it before any row, so a
+   * change committed while the pages are read has a higher `seq` and arrives
+   * with the next pull. It **replaces** the stored cursor, which a restored
+   * feed may have put below this device's old one.
    */
   const bootstrapAll = async (store: LocalStore): Promise<void> => {
     let offset = 0
+    let pageToken: string | undefined
     let cursor = 0
+    let epoch: string | undefined
     let first = true
     for (;;) {
-      const page = await transport.bootstrap(offset, PULL_LIMIT)
+      const page = await transport.bootstrap(offset, PULL_LIMIT, pageToken)
       if (first) {
         await store.clearMirror()
         cursor = page.cursor
+        epoch = page.epoch
         first = false
       }
       await store.mergeServer(page.items)
       if (!page.hasMore) break
-      if (page.nextOffset <= offset) break
+      if (page.nextPageToken !== undefined) {
+        // Keyset paging; offset still advances for a server that ignores it.
+        if (page.nextPageToken === pageToken) break
+        pageToken = page.nextPageToken
+      } else if (page.nextOffset <= offset) break
       offset = page.nextOffset
     }
-    await store.setCursor(cursor)
+    await store.resetCursor(cursor, epoch)
   }
 
   /**
