@@ -357,6 +357,10 @@ export const updateListItemInMirror = async (
 
   if (patch.name !== undefined) {
     record.name = patch.name.trim()
+
+    if (record.name === '') {
+      throw new Error('an item needs a name')
+    }
   }
 
   if (patch.color !== undefined) {

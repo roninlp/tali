@@ -20,6 +20,7 @@ import {
   SyncPushEntry,
   type SyncPushResponse,
   type SyncPushResult,
+  type ValidationIssue,
   type Visibility,
   visibilityPolicyOf,
 } from '@tali/domain'
@@ -381,6 +382,32 @@ const sameData = (
 ): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 /**
+ * Whether `data` breaks the aggregate's domain invariant in a way the push
+ * must reject: not when `previous` (the stored row) already broke it in the
+ * same field with the same value — a legacy row stays editable.
+ */
+const violatesInvariant = (
+  definition: ResolvedSyncEntityDefinition,
+  data: Record<string, unknown>,
+  previous: Record<string, unknown> | undefined,
+): boolean => {
+  const issue = definition.invariant?.(data)
+  if (issue === undefined) return false
+  if (previous === undefined) return true
+  let stored: ValidationIssue | undefined
+  try {
+    stored = definition.invariant?.(previous)
+  } catch {
+    // An unreadable stored row grandfathers nothing.
+    stored = undefined
+  }
+  return !(
+    stored?.field === issue.field &&
+    sameValue(previous[issue.field], data[issue.field])
+  )
+}
+
+/**
  * One field's value against the client's base. A missing value is `null` on
  * both sides (the client records a field its mirror lacked as `null`), and
  * object keys are compared in sorted order, so a reordered timing or
@@ -464,6 +491,11 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
       readonly userId: string
       readonly householdId: string
       readonly entries: ReadonlyArray<PushEntry>
+      /**
+       * The pusher's preference zone (profile fallback), the default the RPC
+       * path gives a created item that names none. `UTC` when omitted.
+       */
+      readonly timeZone?: string
     }): Effect.Effect<SyncPushResponse, SyncServiceError> =>
       Effect.gen(function* () {
         if (input.entries.length > MAX_PUSH_ENTRIES) {
@@ -579,12 +611,18 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
           plans.push({ kind: 'rejected', entry, code, message })
         }
 
-        /** Strict decode boundary for client-authored data. */
+        /**
+         * Strict decode boundary for client-authored data, then the
+         * aggregate's domain invariant. A violation the stored row already had
+         * — same field, value unchanged — is tolerated, so a row written before
+         * the rule existed stays editable; a write cannot introduce one.
+         */
         const validate = (
           definition: ResolvedSyncEntityDefinition,
           data: Record<string, unknown>,
           meta: SyncEntityMeta,
           entry: PushEntry,
+          previous?: Record<string, unknown>,
         ): Effect.Effect<Record<string, unknown>, SyncInvalidPatch> =>
           Effect.flatMap(
             Effect.sync(() => {
@@ -599,7 +637,14 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
             }),
             result =>
               result.ok
-                ? Effect.succeed(result.data)
+                ? violatesInvariant(definition, result.data, previous)
+                  ? Effect.fail(
+                      new SyncInvalidPatch({
+                        entityType: entry.entityType,
+                        entityId: entry.entityId,
+                      }),
+                    )
+                  : Effect.succeed(result.data)
                 : Schema.isSchemaError(result.error)
                   ? Effect.fail(
                       new SyncInvalidPatch({
@@ -619,8 +664,9 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
           data: Record<string, unknown>,
           meta: SyncEntityMeta,
           entry: PushEntry,
+          previous: Record<string, unknown>,
         ) =>
-          validate(definition, data, meta, entry).pipe(
+          validate(definition, data, meta, entry, previous).pipe(
             Effect.asSome,
             Effect.catchTag('SyncInvalidPatch', () => Effect.succeedNone),
           )
@@ -730,6 +776,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
               householdId: input.householdId,
               now,
               clientUpdatedAt: asIso(entry.clientUpdatedAt),
+              timeZone: input.timeZone ?? 'UTC',
             })
             return yield* validate(
               definition,
@@ -993,6 +1040,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
                 householdId: input.householdId,
                 now,
                 clientUpdatedAt: asIso(entry.clientUpdatedAt),
+                timeZone: input.timeZone ?? 'UTC',
               })
               const visibility = resolvedVisibility(
                 entry.entityType,
@@ -1101,6 +1149,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
               merged,
               { version: current.version + 1, updatedAt: now, deletedAt: null },
               entry,
+              current.data,
             )
             if (Option.isNone(validated)) {
               reject(
@@ -1170,6 +1219,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
             merged,
             { version: current.version + 1, updatedAt: now, deletedAt: null },
             entry,
+            current.data,
           )
           if (Option.isNone(validated)) {
             reject(

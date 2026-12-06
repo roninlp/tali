@@ -445,6 +445,40 @@ describe('edit scope — this and following', () => {
     expect(change.series.title).toBe('از ابتدا')
   })
 
+  it('drops the exceptions when a whole-series edit moves the occurrence keys', () => {
+    // Same rule as the domain's patchEventSeries and the server: an edit that
+    // moves the series to another day clears the date-keyed exceptions, so
+    // the optimistic mirror matches what the server stores.
+    const withDelete = deleteEventWithinScope({
+      event: eventOf(weeklyRow()),
+      instanceId: '2026-10-30',
+      scope: 'thisOccurrence',
+      exceptionId: uuidV7(),
+      followingId: uuidV7(),
+      now: NOW,
+    }).series
+
+    expect(withDelete.exceptions).toHaveLength(1)
+
+    const edit = (
+      overrides: Parameters<typeof editEventWithinScope>[0]['overrides'],
+    ) =>
+      editEventWithinScope({
+        event: withDelete,
+        instanceId: '2026-10-23',
+        overrides,
+        scope: 'thisAndFollowing',
+        exceptionId: uuidV7(),
+        followingId: uuidV7(),
+        now: NOW,
+      }).series.exceptions
+
+    expect(edit({ title: 'از ابتدا' })).toHaveLength(1)
+    expect(
+      edit({ timing: allDayEventTiming(LocalDate.make('2026-10-24')) }),
+    ).toEqual([])
+  })
+
   it('deletes this and following, tombstoning a series cut at its start', () => {
     const atStart = deleteEventWithinScope({
       event: eventOf(weeklyRow()),

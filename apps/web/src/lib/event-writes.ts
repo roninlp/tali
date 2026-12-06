@@ -17,6 +17,7 @@ import {
   allDayEventTiming,
   defaultVisibilityFor,
   eventAnchorDate,
+  exceptionsAfterSeriesEdit,
   isEventOccurrence,
   localDateTimeInstant,
   localDayBefore,
@@ -383,17 +384,24 @@ const patchSeriesLocal = (
     ...overrides,
   }
 
+  const timing = merged.timing ?? event.timing
+  const timeZone = merged.timeZone ?? event.timeZone
+
   return withEventFields(event, {
     title: merged.title ?? event.title,
     description:
       merged.description !== undefined ? merged.description : event.description,
     location: merged.location !== undefined ? merged.location : event.location,
     color: merged.color !== undefined ? merged.color : event.color,
-    timing: merged.timing ?? event.timing,
-    timeZone: merged.timeZone ?? event.timeZone,
-    exceptions: event.exceptions.filter(
-      exception => exception.instanceId !== anchor,
-    ),
+    timing,
+    timeZone,
+    // Same rule as the domain's `patchEventSeries`: moved occurrence keys
+    // drop every exception (ADR-0004), so the mirror matches the server.
+    exceptions: exceptionsAfterSeriesEdit(event, {
+      timing,
+      timeZone,
+      recurrence: event.recurrence,
+    }).filter(exception => exception.instanceId !== anchor),
     version: event.version + 1,
     updatedAt: now,
   })

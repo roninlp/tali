@@ -4,6 +4,8 @@ import { Visibility } from '../common.js'
 import { RecurrenceRule, TaskRecurrenceMode } from '../recurrence.js'
 import {
   commonItemFields,
+  isInstant,
+  isRealLocalDate,
   LocalDate,
   NonEmptyString,
   Priority,
@@ -13,6 +15,7 @@ import {
   TaskStatus,
   TimeZone,
   TimestampUtc,
+  type ValidationIssue,
 } from './common.js'
 
 /**
@@ -59,3 +62,30 @@ export class Task extends Model.Class<Task>('Task')({
   /** Server timestamp for the `→ done` transition. */
   completedAt: Schema.NullOr(TimestampUtc),
 }) {}
+
+/**
+ * The task invariants every write path enforces — the RPC service and the
+ * sync push call this one function, so the rules cannot drift. Returns the
+ * first violation, or `undefined`. `dueAt` is checked in its stored
+ * (normalized) form.
+ */
+export const validateTask = (
+  task: Pick<Task, 'dueAt' | 'dueDate'>,
+): ValidationIssue | undefined => {
+  if (task.dueAt !== null && task.dueDate !== null)
+    return {
+      field: 'dueAt',
+      message: 'a task has either a due instant or an all-day due date',
+    }
+  if (task.dueAt !== null && !isInstant(task.dueAt))
+    return {
+      field: 'dueAt',
+      message: 'due instant must be an ISO-8601 UTC timestamp',
+    }
+  if (task.dueDate !== null && !isRealLocalDate(task.dueDate))
+    return {
+      field: 'dueDate',
+      message: 'due date must be a real calendar date',
+    }
+  return undefined
+}

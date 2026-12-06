@@ -29,8 +29,15 @@ import {
   sameHabitFrequency,
   timedEventTiming,
   defaultVisibilityFor,
+  exceptionsAfterSeriesEdit,
+  normalizeEventTiming,
+  normalizeInstant,
   resolveCreateVisibility,
   successorTask,
+  validateEvent,
+  validateListItem,
+  validateTask,
+  type ValidationIssue,
   Tag,
   Task,
   type SyncEntityType,
@@ -118,6 +125,8 @@ export interface SyncCreateContext {
   readonly householdId: string
   readonly now: string
   readonly clientUpdatedAt: string
+  /** The pusher's preference zone: the default for a created row naming none. */
+  readonly timeZone: string
 }
 
 export interface SyncMergeInput {
@@ -199,6 +208,16 @@ export interface SyncEntityDefinition {
     data: Record<string, unknown>,
     meta: SyncEntityMeta,
   ) => Record<string, unknown>
+  /**
+   * The aggregate's domain invariants (`validateTask`, …) — the same function
+   * its RPC service calls. The push runs it on every upsert's validated data
+   * and rejects a violation as `InvalidPatch`; deletes never run it. It is not
+   * part of `validate`, which also re-checks service writes and must keep
+   * accepting a row stored before the rule existed.
+   */
+  readonly invariant?: (
+    data: Record<string, unknown>,
+  ) => ValidationIssue | undefined
   /**
    * Merge a patch into the stored data (§6 LWW + completion). Optional: the
    * registry defaults to the shared `mergeFields` LWW, which already honours
@@ -575,6 +594,10 @@ const withSchema = <A>(
   }
 }
 
+/** The stored (canonical UTC) form of an instant field, when it is one. */
+const normalizeInstantText = (value: unknown): unknown =>
+  typeof value === 'string' ? normalizeInstant(value) : value
+
 // ── Purge hooks (ticket #85) ─────────────────────────────────────────────
 
 /**
@@ -804,6 +827,7 @@ const taskDefinition = (sql: SqlClient.SqlClient): SyncEntityDefinition => ({
   select: selectList(TASK_TABLE, { syncManaged: true }),
   writable: TASK_WRITABLE,
   completion: TASK_COMPLETION,
+  invariant: data => validateTask(data as never),
   purge: purgeItemTagJoins(sql, 'task', 'tasks'),
   ...taskCodec,
   defaults: (patch, context) => ({
@@ -813,9 +837,11 @@ const taskDefinition = (sql: SqlClient.SqlClient): SyncEntityDefinition => ({
     description: asText(patch.description),
     status: encodeText(patch.status) || 'todo',
     priority: encodeText(patch.priority) || 'medium',
-    dueAt: asText(patch.dueAt),
+    dueAt: normalizeInstantText(asText(patch.dueAt)),
     dueDate: asText(patch.dueDate),
-    timeZone: encodeText(patch.timeZone) || 'UTC',
+    // Same default as the RPC create: the owner's preference zone, so a
+    // dated task without a zone is not silently bucketed in UTC.
+    timeZone: encodeText(patch.timeZone) || context.timeZone,
     projectId: asText(patch.projectId),
     tagIds: Array.isArray(patch.tagIds) ? patch.tagIds : [],
     color: asText(patch.color),
@@ -836,6 +862,7 @@ const taskDefinition = (sql: SqlClient.SqlClient): SyncEntityDefinition => ({
   }),
   merge: input => {
     const next = mergeFields({ completion: TASK_COMPLETION }, input)
+    next.dueAt = normalizeInstantText(next.dueAt)
     // Recurrence rule and mode are one unit: a rule without a mode defaults to
     // the fixed schedule, and clearing the rule clears the mode. This keeps a
     // partial client patch from leaving a half-configured series.
@@ -1136,7 +1163,8 @@ const listItemDefinition = (sql: SqlClient.SqlClient): SyncEntityDefinition => {
   // rows the engine must still accept do not satisfy the #33 model — a
   // delete-only tombstone has no `name`, and a pre-#39 orphan row has no
   // `listId` (the parent link below stays optional for both). The value
-  // guards live in the writable map and `defaults` instead.
+  // guards live in the writable map and `defaults` instead; the domain
+  // invariant (a non-blank name) is the `invariant` hook below.
   const validateIdentity = (
     data: Record<string, unknown>,
   ): Record<string, unknown> => data
@@ -1189,6 +1217,7 @@ const listItemDefinition = (sql: SqlClient.SqlClient): SyncEntityDefinition => {
     },
     hydrate: row => listItemNormalize(row),
     validate: validateIdentity,
+    invariant: data => validateListItem({ name: encodeText(data.name) }),
     merge: input => {
       const next = mergeFields({ completion: LIST_ITEM_COMPLETION }, input)
       // The completion audit column follows the done flag. On a ticked-wins
@@ -1349,18 +1378,21 @@ const eventTimingOfRow = (row: SyncRawRow): EventTiming => {
 /**
  * The timing of a client-authored patch.
  *
- * A patch that carries a well-formed timing keeps it; anything else falls
- * back to an all-day event on the client's own date. The fallback matters for
- * a **delete-only** push: the tombstone row is inserted without validation,
- * so it still has to be a structurally valid event.
+ * A patch that carries a timing keeps it (instants normalized). A patch
+ * without one falls back to an all-day event on the client's own date: a
+ * **delete-only** push inserts its tombstone row without validation, so it
+ * still has to be a structurally valid event. A *malformed* timing never gets
+ * here on an upsert — `timing` is a strict field, so the push rejects it
+ * instead of silently turning the event into an all-day one.
  */
 const eventTimingOfPatch = (
   value: unknown,
   fallbackDate: string,
 ): EventTiming =>
-  Option.getOrElse(asEventTiming(value), () =>
-    allDayEventTiming(LocalDate.make(fallbackDate.slice(0, 10))),
-  )
+  Option.match(asEventTiming(value), {
+    onNone: () => allDayEventTiming(LocalDate.make(fallbackDate.slice(0, 10))),
+    onSome: normalizeEventTiming,
+  })
 
 const eventCodec = withSchema<Event>(Event, row => ({
   id: String(row.id),
@@ -1390,9 +1422,10 @@ const EVENT_WRITABLE: ReadonlyMap<string, SyncFieldGuard> = new Map([
   ['color', isNullableString],
   ['people', isStringArray],
   // The timing is one unit: a patch replaces the whole union, so a row can
-  // never end up with an instant *and* an all-day date. The shape itself is
-  // validated by the Event schema below.
-  ['timing', isJson],
+  // never end up with an instant *and* an all-day date. The guard checks the
+  // union's shape (the field is strict: a malformed timing rejects the entry);
+  // `validateEvent` checks the instants and the date.
+  ['timing', Schema.is(EventTiming)],
   ['timeZone', isString],
   // The rule object is validated structurally by the Event schema below; the
   // guard only rejects non-JSON scalars.
@@ -1415,7 +1448,9 @@ const eventDefinition = (sql: SqlClient.SqlClient): SyncEntityDefinition => ({
   table: EVENT_TABLE.table,
   select: selectList(EVENT_TABLE, { syncManaged: true }),
   writable: EVENT_WRITABLE,
+  strict: ['timing'],
   ...eventCodec,
+  invariant: data => validateEvent(data as never),
   defaults: (patch, context) => ({
     id: context.entityId,
     type: 'event',
@@ -1448,7 +1483,23 @@ const eventDefinition = (sql: SqlClient.SqlClient): SyncEntityDefinition => ({
    * value. An event-specific merge that re-applied the patch's timing or rule
    * would let a stale offline device move an event to another day, which is
    * exactly the data loss the LWW rule exists to prevent.
+   *
+   * On top of it: instants are stored canonical, and when the merged row's
+   * occurrence keys moved (anchor date, zone or rule grid — ADR-0004) the
+   * exceptions are cleared unless the patch set them itself, the same rule as
+   * `UpdateEvent` and the web's local write.
    */
+  merge: input => {
+    const next = mergeFields({}, input)
+    if (Schema.is(EventTiming)(next.timing))
+      next.timing = normalizeEventTiming(next.timing)
+    if (!('exceptions' in input.patch))
+      next.exceptions = exceptionsAfterSeriesEdit(
+        input.current as never,
+        next as never,
+      )
+    return next
+  },
   insert: state =>
     insertStatement(sql, EVENT_TABLE, {
       values: syncValues(state),
@@ -1738,16 +1789,6 @@ const reminderRepeatOfPatch = (value: unknown): unknown => {
   return Predicate.isObject(parsed) && Predicate.hasProperty(parsed, '_tag')
     ? parsed
     : onceReminderRepeat()
-}
-
-/**
- * The sweep compares `fire_at` as TEXT, so a synced instant has to be
- * canonical UTC — the same normalisation the service applies on its write path.
- */
-const normalizeInstantText = (value: unknown): unknown => {
-  if (typeof value !== 'string') return value
-  const parsed = Date.parse(value)
-  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : value
 }
 
 const reminderCodec = withSchema<Reminder>(Reminder, row => ({

@@ -36,7 +36,10 @@ import {
   TaskUpdateInput,
   TaskValidationError,
   type UserId,
+  isRealLocalDate,
   localDateStartInstant,
+  normalizeInstant,
+  validateTask,
   resolveCreateVisibility,
   successorTask,
   uuidV7,
@@ -232,22 +235,6 @@ const isDone = (task: Task): boolean => task.status === 'done'
 /** The cutoff a read/undo uses for the 7-day completed-task window. */
 const completionCutoff = (now: string): string =>
   new Date(Date.parse(now) - COMPLETED_TASK_RETENTION_MS).toISOString()
-
-const validInstant = (value: string): boolean =>
-  Number.isFinite(Date.parse(value))
-
-/** Store instants in canonical UTC so `due_at` TEXT range queries are ordered. */
-const normalizeInstant = (value: string): string =>
-  new Date(value).toISOString()
-
-const validLocalDate = (value: string): boolean => {
-  try {
-    localDateStartInstant(value, 'UTC')
-    return true
-  } catch {
-    return false
-  }
-}
 
 const sameTags = (a: ReadonlyArray<TagId>, b: ReadonlyArray<TagId>): boolean =>
   a.length === b.length && a.every((tagId, index) => tagId === b[index])
@@ -536,27 +523,16 @@ export class TaskService extends Context.Service<TaskService>()('TaskService', {
         Effect.mapError(issue => new TaskValidationError({ issues: [issue] })),
       )
 
-    const validateDue = (dueAt: string | null, dueDate: string | null) =>
-      Effect.gen(function* () {
-        if (dueAt !== null && dueDate !== null) {
-          return yield* invalid(
-            'dueAt',
-            'a task has either a due instant or an all-day due date',
-          )
-        }
-        if (dueAt !== null && !validInstant(dueAt)) {
-          return yield* invalid(
-            'dueAt',
-            'due instant must be an ISO-8601 UTC timestamp',
-          )
-        }
-        if (dueDate !== null && !validLocalDate(dueDate)) {
-          return yield* invalid(
-            'dueDate',
-            'due date must be a real calendar date',
-          )
-        }
-      })
+    /** The shared task invariants (`validateTask`, also run by the sync push). */
+    const validateDue = (
+      dueAt: string | null,
+      dueDate: string | null,
+    ): Effect.Effect<void, TaskValidationError> => {
+      const issue = validateTask({ dueAt, dueDate })
+      return issue === undefined
+        ? Effect.void
+        : invalid(issue.field, issue.message)
+    }
 
     /**
      * The next instance of a just-completed recurring task, or `null` when the
@@ -855,7 +831,7 @@ export class TaskService extends Context.Service<TaskService>()('TaskService', {
           input.id,
         )
         if (Option.isSome(replayed)) return replayed.value
-        if (input.dueDate !== null && !validLocalDate(input.dueDate)) {
+        if (input.dueDate !== null && !isRealLocalDate(input.dueDate)) {
           return yield* invalid(
             'dueDate',
             'due date must be a real calendar date',

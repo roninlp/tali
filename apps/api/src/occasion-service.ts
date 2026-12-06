@@ -29,7 +29,7 @@ import {
   occasionOccurrences,
   occasionPreparationTaskTitle,
   isOccasionOccurrence,
-  localDateStartInstant,
+  isRealLocalDate,
   nextOccasionOccurrence,
   resolveCreateVisibility,
   uuidV7,
@@ -224,15 +224,6 @@ const invalid = (
 ): Effect.Effect<never, OccasionValidationError> =>
   Effect.fail(new OccasionValidationError({ issues: [{ field, message }] }))
 
-const validLocalDate = (value: string): boolean => {
-  try {
-    localDateStartInstant(value, 'UTC')
-    return true
-  } catch {
-    return false
-  }
-}
-
 /**
  * A malformed IANA zone must be a typed validation failure, not a schema defect
  * that 500s the RPC: the registry's `validate` would otherwise throw while
@@ -310,13 +301,13 @@ export class OccasionService extends Context.Service<OccasionService>()(
         input: Schema.Schema.Type<typeof OccasionOccurrenceQuery>,
       ): Effect.Effect<void, OccasionValidationError> =>
         Effect.gen(function* () {
-          if (!validLocalDate(input.from)) {
+          if (!isRealLocalDate(input.from)) {
             return yield* invalid(
               'from',
               'the window needs a real calendar date',
             )
           }
-          if (!validLocalDate(input.to)) {
+          if (!isRealLocalDate(input.to)) {
             return yield* invalid('to', 'the window needs a real calendar date')
           }
           if (input.to < input.from) {
@@ -355,7 +346,7 @@ export class OccasionService extends Context.Service<OccasionService>()(
           if (input.title.trim().length === 0) {
             return yield* invalid('title', 'an occasion needs a title')
           }
-          if (!validLocalDate(input.originDate)) {
+          if (!isRealLocalDate(input.originDate)) {
             return yield* invalid(
               'originDate',
               'the origin date must be a real calendar date',
@@ -437,7 +428,7 @@ export class OccasionService extends Context.Service<OccasionService>()(
           }
           if (
             patch.originDate !== undefined &&
-            !validLocalDate(patch.originDate)
+            !isRealLocalDate(patch.originDate)
           ) {
             return yield* invalid(
               'originDate',
@@ -919,7 +910,7 @@ export class OccasionService extends Context.Service<OccasionService>()(
                     'this occasion has no upcoming occurrence to prepare for',
                   )
                 }
-                if (!validLocalDate(occurrenceDate)) {
+                if (!isRealLocalDate(occurrenceDate)) {
                   return yield* invalid(
                     'occurrenceDate',
                     'the occurrence must be a real calendar date',
@@ -936,7 +927,7 @@ export class OccasionService extends Context.Service<OccasionService>()(
                   input.dueDate ??
                   occasionAdvanceReminderDate(current, occurrenceDate) ??
                   (occurrenceDate as LocalDate)
-                if (!validLocalDate(dueDate)) {
+                if (!isRealLocalDate(dueDate)) {
                   return yield* invalid(
                     'dueDate',
                     'the task due date must be a real calendar date',

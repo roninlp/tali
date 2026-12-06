@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 import { Model } from 'effect/schema'
 import { HouseholdId, UserId } from '../common.js'
+import { isReadableLocalDate } from '../local-date.js'
 
 /**
  * Re-exported so the planning aggregates read every shared scalar from this
@@ -173,15 +174,47 @@ export type ListCheckedPlacement = Schema.Schema.Type<
 
 // ── Scalar conventions ────────────────────────────────────────────────────
 
-/** ISO-8601 UTC instant, stored as TEXT (Temporal/Jalali is display-only). */
+/**
+ * ISO-8601 UTC instant, stored as TEXT (Temporal/Jalali is display-only).
+ *
+ * The schema stays shape-only because it also decodes stored D1 rows: a
+ * tightened read schema would make an already-stored row undecodable. Client
+ * input is checked on the write paths instead — `isInstant` inside each
+ * aggregate's validator, after `normalizeInstant`.
+ */
 export const TimestampUtc = Schema.String
 export type TimestampUtc = Schema.Schema.Type<typeof TimestampUtc>
 
-/** Local calendar date `YYYY-MM-DD`, with the owning item's IANA time zone. */
+const LOCAL_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+
+/**
+ * Local calendar date `YYYY-MM-DD`, with the owning item's IANA time zone.
+ *
+ * Pattern-only for the same reason as `TimestampUtc` (it decodes stored rows);
+ * the write paths check `isRealLocalDate`, so `2026-13-45` is rejected there.
+ */
 export const LocalDate = Schema.String.check(
-  Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/),
+  Schema.isPattern(LOCAL_DATE_PATTERN),
 )
 export type LocalDate = Schema.Schema.Type<typeof LocalDate>
+
+const INSTANT_PREFIX = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/
+
+/** An ISO-8601 date-time the platform can parse (the write-side instant check). */
+export const isInstant = (value: string): boolean =>
+  INSTANT_PREFIX.test(value) && Number.isFinite(Date.parse(value))
+
+/**
+ * The stored form of an instant: canonical UTC (`toISOString`), so TEXT range
+ * queries order correctly. An unparseable value comes back unchanged for the
+ * caller's validator to reject.
+ */
+export const normalizeInstant = (value: string): string =>
+  isInstant(value) ? new Date(Date.parse(value)).toISOString() : value
+
+/** A real `YYYY-MM-DD` calendar date (`2026-02-30` and `2026-13-45` are not). */
+export const isRealLocalDate = (value: string): boolean =>
+  LOCAL_DATE_PATTERN.test(value) && isReadableLocalDate(value)
 
 /** Household-scoped tag ids carried denormalized on an item (join is canonical). */
 export const TagIds = Schema.Array(TagId)
@@ -280,6 +313,7 @@ export const ValidationIssue = Schema.Struct({
   field: Schema.String,
   message: Schema.String,
 })
+export type ValidationIssue = Schema.Schema.Type<typeof ValidationIssue>
 
 /** `{ issues }` — the shape of every `*ValidationError`. */
 export const validationFields = {

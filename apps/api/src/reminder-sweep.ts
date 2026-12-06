@@ -9,6 +9,7 @@ import {
   type ReminderDispatchId,
   type ReminderId,
   type UserId,
+  normalizeInstant,
 } from '@tali/domain'
 import {
   SWEEP_HORIZON_MS,
@@ -149,9 +150,6 @@ const emptyResult = (): {
   expired: 0,
   subscriptionsDeleted: 0,
 })
-
-const normalizeInstant = (value: string): string =>
-  new Date(value).toISOString()
 
 const isPastHorizon = (now: string, deliverAt: string): boolean =>
   Date.parse(now) - Date.parse(deliverAt) > SWEEP_HORIZON_MS

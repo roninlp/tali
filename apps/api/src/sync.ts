@@ -9,7 +9,12 @@ import {
   requestUrl,
   unexpectedFailure,
 } from './http-envelope.js'
-import { requireHousehold, sessionResolver } from './principal.js'
+import { PreferencesService } from './preferences-service.js'
+import {
+  principalResolver,
+  requireHousehold,
+  sessionResolver,
+} from './principal.js'
 import {
   decodeBootstrapPageToken,
   SyncContended,
@@ -48,6 +53,7 @@ export const SyncRoutes = HttpRouter.use(router =>
     const auth = yield* AuthService
     const sync = yield* SyncService
     const session = sessionResolver(auth)
+    const principal = principalResolver(auth, yield* PreferencesService)
 
     yield* router.add(
       'GET',
@@ -138,13 +144,14 @@ export const SyncRoutes = HttpRouter.use(router =>
       '/sync/push',
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
-        const context = yield* session(request)
+        const { context, preferences } = yield* principal(request)
         const householdId = yield* requireHousehold(context)
         const body = yield* HttpServerRequest.schemaBodyJson(SyncPushRequest)
         const response = yield* sync.push({
           userId: context.user.id,
           householdId,
           entries: body.entries,
+          timeZone: preferences.timeZone,
         })
         return yield* json(200, response)
       }).pipe(

@@ -12,6 +12,12 @@ import {
   TaskCreateInput,
   TaskMutationInput,
   TaskUpdateInput,
+  isInstant,
+  isRealLocalDate,
+  normalizeInstant,
+  validateEvent,
+  validateListItem,
+  validateTask,
 } from './planning/index.js'
 import type {
   ListId,
@@ -340,5 +346,80 @@ describe('service mutation envelopes', () => {
         patch: {},
       }),
     ).toThrow()
+  })
+})
+
+describe('write invariants shared by the RPC services and the sync push', () => {
+  it('checks instants and local dates for real values, not just their shape', () => {
+    expect(isInstant('2026-10-21T13:30:00+03:30')).toBe(true)
+    expect(isInstant('2026-10-21T10:00:00.000Z')).toBe(true)
+    expect(isInstant('tomorrow')).toBe(false)
+    expect(isInstant('2026-10-21')).toBe(false)
+    expect(isInstant('2026-13-45T10:00:00Z')).toBe(false)
+    expect(normalizeInstant('2026-10-21T13:30:00+03:30')).toBe(
+      '2026-10-21T10:00:00.000Z',
+    )
+    // Unparseable input comes back unchanged for the validator to reject.
+    expect(normalizeInstant('tomorrow')).toBe('tomorrow')
+
+    expect(isRealLocalDate('2026-12-30')).toBe(true)
+    expect(isRealLocalDate('2026-02-30')).toBe(false)
+    expect(isRealLocalDate('2026-13-45')).toBe(false)
+    expect(isRealLocalDate('2026-1-5')).toBe(false)
+  })
+
+  it('validateTask: one due shape, real values', () => {
+    const due = (dueAt: string | null, dueDate: string | null) =>
+      validateTask({ dueAt, dueDate })?.field
+    expect(due(null, null)).toBeUndefined()
+    expect(due('2026-10-21T10:00:00.000Z', null)).toBeUndefined()
+    expect(due(null, '2026-10-21')).toBeUndefined()
+    expect(due('2026-10-21T10:00:00.000Z', '2026-10-21')).toBe('dueAt')
+    expect(due('garbage', null)).toBe('dueAt')
+    expect(due(null, '2026-02-30')).toBe('dueDate')
+  })
+
+  it('validateEvent: ordered real instants, a real date, unique exceptions', () => {
+    const exception = (instanceId: string) => ({
+      id: uuidV7() as never,
+      instanceId: instanceId as never,
+      action: 'delete' as const,
+      overrides: null,
+      createdAt: '2026-10-20T09:00:00.000Z',
+    })
+    const timed = (start: string, end: string) => ({
+      _tag: 'timed' as const,
+      start,
+      end,
+    })
+    const check = (
+      timing: Parameters<typeof validateEvent>[0]['timing'],
+      exceptions: ReadonlyArray<ReturnType<typeof exception>> = [],
+    ) => validateEvent({ timing, exceptions })?.message
+
+    expect(
+      check(timed('2026-10-21T10:00:00.000Z', '2026-10-21T10:00:00.000Z')),
+    ).toBeUndefined()
+    expect(
+      check(timed('2026-10-21T11:00:00.000Z', '2026-10-21T10:00:00.000Z')),
+    ).toBe('an event cannot end before it starts')
+    expect(check(timed('soon', 'later'))).toBe(
+      'a timed event needs ISO-8601 instants',
+    )
+    expect(check({ _tag: 'allDay', date: '2026-02-30' as never })).toBe(
+      'an all-day event needs a real calendar date',
+    )
+    const allDay = { _tag: 'allDay' as const, date: '2026-10-21' as never }
+    expect(check(allDay, [exception('2026-13-01')])).toBe(
+      'an exception must point at a real occurrence date',
+    )
+    expect(
+      check(allDay, [exception('2026-10-28'), exception('2026-10-28')]),
+    ).toBe('two exceptions cannot target the same occurrence')
+  })
+
+  it('validateListItem: a non-blank name', () => {
+    expect(validateListItem({ name: 'نان' })).toBeUndefined()
+    expect(validateListItem({ name: '  ' })?.field).toBe('name')
   })
 })

@@ -26,7 +26,13 @@ import {
   eventAnchorDate,
   eventOccurrences,
   isEventOccurrence,
+  exceptionsAfterSeriesEdit,
+  isRealLocalDate,
   localDateStartInstant,
+  normalizeEventTiming,
+  validateEventExceptions,
+  validateEventTiming,
+  type ValidationIssue,
   localDayBefore,
   overrideEventOccurrence,
   patchEventSeries,
@@ -156,21 +162,11 @@ const invalid = (
 ): Effect.Effect<never, EventValidationError> =>
   Effect.fail(new EventValidationError({ issues: [{ field, message }] }))
 
-const validInstant = (value: string): boolean =>
-  Number.isFinite(Date.parse(value))
-
-const validLocalDate = (value: string): boolean => {
-  try {
-    localDateStartInstant(value, 'UTC')
-    return true
-  } catch {
-    return false
-  }
-}
-
-/** Store instants in canonical UTC so `start_at` TEXT range queries are ordered. */
-const normalizeInstant = (value: string): string =>
-  new Date(value).toISOString()
+/** A shared domain invariant's verdict as this service's validation error. */
+const check = (
+  issue: ValidationIssue | undefined,
+): Effect.Effect<void, EventValidationError> =>
+  issue === undefined ? Effect.void : invalid(issue.field, issue.message)
 
 export class EventService extends Context.Service<EventService>()(
   'EventService',
@@ -252,30 +248,9 @@ export class EventService extends Context.Service<EventService>()(
         timing: EventTiming,
       ): Effect.Effect<EventTiming, EventValidationError> =>
         Effect.gen(function* () {
-          if (timing._tag === 'timed') {
-            if (!validInstant(timing.start) || !validInstant(timing.end)) {
-              return yield* invalid(
-                'timing',
-                'a timed event needs ISO-8601 instants',
-              )
-            }
-            const start = normalizeInstant(timing.start)
-            const end = normalizeInstant(timing.end)
-            if (Date.parse(end) < Date.parse(start)) {
-              return yield* invalid(
-                'timing',
-                'an event cannot end before it starts',
-              )
-            }
-            return { _tag: 'timed', start, end }
-          }
-          if (!validLocalDate(timing.date)) {
-            return yield* invalid(
-              'timing',
-              'an all-day event needs a real calendar date',
-            )
-          }
-          return { _tag: 'allDay', date: timing.date }
+          const normalized = normalizeEventTiming(timing)
+          yield* check(validateEventTiming(normalized))
+          return normalized
         })
 
       /**
@@ -288,25 +263,7 @@ export class EventService extends Context.Service<EventService>()(
       const validateExceptions = (
         exceptions: ReadonlyArray<EventException>,
       ): Effect.Effect<ReadonlyArray<EventException>, EventValidationError> =>
-        Effect.gen(function* () {
-          const seen = new Set<string>()
-          for (const exception of exceptions) {
-            if (!validLocalDate(exception.instanceId)) {
-              return yield* invalid(
-                'exceptions',
-                'an exception must point at a real occurrence date',
-              )
-            }
-            if (seen.has(exception.instanceId)) {
-              return yield* invalid(
-                'exceptions',
-                'two exceptions cannot target the same occurrence',
-              )
-            }
-            seen.add(exception.instanceId)
-          }
-          return exceptions
-        })
+        Effect.as(check(validateEventExceptions(exceptions)), exceptions)
 
       const create = (
         viewer: EventViewer,
@@ -403,9 +360,16 @@ export class EventService extends Context.Service<EventService>()(
               : patch.recurrence === null
                 ? null
                 : yield* decodeRule(patch.recurrence)
+          const timeZone = patch.timeZone ?? current.timeZone
+          // Exceptions are keyed by occurrence date: an edit that moves the
+          // keys drops them unless it sets the list itself (ADR-0004).
           const exceptions =
             patch.exceptions === undefined
-              ? current.exceptions
+              ? exceptionsAfterSeriesEdit(current, {
+                  timing,
+                  timeZone,
+                  recurrence,
+                })
               : yield* validateExceptions(patch.exceptions)
 
           // Every field is picked explicitly: a patch that omits a field must
@@ -424,7 +388,7 @@ export class EventService extends Context.Service<EventService>()(
             color: patch.color === undefined ? current.color : patch.color,
             people: patch.people ?? current.people,
             timing,
-            timeZone: patch.timeZone ?? current.timeZone,
+            timeZone,
             recurrence,
             exceptions,
             occasionId:
@@ -576,7 +540,7 @@ export class EventService extends Context.Service<EventService>()(
         input: Schema.Schema.Type<typeof EventOccurrenceQuery>,
       ): Effect.Effect<ReadonlyArray<EventOccurrence>, EventServiceError> =>
         Effect.gen(function* () {
-          if (!validLocalDate(input.from) || !validLocalDate(input.before)) {
+          if (!isRealLocalDate(input.from) || !isRealLocalDate(input.before)) {
             return yield* invalid(
               'from',
               'the occurrence window needs real calendar dates',
@@ -654,7 +618,7 @@ export class EventService extends Context.Service<EventService>()(
         now: string,
       ): Effect.Effect<EventOccurrenceChange | null, EventServiceError> =>
         Effect.gen(function* () {
-          if (!validLocalDate(input.instanceId)) {
+          if (!isRealLocalDate(input.instanceId)) {
             return yield* invalid(
               'instanceId',
               'an occurrence needs a real calendar date',
@@ -898,7 +862,7 @@ export class EventService extends Context.Service<EventService>()(
           const replayed = yield* replayOccurrenceChange(viewer, input)
           if (Option.isSome(replayed)) return replayed.value
 
-          if (!validLocalDate(input.instanceId)) {
+          if (!isRealLocalDate(input.instanceId)) {
             return yield* invalid(
               'instanceId',
               'an occurrence needs a real calendar date',

@@ -1933,7 +1933,7 @@ describe('sync engine', () => {
     const mutation = entry({
       entityId: id,
       baseVersion: 0,
-      patch: { title: 'سالم' },
+      patch: { name: 'سالم' },
     })
     await expect(
       push(h, { userId: USER_A, householdId: HOUSEHOLD, entries: [mutation] }),
@@ -2108,7 +2108,9 @@ describe('restored database (sync epoch)', () => {
     const result = await push(h, {
       userId: USER_A,
       householdId: HOUSEHOLD,
-      entries: [entry({ entityId: uuidV7(), baseVersion: 0 })],
+      entries: [
+        entry({ entityId: uuidV7(), baseVersion: 0, patch: { name: 'شیر' } }),
+      ],
     })
     return result.cursor
   }

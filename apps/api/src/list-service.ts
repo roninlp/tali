@@ -27,6 +27,7 @@ import {
   resolveCreateVisibility,
   resolveInheritedVisibility,
   uuidV7,
+  validateListItem,
   type Visibility,
 } from '@tali/domain'
 import {
@@ -142,6 +143,12 @@ const invalid = (
   message: string,
 ): Effect.Effect<never, ListValidationError> =>
   Effect.fail(new ListValidationError({ issues: [{ field, message }] }))
+
+/** The shared list-item invariant (`validateListItem`, also run by the sync push). */
+const checkItem = (name: string): Effect.Effect<void, ListValidationError> => {
+  const issue = validateListItem({ name })
+  return issue === undefined ? Effect.void : invalid(issue.field, issue.message)
+}
 
 const sameTags = (a: ReadonlyArray<TagId>, b: ReadonlyArray<TagId>): boolean =>
   a.length === b.length && a.every((tagId, index) => tagId === b[index])
@@ -607,7 +614,7 @@ export class ListService extends Context.Service<ListService>()('ListService', {
         const parent = yield* loadList(viewer, input.listId)
         yield* requireTags(viewer, input.tagIds ?? [])
         const name = input.name.trim()
-        if (name === '') return yield* invalid('name', 'an item needs a name')
+        yield* checkItem(name)
         // The create schema has no `visibility` (the item inherits the list),
         // so the resolved value is the parent's.
         const visibility = yield* itemVisibility(parent, undefined)
@@ -660,9 +667,7 @@ export class ListService extends Context.Service<ListService>()('ListService', {
           return yield* invalid('items', 'append at least one item')
         }
         for (const entry of input.items) {
-          if (entry.name.trim() === '') {
-            return yield* invalid('name', 'an item needs a name')
-          }
+          yield* checkItem(entry.name)
         }
         for (const entry of input.items) {
           yield* requireTags(viewer, entry.tagIds ?? [])
@@ -732,9 +737,7 @@ export class ListService extends Context.Service<ListService>()('ListService', {
           plan: current =>
             Effect.gen(function* () {
               const patch: ListItemPatch = input.patch
-              if (patch.name !== undefined && patch.name.trim() === '') {
-                return yield* invalid('name', 'an item needs a name')
-              }
+              if (patch.name !== undefined) yield* checkItem(patch.name)
               if (patch.tagIds !== undefined)
                 yield* requireTags(viewer, patch.tagIds)
               // Shared means co-edit; un-sharing is the owner's alone
