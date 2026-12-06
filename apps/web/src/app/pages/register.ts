@@ -5,8 +5,8 @@ import { Form, fieldValidationProps } from 'effect/ui/kit'
 
 import { Email, PASSWORD_MIN_LENGTH } from '@tali/domain'
 
-import { authApi } from '../../lib/auth-api'
-import { authErrorMessage } from '../../lib/auth-copy'
+import { AuthFailureCode, authApi } from '../../lib/auth-api'
+import { registerErrorMessage } from '../../lib/auth-copy'
 import { Session } from '../../session'
 import { CredentialDeriver } from '../credentials'
 import { AppRoute } from '../routes'
@@ -71,7 +71,7 @@ export const RegisterMessage = UiSchema.TaggedEnum({
   UpdatedPassword: { value: Schema.Redacted(Schema.String) },
   SubmittedForm: {},
   SucceededRegister: { session: Session },
-  FailedRegister: { message: Schema.String },
+  FailedRegister: { code: AuthFailureCode },
 })
 
 export type RegisterMessage = typeof RegisterMessage.Type
@@ -117,9 +117,7 @@ export class Register extends Command.Service<Register>()('auth/Register', {
           const maybeEmail = Schema.decodeOption(Email)(email)
 
           if (Option.isNone(maybeEmail)) {
-            return RegisterMessage.FailedRegister({
-              message: authErrorMessage('BadRequest'),
-            })
+            return RegisterMessage.FailedRegister({ code: 'BadRequest' })
           }
 
           const maybeLoginKey = yield* Effect.option(
@@ -127,9 +125,7 @@ export class Register extends Command.Service<Register>()('auth/Register', {
           )
 
           if (Option.isNone(maybeLoginKey)) {
-            return RegisterMessage.FailedRegister({
-              message: authErrorMessage('InternalError'),
-            })
+            return RegisterMessage.FailedRegister({ code: 'InternalError' })
           }
 
           const result = yield* authApi.register({
@@ -141,9 +137,7 @@ export class Register extends Command.Service<Register>()('auth/Register', {
 
           return result.ok
             ? RegisterMessage.SucceededRegister({ session: result.value })
-            : RegisterMessage.FailedRegister({
-                message: authErrorMessage(result.error.code),
-              })
+            : RegisterMessage.FailedRegister({ code: result.error.code })
         })
     }),
   )
@@ -216,8 +210,11 @@ const RegisterForm = Html.component({
         RegisterEvents.Registered({ session }),
       ),
 
-    FailedRegister: ($, { message }) =>
-      $.evolve({ submitting: false, maybeError: Option.some(message) }),
+    FailedRegister: ($, { code }) =>
+      $.evolve({
+        submitting: false,
+        maybeError: Option.some(registerErrorMessage(code)),
+      }),
   },
 
   head: () => [Head.title('ساخت حساب | تالی')],
@@ -293,6 +290,8 @@ const RegisterForm = Html.component({
     })
   },
 })
+
+export const RegisterPageNoDeps = RegisterForm
 
 export const RegisterPage = RegisterForm.pipe(
   Component.provide([Register.layer, CredentialDeriver.layer]),

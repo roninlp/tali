@@ -723,8 +723,8 @@ export class EventService extends Context.Service<EventService>()(
         input: {
           readonly id: EventId
           readonly clientMutationId: string
-          readonly followingId?: EventId
-          readonly followingMutationId?: string
+          readonly followingId?: EventId | undefined
+          readonly followingMutationId?: string | undefined
         },
       ): Effect.Effect<
         Option.Option<EventOccurrenceChange>,

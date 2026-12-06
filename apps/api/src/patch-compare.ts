@@ -67,3 +67,16 @@ export const unchangedExcept = <A extends object, P extends object>(
   const after = next as Record<string, unknown>
   return Object.keys(patch).every(key => sameValue(before[key], after[key]))
 }
+
+/**
+ * The patch without the keys an in-process caller spelled as `undefined`, so
+ * spreading it over the current row reads an omitted field as "keep it".
+ */
+export const definedFields = <P extends object>(
+  patch: P,
+): { readonly [K in keyof P]?: Exclude<P[K], undefined> } =>
+  // SAFETY: only `undefined` values are dropped, so every remaining key keeps
+  // its declared type minus `undefined`.
+  Object.fromEntries(
+    Object.entries(patch).filter(([, value]) => value !== undefined),
+  ) as { readonly [K in keyof P]?: Exclude<P[K], undefined> }

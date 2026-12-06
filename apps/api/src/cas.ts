@@ -26,7 +26,7 @@ export const MAX_CAS_ATTEMPTS = 3
  */
 export interface CasUpdate<A, E> {
   /** Attempts before the conflict; defaults to `MAX_CAS_ATTEMPTS`. */
-  readonly attempts?: number
+  readonly attempts?: number | undefined
   /** Read the row the write is based on. Re-run on every attempt. */
   readonly read: Effect.Effect<A, E>
   /**
@@ -70,7 +70,7 @@ export interface CasUpdate<A, E> {
  */
 export interface SettlingCasUpdate<A, E, R> {
   /** Attempts before the conflict; defaults to `MAX_CAS_ATTEMPTS`. */
-  readonly attempts?: number
+  readonly attempts?: number | undefined
   /** Read the row the attempt is based on. Re-run on every attempt. */
   readonly read: Effect.Effect<A, E>
   /**
@@ -90,7 +90,7 @@ export interface SettlingCasUpdate<A, E, R> {
 }
 
 interface CasRetry<E, X> {
-  readonly attempts?: number
+  readonly attempts?: number | undefined
   /** `Some` answers the request; `None` is a lost CAS and retries. */
   readonly attempt: Effect.Effect<Option.Option<X>, E>
   readonly conflict: () => E

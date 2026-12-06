@@ -60,7 +60,7 @@ import { readScoped } from './row-scope.js'
 import { casUpdate } from './cas.js'
 import { makeSyncKit, type CommitEntry } from './sync-write.js'
 import { loadAssignableTags } from './tag-guard.js'
-import { unchangedExcept } from './patch-compare.js'
+import { definedFields, unchangedExcept } from './patch-compare.js'
 /**
  * `TaskService` — create, patch, organise, bucket, complete/undo (ticket #36;
  * FR-TASK-01/02/05/06).
@@ -298,10 +298,12 @@ export class TaskService extends Context.Service<TaskService>()('TaskService', {
        * parent reaching `done` at this version, so exactly one successor
        * exists and a replay writes nothing.
        */
-      readonly spawn?: {
-        readonly task: Task
-        readonly parentId: Task['id']
-      }
+      readonly spawn?:
+        | {
+            readonly task: Task
+            readonly parentId: Task['id']
+          }
+        | undefined
     }) => {
       const tagChanges = input.tagChanges
       const spawn = input.spawn
@@ -657,7 +659,7 @@ export class TaskService extends Context.Service<TaskService>()('TaskService', {
 
         return new Task({
           ...current,
-          ...patch,
+          ...definedFields(patch),
           status,
           startedAt,
           completedAt,

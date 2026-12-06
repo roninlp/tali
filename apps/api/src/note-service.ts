@@ -37,7 +37,7 @@ import { readScoped } from './row-scope.js'
 import { casUpdate } from './cas.js'
 import { makeSyncKit } from './sync-write.js'
 import { loadAssignableTags } from './tag-guard.js'
-import { unchangedExcept } from './patch-compare.js'
+import { definedFields, unchangedExcept } from './patch-compare.js'
 
 /**
  * `NoteService` — quick create, autosave, tags, pin, archive, trash (#40;
@@ -412,7 +412,7 @@ export class NoteService extends Context.Service<NoteService>()('NoteService', {
             : (patch.plainText ?? current.plainText)
         return new Note({
           ...current,
-          ...patch,
+          ...definedFields(patch),
           body,
           plainText,
           version: current.version + 1,

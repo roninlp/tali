@@ -69,7 +69,11 @@ const listAllKeys = async (
   const keys: Array<string> = []
   let cursor: string | undefined
   do {
-    const page = await bucket.list({ prefix, cursor, limit: 1000 })
+    const page = await bucket.list({
+      prefix,
+      limit: 1000,
+      ...(cursor === undefined ? {} : { cursor }),
+    })
     for (const object of page.objects) keys.push(object.key)
     cursor = page.truncated ? page.cursor : undefined
   } while (cursor !== undefined)

@@ -129,7 +129,7 @@ export interface ReminderServiceApi {
   ) => Effect.Effect<Reminder, ReminderServiceError>
   readonly list: (
     viewer: ReminderViewer,
-    input?: { readonly includeDeleted?: boolean },
+    input?: { readonly includeDeleted?: boolean | undefined },
   ) => Effect.Effect<ReadonlyArray<Reminder>, ReminderServiceError>
   /** The owner's unanswered dispatches (`history` asks for the rolled-off view). */
   readonly inbox: (
@@ -670,7 +670,7 @@ export class ReminderService extends Context.Service<ReminderService>()(
 
       const list = (
         viewer: ReminderViewer,
-        input?: { readonly includeDeleted?: boolean },
+        input?: { readonly includeDeleted?: boolean | undefined },
       ): Effect.Effect<ReadonlyArray<Reminder>, ReminderServiceError> =>
         reminders
           .listVisible({

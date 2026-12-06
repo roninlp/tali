@@ -86,7 +86,8 @@ describe('recurrence expansion (property laws)', () => {
           if (rule.end._tag === 'until')
             expect(date <= rule.end.date).toBe(true)
           // Candidates within a period are sorted and periods increase.
-          if (index > 0) expect(date > occurrences[index - 1]).toBe(true)
+          const previous = occurrences[index - 1]
+          if (previous !== undefined) expect(date > previous).toBe(true)
         }
       }),
       { seed: SEED, numRuns: 75 },

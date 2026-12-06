@@ -244,8 +244,8 @@ const resolveTracePropagation = (): 'accept' | 'authenticated' | undefined => {
 const otlpHeaders = (
   raw: string | undefined,
   variable: string,
-): Record<string, Redacted.Redacted<string>> | undefined => {
-  if (raw === undefined || raw.trim() === '') return undefined
+): { readonly headers?: Record<string, Redacted.Redacted<string>> } => {
+  if (raw === undefined || raw.trim() === '') return {}
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
@@ -266,12 +266,12 @@ const otlpHeaders = (
     }
     headers[key] = Redacted.make(value)
   }
-  return headers
+  return { headers }
 }
 
 interface ObservabilityOptions {
   readonly headSamplingRate: number
-  readonly propagationPolicy?: 'accept' | 'authenticated'
+  readonly propagationPolicy?: 'accept' | 'authenticated' | undefined
   readonly traceDestinations: ReadonlyArray<string>
   readonly logDestinations: ReadonlyArray<string>
 }
@@ -320,7 +320,7 @@ const defineApi = (
       DB: Database,
       // Nightly backup target and its window (ticket #85). The bucket is private;
       // the Worker writes through the binding, so no API token is involved.
-      ...(backupsEnabled
+      ...(Backups !== undefined
         ? {
             BACKUP_BUCKET: Backups,
             BACKUP_DATABASE_NAME: 'tali',
@@ -357,7 +357,7 @@ export default Alchemy.Stack(
         ? undefined
         : yield* Cloudflare.Workers.ObservabilityDestination('TaliOtlpTraces', {
             url: tracesUrl,
-            headers: otlpHeaders(
+            ...otlpHeaders(
               process.env.TALI_OTLP_TRACES_HEADERS,
               'TALI_OTLP_TRACES_HEADERS',
             ),
@@ -371,7 +371,7 @@ export default Alchemy.Stack(
         ? undefined
         : yield* Cloudflare.Workers.ObservabilityDestination('TaliOtlpLogs', {
             url: logsUrl,
-            headers: otlpHeaders(
+            ...otlpHeaders(
               process.env.TALI_OTLP_LOGS_HEADERS,
               'TALI_OTLP_LOGS_HEADERS',
             ),

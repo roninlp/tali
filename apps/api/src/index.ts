@@ -93,6 +93,41 @@ const allowedOrigin = (request: Request, env: Env): string | undefined => {
   return allowed.includes(origin) ? origin : undefined
 }
 
+const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
+/**
+ * CSRF defence in depth beside `SameSite=Lax`, for every route (`/rpc` and
+ * `/sync` included): a write whose `Origin` names another host and is not on
+ * the CORS allowlist is refused. In production the web Worker forwards
+ * `/api/*` with the browser's own URL, so a same-origin write passes on the
+ * host match; in dev the allowlist admits the Vite origin. A request without
+ * an `Origin` (server-to-server, curl, the cron) passes.
+ */
+const isCrossSiteWrite = (
+  request: Request,
+  allowed: string | undefined,
+): boolean => {
+  const origin = request.headers.get('Origin')
+  if (origin === null || allowed !== undefined) return false
+  if (!STATE_CHANGING_METHODS.has(request.method)) return false
+  // An opaque `null` origin does not parse, so it never matches.
+  return URL.parse(origin)?.host !== new URL(request.url).host
+}
+
+/** The shared error envelope (`http-envelope.ts`), outside the router. */
+const crossSiteRefusal = (): Response =>
+  Response.json(
+    {
+      error: {
+        code: 'Forbidden',
+        message: 'Cross-site request refused',
+        retryable: false,
+        details: {},
+      },
+    },
+    { status: 403, headers: { 'cache-control': 'no-store' } },
+  )
+
 const corsHeaders = (origin: string): Record<string, string> => ({
   'access-control-allow-origin': origin,
   'access-control-allow-credentials': 'true',
@@ -146,6 +181,8 @@ export default {
         ? new Response(null, { status: 403 })
         : preflightResponse(origin)
     }
+
+    if (isCrossSiteWrite(request, origin)) return crossSiteRefusal()
 
     const app = makeAppLayer({
       vapid: vapidConfigOf(env),

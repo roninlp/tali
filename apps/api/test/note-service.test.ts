@@ -712,6 +712,32 @@ describe('NoteService round-trip', () => {
 })
 
 describe('note visibility policy (ADR-0011)', () => {
+  it('reads a patch field spelled as undefined as "keep it"', async () => {
+    const h = makeHarness()
+    const id = uuidV7() as NoteId
+    await h.svc(svc =>
+      svc.create(
+        viewer(),
+        { id, clientMutationId: 'u-create', title: 'یادداشت', color: 'red' },
+        NOW,
+      ),
+    )
+
+    // An in-process caller may spell an omitted field as `undefined`.
+    const updated = await h.svc(svc =>
+      svc.update(
+        viewer(),
+        {
+          id,
+          clientMutationId: 'u-update',
+          patch: { title: 'یادداشت تازه', color: undefined },
+        },
+        NOW,
+      ),
+    )
+    expect(updated).toMatchObject({ title: 'یادداشت تازه', color: 'red' })
+  })
+
   it('defaults new notes to private and lets only the owner share them', async () => {
     const h = makeHarness()
     const id = uuidV7() as NoteId

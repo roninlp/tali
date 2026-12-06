@@ -282,9 +282,9 @@ export interface SyncIndexInput {
   /** The row after this write, already merged and validated. */
   readonly state: SyncEntityState
   /** The row before this write; absent when the entry inserted the row. */
-  readonly previous?: SyncEntityState
+  readonly previous?: SyncEntityState | undefined
   /** The sanitized client patch, when the caller has one. */
-  readonly patch?: Record<string, unknown>
+  readonly patch?: Record<string, unknown> | undefined
 }
 
 /** A parent reference resolved by the sync engine (see `parent` above). */

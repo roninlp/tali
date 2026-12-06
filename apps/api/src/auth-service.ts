@@ -144,7 +144,9 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
                 : Effect.die(error),
             ),
           )
-        return { user: userRows[0], token }
+        // SAFETY: the batch's first statement is a single-row INSERT … RETURNING
+        // that either inserts (one row) or fails the whole batch above.
+        return { user: userRows[0]!, token }
       })
 
     /**
@@ -362,7 +364,9 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
                 : Effect.die(error),
             ),
           )
-        return householdRows[0]
+        // SAFETY: the batch's first statement is a single-row INSERT … RETURNING
+        // that either inserts (one row) or fails the whole batch above.
+        return householdRows[0]!
       })
 
     const joinHousehold = (userId: UserId, input: JoinHouseholdInput) =>
