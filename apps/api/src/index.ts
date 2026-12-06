@@ -9,6 +9,7 @@ import { runD1Backup } from './d1-backup.js'
 import { vapidConfigOf } from '@tali/push'
 import { runReminderSweep } from './reminder-sweep-runner.js'
 import { runTrashPurge } from './trash-purge-runner.js'
+import { registrationLimitOf } from './login-rate-limiter.js'
 
 /**
  * Cloudflare Worker entrypoint.
@@ -47,6 +48,10 @@ interface Env {
   CAPTURE_BASE_URL?: string
   /** The paid model id the Worker uses; defaults in code. */
   CAPTURE_MODEL?: string
+  /** Global Dissect runs per UTC day across all users; defaults in code. */
+  CAPTURE_DAILY_BUDGET?: string
+  /** Registrations per IP per hour; only `alchemy dev` sets it. */
+  REGISTRATION_MAX_PER_HOUR?: string
 }
 
 /**
@@ -151,6 +156,7 @@ export default {
       // A missing key leaves the feature inert with a typed error at call
       // time; it never prevents the Worker (or its layer) from building.
       capture: captureConfigOf(env),
+      registrationLimit: registrationLimitOf(env.REGISTRATION_MAX_PER_HOUR),
       tracer,
     }).pipe(
       Layer.provide(

@@ -45,8 +45,8 @@ import { TaskService, TaskServiceLive } from './task-service.js'
  *
  * ## Dissect
  *
- * Normalize → dedupe → rate limit → insert a `pending` row → run the Extractor
- * → mark `parsed` or `failed`. A model failure is recorded on the row (the
+ * Normalize → dedupe → rate limit → insert a `pending` row (re-checking the
+ * dedupe atomically) → run the Extractor → mark `parsed` or `failed`. A model failure is recorded on the row (the
  * text is never lost) rather than thrown away; a too-long, empty or
  * rate-limited request is a typed failure before a row exists.
  *
@@ -148,15 +148,22 @@ export class CaptureService extends Context.Service<CaptureService>()(
           const since = new Date(
             Date.parse(now) - CAPTURE_DEDUPE_WINDOW_MS,
           ).toISOString()
-          const existing = yield* captures
+          const findDuplicate = captures
             .findRecentByDedupe({ ownerId: viewer.userId, dedupeKey, since })
-            .pipe(Effect.orDie)
+            .pipe(
+              Effect.orDie,
+              Effect.tap(found =>
+                Option.isSome(found)
+                  ? Effect.annotateCurrentSpan({
+                      'capture.id': found.value.id,
+                      'capture.chars': text.length,
+                      'capture.outcome': 'deduplicated',
+                    })
+                  : Effect.void,
+              ),
+            )
+          const existing = yield* findDuplicate
           if (Option.isSome(existing)) {
-            yield* Effect.annotateCurrentSpan({
-              'capture.id': existing.value.id,
-              'capture.chars': text.length,
-              'capture.outcome': 'deduplicated',
-            })
             return existing.value
           }
 
@@ -178,7 +185,22 @@ export class CaptureService extends Context.Service<CaptureService>()(
             createdAt: now,
             committedAt: null,
           }
-          yield* captures.insert(pending, dedupeKey).pipe(Effect.orDie)
+          // The check above and this write are separate statements, so two
+          // identical submissions can both pass it. The insert re-checks the
+          // dedupe in the same statement: only one of them inserts, and the
+          // other returns that row instead of running the model again.
+          const inserted = yield* captures
+            .insertUnlessDuplicate(pending, dedupeKey, since)
+            .pipe(Effect.orDie)
+          if (Option.isNone(inserted)) {
+            const winner = yield* findDuplicate
+            if (Option.isSome(winner)) {
+              return winner.value
+            }
+            // The concurrent run has already failed in between; a failed run
+            // is retried, exactly as the dedupe above would let it.
+            yield* captures.insert(pending, dedupeKey).pipe(Effect.orDie)
+          }
           yield* Effect.annotateCurrentSpan({
             'capture.id': pending.id,
             'capture.chars': text.length,

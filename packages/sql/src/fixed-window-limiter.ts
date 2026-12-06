@@ -33,7 +33,10 @@ export interface FixedWindowLimiterOptions {
   readonly counter: string
   /** The fixed window length in milliseconds. */
   readonly windowMs: number
-  /** Attempts allowed per window; the (max+1)th is `limited`. */
+  /**
+   * Attempts allowed per window; the (max+1)th is `limited`. `consume` takes
+   * an override for a limit that comes from runtime config.
+   */
   readonly max: number
 }
 
@@ -41,11 +44,14 @@ export interface FixedWindowLimiterOptions {
  * Build the limiter service for one table/window/max triple.
  *
  * Each call yields a fresh service tag, so the login and Capture limiters (and
- * any future window) coexist in one Context without colliding.
+ * any future window) coexist in one Context without colliding. Two windows may
+ * share one table as long as their keys are disjoint: the tag is keyed by the
+ * table and the window length, and the table's purge must then use the longest
+ * window as its cutoff.
  */
 export const makeFixedWindowLimiter = (options: FixedWindowLimiterOptions) => {
   class FixedWindowLimiter extends Context.Service<FixedWindowLimiter>()(
-    `FixedWindowLimiter(${options.table})`,
+    `FixedWindowLimiter(${options.table}/${options.windowMs})`,
     {
       make: Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
@@ -83,12 +89,12 @@ export const makeFixedWindowLimiter = (options: FixedWindowLimiterOptions) => {
         })
 
         /** Count this attempt and report whether the window is exhausted. */
-        const consume = (key: string) =>
+        const consume = (key: string, max: number = options.max) =>
           Effect.gen(function* () {
             const now = Date.now()
             const windowStart = windowStartOf(now)
             const { count } = yield* consumeAttempt({ key, windowStart })
-            if (count <= options.max) {
+            if (count <= max) {
               return { limited: false, retryAfterSeconds: 0 }
             }
             return {

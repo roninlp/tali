@@ -20,6 +20,7 @@ import {
   CRON,
   CRON_EXPRESSIONS,
   DEFAULT_CAPTURE_BASE_URL,
+  DEFAULT_CAPTURE_DAILY_BUDGET,
   DEFAULT_CAPTURE_MODEL,
 } from '@tali/config'
 import * as Effect from 'effect/Effect'
@@ -177,6 +178,9 @@ const resolveCapture = () => {
   const baseUrl =
     process.env.CAPTURE_BASE_URL?.trim() || DEFAULT_CAPTURE_BASE_URL
   const model = process.env.CAPTURE_MODEL?.trim() || DEFAULT_CAPTURE_MODEL
+  const dailyBudget =
+    process.env.CAPTURE_DAILY_BUDGET?.trim() ||
+    String(DEFAULT_CAPTURE_DAILY_BUDGET)
 
   if (apiKey === '') {
     console.warn(
@@ -186,7 +190,7 @@ const resolveCapture = () => {
     )
   }
 
-  return { apiKey, baseUrl, model }
+  return { apiKey, baseUrl, model, dailyBudget }
 }
 
 /**
@@ -329,10 +333,15 @@ const defineApi = (
       VAPID_PRIVATE_KEY: Redacted.make(vapid.privateKey),
       CAPTURE_BASE_URL: capture.baseUrl,
       CAPTURE_MODEL: capture.model,
+      CAPTURE_DAILY_BUDGET: capture.dailyBudget,
       ...(capture.apiKey === ''
         ? {}
         : { OPENCODE_API_KEY: Redacted.make(capture.apiKey) }),
       DEV_ROUTES: isDev ? '1' : '0',
+      // Every local request (dev and the e2e gate flows) shares one IP bucket,
+      // so the production 5-per-hour registration limit would trip on a
+      // second smoke run. A deploy never sets this and keeps the default.
+      ...(isDev ? { REGISTRATION_MAX_PER_HOUR: '1000' } : {}),
     },
   })
 

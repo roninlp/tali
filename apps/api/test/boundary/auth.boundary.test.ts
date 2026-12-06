@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vite-plus/test'
 import { env } from 'cloudflare:workers'
 import {
   createHousehold,
+  fromIp,
   jsonRequest,
   LOGIN_KEY,
   register,
   SESSION_COOKIE,
   sessionCookieOf,
   sessionWithHousehold,
+  uniqueClientIp,
   workerFetch,
   workerFetchFrom,
 } from './support.js'
@@ -47,12 +49,15 @@ describe('POST /auth/register', () => {
   it('mints an HTTP-only session cookie alongside the created user', async () => {
     const response = await workerFetch(
       '/auth/register',
-      jsonRequest('POST', undefined, {
-        email: 'cookie@example.com',
-        loginKey: LOGIN_KEY,
-        displayName: 'کوکی',
-        timeZone: 'Asia/Tehran',
-      }),
+      fromIp(
+        uniqueClientIp(),
+        jsonRequest('POST', undefined, {
+          email: 'cookie@example.com',
+          loginKey: LOGIN_KEY,
+          displayName: 'کوکی',
+          timeZone: 'Asia/Tehran',
+        }),
+      ),
     )
 
     expect(response.status).toBe(201)
@@ -82,12 +87,15 @@ describe('POST /auth/register', () => {
     const secure = await workerFetchFrom(
       'https://tali.example',
       '/auth/register',
-      jsonRequest('POST', undefined, {
-        email: `secure-${crypto.randomUUID()}@example.com`,
-        loginKey: LOGIN_KEY,
-        displayName: 'امن',
-        timeZone: 'UTC',
-      }),
+      fromIp(
+        uniqueClientIp(),
+        jsonRequest('POST', undefined, {
+          email: `secure-${crypto.randomUUID()}@example.com`,
+          loginKey: LOGIN_KEY,
+          displayName: 'امن',
+          timeZone: 'UTC',
+        }),
+      ),
     )
     const secureCookie = secure.headers
       .getSetCookie()
@@ -97,12 +105,15 @@ describe('POST /auth/register', () => {
 
     const local = await workerFetch(
       '/auth/register',
-      jsonRequest('POST', undefined, {
-        email: `local-${crypto.randomUUID()}@example.com`,
-        loginKey: LOGIN_KEY,
-        displayName: 'محلی',
-        timeZone: 'UTC',
-      }),
+      fromIp(
+        uniqueClientIp(),
+        jsonRequest('POST', undefined, {
+          email: `local-${crypto.randomUUID()}@example.com`,
+          loginKey: LOGIN_KEY,
+          displayName: 'محلی',
+          timeZone: 'UTC',
+        }),
+      ),
     )
     const localCookie = local.headers
       .getSetCookie()
@@ -117,18 +128,58 @@ describe('POST /auth/register', () => {
 
     const response = await workerFetch(
       '/auth/register',
-      jsonRequest('POST', undefined, {
-        email,
-        loginKey: LOGIN_KEY,
-        displayName: 'دوباره',
-        timeZone: 'UTC',
-      }),
+      fromIp(
+        uniqueClientIp(),
+        jsonRequest('POST', undefined, {
+          email,
+          loginKey: LOGIN_KEY,
+          displayName: 'دوباره',
+          timeZone: 'UTC',
+        }),
+      ),
     )
 
     expect(response.status).toBe(409)
     expect(await response.json<ErrorEnvelope>()).toMatchObject({
       error: { code: 'EmailAlreadyRegistered', retryable: false },
     })
+  })
+})
+
+describe('registration limit', () => {
+  const registerFrom = (ip: string) =>
+    workerFetch(
+      '/auth/register',
+      fromIp(
+        ip,
+        jsonRequest('POST', undefined, {
+          email: `limit-${crypto.randomUUID()}@example.com`,
+          loginKey: LOGIN_KEY,
+          displayName: 'سقف',
+          timeZone: 'UTC',
+        }),
+      ),
+    )
+
+  it('answers the sixth registration from one IP in an hour with the 429 envelope', async () => {
+    const ip = '198.51.100.9'
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      expect((await registerFrom(ip)).status).toBe(201)
+    }
+
+    const limited = await registerFrom(ip)
+
+    expect(limited.status).toBe(429)
+    const retryAfter = Number(limited.headers.get('retry-after'))
+    expect(retryAfter).toBeGreaterThanOrEqual(1)
+    expect(retryAfter).toBeLessThanOrEqual(60 * 60)
+    expect(await limited.json<ErrorEnvelope>()).toMatchObject({
+      error: { code: 'RateLimited', retryable: true },
+    })
+    expect(sessionCookieOf(limited)).toBeUndefined()
+
+    // Another address is unaffected.
+    expect((await registerFrom('198.51.100.10')).status).toBe(201)
   })
 })
 
@@ -287,6 +338,111 @@ describe('POST /auth/login', () => {
     expect(await response.json<ErrorEnvelope>()).toMatchObject({
       error: { code: 'InvalidCredentials' },
     })
+  })
+})
+
+describe('POST /auth/login per-email limit', () => {
+  it('refuses an email whose day window is spent, from a fresh IP, with the same 429', async () => {
+    const registered = await register()
+    const dayMs = 24 * 60 * 60 * 1000
+    // Fifty attempts from other addresses already landed today.
+    await env.DB.prepare(
+      'INSERT INTO login_attempts (key, window_start, failures) VALUES (?, ?, ?)',
+    )
+      .bind(
+        `email:${registered.email}`,
+        Math.floor(Date.now() / dayMs) * dayMs,
+        50,
+      )
+      .run()
+
+    const response = await workerFetch(
+      '/auth/login',
+      fromIp(
+        '203.0.113.99',
+        jsonRequest('POST', undefined, {
+          email: registered.email,
+          loginKey: LOGIN_KEY,
+        }),
+      ),
+    )
+
+    // Even the right key: the limiter answers before any comparison, with the
+    // envelope the email+IP window uses.
+    expect(response.status).toBe(429)
+    expect(response.headers.get('retry-after')).not.toBeNull()
+    expect(await response.json<ErrorEnvelope>()).toMatchObject({
+      error: { code: 'RateLimited', retryable: true },
+    })
+  })
+})
+
+describe('POST /auth/change-password', () => {
+  const NEW_LOGIN_KEY = 'c'.repeat(43)
+
+  const loginWith = (email: string, loginKey: string) =>
+    workerFetch(
+      '/auth/login',
+      jsonRequest('POST', undefined, { email, loginKey }),
+    )
+
+  const meStatus = async (cookie: string): Promise<number> =>
+    (await workerFetch('/auth/me', { headers: { cookie } })).status
+
+  it('swaps the login key, revokes the other sessions and keeps the caller signed in', async () => {
+    const caller = await register()
+    const other = sessionCookieOf(await loginWith(caller.email, LOGIN_KEY))
+    if (other === undefined) throw new Error('second login minted no cookie')
+    expect(await meStatus(other)).toBe(200)
+
+    const response = await workerFetch(
+      '/auth/change-password',
+      jsonRequest('POST', caller.cookie, {
+        currentLoginKey: LOGIN_KEY,
+        newLoginKey: NEW_LOGIN_KEY,
+      }),
+    )
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ ok: true })
+    // The caller's own session survives; the other device is signed out.
+    expect(await meStatus(caller.cookie)).toBe(200)
+    expect(await meStatus(other)).toBe(401)
+    // Only the new key logs in now.
+    expect((await loginWith(caller.email, LOGIN_KEY)).status).toBe(401)
+    expect((await loginWith(caller.email, NEW_LOGIN_KEY)).status).toBe(200)
+  })
+
+  it('keeps the key and every session when the current key is wrong', async () => {
+    const caller = await register()
+    const other = sessionCookieOf(await loginWith(caller.email, LOGIN_KEY))
+    if (other === undefined) throw new Error('second login minted no cookie')
+
+    const response = await workerFetch(
+      '/auth/change-password',
+      jsonRequest('POST', caller.cookie, {
+        currentLoginKey: 'b'.repeat(43),
+        newLoginKey: NEW_LOGIN_KEY,
+      }),
+    )
+
+    expect(response.status).toBe(401)
+    expect(await response.json<ErrorEnvelope>()).toMatchObject({
+      error: { code: 'InvalidCredentials' },
+    })
+    expect(await meStatus(other)).toBe(200)
+    expect((await loginWith(caller.email, LOGIN_KEY)).status).toBe(200)
+  })
+
+  it('is 401 without a session', async () => {
+    const response = await workerFetch(
+      '/auth/change-password',
+      jsonRequest('POST', undefined, {
+        currentLoginKey: LOGIN_KEY,
+        newLoginKey: NEW_LOGIN_KEY,
+      }),
+    )
+    expect(response.status).toBe(401)
   })
 })
 

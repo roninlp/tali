@@ -26,6 +26,7 @@ import {
   captureConfigOf,
 } from './capture-extractor.js'
 import { CaptureServiceLive } from './capture-service.js'
+import { RegistrationLimit } from './login-rate-limiter.js'
 import { CalendarRoutes } from './calendar-routes.js'
 import { CalendarServiceLive } from './calendar-service.js'
 import { EventServiceLive } from './event-service.js'
@@ -120,6 +121,12 @@ export interface AppOptions {
    */
   readonly capture?: CaptureConfigValue
   /**
+   * Registrations per IP per hour. Omitted in production and tests, which
+   * keep the default; `alchemy dev` raises it because local requests share
+   * one IP bucket.
+   */
+  readonly registrationLimit?: number
+  /**
    * The tracing backend. Tests omit it, so no request span is created and the
    * in-memory default tracer is left untouched.
    */
@@ -183,6 +190,11 @@ export const makeAppLayer = (options: AppOptions = {}) => {
     Layer.provide(Layer.succeed(PushConfig, options.vapid ?? null)),
     Layer.provide(
       Layer.succeed(CaptureConfig, options.capture ?? captureConfigOf({})),
+    ),
+    Layer.provide(
+      options.registrationLimit === undefined
+        ? Layer.empty
+        : Layer.succeed(RegistrationLimit, options.registrationLimit),
     ),
   )
 }

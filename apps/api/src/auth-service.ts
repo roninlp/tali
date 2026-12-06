@@ -53,10 +53,6 @@ const SESSION_RENEW_THRESHOLD_MS = 7 * 24 * 60 * 60 * 1000
 /** Invite codes are short-lived secrets handed over out-of-band. */
 const INVITE_CODE_BYTES = 8
 
-/** Rate-limit bucket identity: one email+IP pair shares a fixed window. */
-const limitKey = (email: string, clientIp: string): string =>
-  `${email}|${clientIp}`
-
 const uniqueViolationOn = (
   error: { readonly message: string; readonly cause: unknown },
   column: string,
@@ -106,8 +102,16 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
         }
       })
 
-    const register = (input: RegisterInput) =>
+    const register = (input: RegisterInput, clientIp: string) =>
       Effect.gen(function* () {
+        // Before any work: an open sign-up is the way to mint accounts that
+        // can each spend Capture's per-user model budget.
+        const limit = yield* limiter.consumeRegistration(clientIp)
+        if (limit.limited) {
+          return yield* new RateLimited({
+            retryAfterSeconds: limit.retryAfterSeconds,
+          })
+        }
         const email = normalizeEmail(input.email)
         const existing = yield* users.findByEmail(email).pipe(Effect.orDie)
         if (Option.isSome(existing)) {
@@ -150,8 +154,7 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
     const login = (input: LoginInput, clientIp: string) =>
       Effect.gen(function* () {
         const email = normalizeEmail(input.email)
-        const key = limitKey(email, clientIp)
-        const limit = yield* limiter.consume(key)
+        const limit = yield* limiter.consume(email, clientIp)
         if (limit.limited) {
           return yield* new RateLimited({
             retryAfterSeconds: limit.retryAfterSeconds,
@@ -170,7 +173,7 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
           return yield* new InvalidCredentials()
         }
 
-        yield* limiter.clear(key)
+        yield* limiter.clear(email, clientIp)
         const { token, session } = yield* mintSession(user.id)
         yield* sessions.insert(session).pipe(Effect.orDie)
         // Same context `/auth/me` would report, so login needs no second round trip.
@@ -189,16 +192,21 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
     /**
      * Swap the stored verifier after proving the current login key. Re-deriving
      * happens in the browser; this endpoint only ever handles keys.
+     *
+     * Every other session of the user is revoked in the same batch: a password
+     * change is how a user locks out a device or a thief, so a cookie minted
+     * under the old credential must stop working. The caller's own session
+     * (`currentToken`) survives, so the change does not sign them out.
      */
     const changePassword = (
       userId: UserId,
+      currentToken: string,
       input: ChangePasswordInput,
       clientIp: string,
     ) =>
       Effect.gen(function* () {
         const user = yield* users.findById(userId).pipe(Effect.orDie)
-        const key = limitKey(user.email, clientIp)
-        const limit = yield* limiter.consume(key)
+        const limit = yield* limiter.consume(user.email, clientIp)
         if (limit.limited) {
           return yield* new RateLimited({
             retryAfterSeconds: limit.retryAfterSeconds,
@@ -211,14 +219,18 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
         }
 
         const credential = yield* verifier.enroll(input.newLoginKey)
-        yield* users
-          .update({
-            ...user,
-            ...credential,
-            updatedAt: new Date().toISOString(),
-          })
+        const keepTokenHash = yield* sha256Hex(currentToken)
+        yield* d1
+          .batch([
+            users.updateCredentialStatement({
+              id: user.id,
+              ...credential,
+              updatedAt: new Date().toISOString(),
+            }),
+            sessions.deleteOthersStatement({ userId: user.id, keepTokenHash }),
+          ])
           .pipe(Effect.orDie)
-        yield* limiter.clear(key)
+        yield* limiter.clear(user.email, clientIp)
       })
 
     const logout = (token: string): Effect.Effect<void> =>

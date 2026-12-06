@@ -62,17 +62,26 @@ export interface Account {
   readonly cookie: string
 }
 
+let registrations = 0
+
 export const registerAccount = async (label = 'lab'): Promise<Account> => {
   const email = `${label}-${crypto.randomUUID()}@example.com`
-  const response = await workerFetch(
-    '/auth/register',
-    jsonRequest('POST', undefined, {
-      email,
-      loginKey: LOGIN_KEY,
-      displayName: 'آزمایش',
-      timeZone: 'Asia/Tehran',
-    }),
-  )
+  // Registration is limited per client IP; each lab account arrives from its
+  // own address, as each person would in production.
+  registrations += 1
+  const request = jsonRequest('POST', undefined, {
+    email,
+    loginKey: LOGIN_KEY,
+    displayName: 'آزمایش',
+    timeZone: 'Asia/Tehran',
+  })
+  const response = await workerFetch('/auth/register', {
+    ...request,
+    headers: {
+      ...(request.headers as Record<string, string>),
+      'cf-connecting-ip': `10.${(registrations >> 16) & 255}.${(registrations >> 8) & 255}.${registrations & 255}`,
+    },
+  })
   if (response.status !== 201) {
     throw new Error(
       `register failed: ${response.status} ${await response.text()}`,

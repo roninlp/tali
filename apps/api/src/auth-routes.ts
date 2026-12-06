@@ -58,6 +58,20 @@ const clientIp = (request: HttpServerRequest.HttpServerRequest): string =>
   request.headers['cf-connecting-ip'] ??
   Option.getOrElse(request.remoteAddress, () => 'unknown')
 
+/** The `429` envelope every limited auth route answers with, plus `Retry-After`. */
+const rateLimited = (message: string) => (error: RateLimited) =>
+  fail(429, 'RateLimited', message, true, {
+    retryAfterSeconds: error.retryAfterSeconds,
+  }).pipe(
+    Effect.map(response =>
+      HttpServerResponse.setHeader(
+        response,
+        'retry-after',
+        `${error.retryAfterSeconds}`,
+      ),
+    ),
+  )
+
 export const AuthRoutes = HttpRouter.use(router =>
   Effect.gen(function* () {
     const auth = yield* AuthService
@@ -98,7 +112,7 @@ export const AuthRoutes = HttpRouter.use(router =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
         const input = yield* HttpServerRequest.schemaBodyJson(RegisterInput)
-        const { user, token } = yield* auth.register(input)
+        const { user, token } = yield* auth.register(input, clientIp(request))
         // A fresh account cannot belong to a household yet.
         const response = yield* json(201, {
           user: toUserProfile(user),
@@ -110,6 +124,7 @@ export const AuthRoutes = HttpRouter.use(router =>
           {
             EmailAlreadyRegistered: () =>
               fail(409, 'EmailAlreadyRegistered', 'Email already registered'),
+            RateLimited: rateLimited('Too many registrations'),
           },
           unexpectedFailure('Malformed request body'),
         ),
@@ -141,18 +156,7 @@ export const AuthRoutes = HttpRouter.use(router =>
                 'InvalidCredentials',
                 'Email or login key is incorrect',
               ),
-            RateLimited: (error: RateLimited) =>
-              fail(429, 'RateLimited', 'Too many login attempts', true, {
-                retryAfterSeconds: error.retryAfterSeconds,
-              }).pipe(
-                Effect.map(response =>
-                  HttpServerResponse.setHeader(
-                    response,
-                    'retry-after',
-                    `${error.retryAfterSeconds}`,
-                  ),
-                ),
-              ),
+            RateLimited: rateLimited('Too many login attempts'),
           },
           unexpectedFailure('Malformed request body'),
         ),
@@ -168,7 +172,12 @@ export const AuthRoutes = HttpRouter.use(router =>
           yield* authenticateWithRenewal(request)
         const input =
           yield* HttpServerRequest.schemaBodyJson(ChangePasswordInput)
-        yield* auth.changePassword(context.user.id, input, clientIp(request))
+        yield* auth.changePassword(
+          context.user.id,
+          token,
+          input,
+          clientIp(request),
+        )
         const response = yield* json(200, { ok: true })
         return renewed ? setSession(response, token, request) : response
       }).pipe(
@@ -177,18 +186,7 @@ export const AuthRoutes = HttpRouter.use(router =>
             Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
             InvalidCredentials: () =>
               fail(401, 'InvalidCredentials', 'Current login key is incorrect'),
-            RateLimited: (error: RateLimited) =>
-              fail(429, 'RateLimited', 'Too many attempts', true, {
-                retryAfterSeconds: error.retryAfterSeconds,
-              }).pipe(
-                Effect.map(response =>
-                  HttpServerResponse.setHeader(
-                    response,
-                    'retry-after',
-                    `${error.retryAfterSeconds}`,
-                  ),
-                ),
-              ),
+            RateLimited: rateLimited('Too many attempts'),
           },
           unexpectedFailure('Malformed request body'),
         ),

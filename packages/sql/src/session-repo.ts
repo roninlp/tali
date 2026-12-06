@@ -1,6 +1,6 @@
 import { Context, Effect, Layer, Schema } from 'effect'
 import { SqlClient, SqlModel, SqlSchema, Statement } from 'effect/sql'
-import { Session } from '@tali/domain'
+import { Session, type UserId } from '@tali/domain'
 
 /** D1-backed repository for `Session` (ticket #15). */
 export class SessionRepo extends Context.Service<SessionRepo>()('SessionRepo', {
@@ -56,6 +56,19 @@ export class SessionRepo extends Context.Service<SessionRepo>()('SessionRepo', {
     const insertStatement = (session: Session): Statement.Statement<Session> =>
       sql<Session>`INSERT INTO sessions ${sql.insert({ ...session })} RETURNING *`
 
+    /**
+     * Revoke every session of `userId` except the one whose hash is
+     * `keepTokenHash` (the caller's). A raw statement so a password change can
+     * batch it with the credential swap.
+     */
+    const deleteOthersStatement = (input: {
+      readonly userId: UserId
+      readonly keepTokenHash: string
+    }): Statement.Statement<never> => sql<never>`
+      DELETE FROM sessions
+      WHERE user_id = ${input.userId} AND token_hash != ${input.keepTokenHash}
+    `
+
     return {
       insert: base.insert,
       findByTokenHash,
@@ -63,6 +76,7 @@ export class SessionRepo extends Context.Service<SessionRepo>()('SessionRepo', {
       extend,
       purgeExpired,
       insertStatement,
+      deleteOthersStatement,
     }
   }),
 }) {}

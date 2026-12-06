@@ -12,7 +12,7 @@ import {
   TrashPurgeRepoLive,
 } from '@tali/sql'
 import {
-  LOGIN_WINDOW_MS,
+  LOGIN_ATTEMPTS_RETENTION_MS,
   LoginRateLimiter,
   LoginRateLimiterLive,
 } from './login-rate-limiter.js'
@@ -65,7 +65,9 @@ export const runTrashPurge = (env: PurgeEnv, now: string) =>
         // Capture is outside the sync registry, so its 90-day purge is a
         // separate statement in the same nightly invocation (ADR-0012 §6).
         // The rate-limit windows are pruned with it so the table cannot grow
-        // forever; a window is 1 hour, so a day of slack is generous.
+        // forever. The cutoff is the longest window in the table (the global
+        // daily budget): a live day window always starts less than 24 hours
+        // ago, so it is never reset early.
         const captures = yield* CaptureRepo
         const capturesPurged = yield* captures.purge(
           new Date(Date.parse(now) - CAPTURE_RETENTION_MS).toISOString(),
@@ -75,15 +77,16 @@ export const runTrashPurge = (env: PurgeEnv, now: string) =>
         )
 
         // Auth is the other pair of tables that only ever grows: an expired
-        // session can never authenticate, and a login window older than one
-        // full window can never limit again. Both are one constant DELETE,
+        // session can never authenticate, and a login window older than the
+        // longest window sharing the table (the per-email day) can never limit
+        // again. Both are one constant DELETE,
         // deliberately outside `PURGE_MAX_STATEMENTS_PER_TICK` like the two
         // above, so the fixed statement budget stays a fact.
         const sessions = yield* SessionRepo
         const sessionsPurged = yield* sessions.purgeExpired(now)
         const limiter = yield* LoginRateLimiter
         const loginAttemptsPurged = yield* limiter.purgeAttemptsBefore(
-          Date.parse(now) - LOGIN_WINDOW_MS,
+          Date.parse(now) - LOGIN_ATTEMPTS_RETENTION_MS,
         )
         return {
           ...result,

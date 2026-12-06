@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vite-plus/test'
 import { TRASH_RETENTION_MS } from '@tali/domain'
 import { CRON } from '@tali/config'
 import worker from '../src/index.js'
-import { LOGIN_WINDOW_MS } from '../src/login-rate-limiter.js'
 import { FEED_RETENTION_MS } from '../src/sync-service.js'
 import { FakeD1 } from './fake-d1.js'
 import { FakeR2 } from './fake-r2.js'
@@ -144,6 +143,13 @@ describe('nightly maintenance cron', () => {
     )
     insert.run('old-capture', 'old', old)
     insert.run('fresh-capture', 'fresh', fresh)
+    const dayMs = 24 * 60 * 60 * 1000
+    const insertAttempt = db.prepare(
+      'INSERT INTO capture_attempts (key, window_start, count) VALUES (?, ?, ?)',
+    )
+    // Today's global budget window began at midnight UTC; yesterday's is dead.
+    insertAttempt.run('global', Math.floor(Date.parse(now) / dayMs) * dayMs, 7)
+    insertAttempt.run('user-old', Date.parse(now) - 2 * dayMs, 3)
     const fake = new FakeD1(db)
     const r2 = new FakeR2()
 
@@ -155,6 +161,19 @@ describe('nightly maintenance cron', () => {
     expect(
       count(db, "SELECT COUNT(*) AS n FROM capture WHERE id = 'fresh-capture'"),
     ).toBe(1)
+    // The live daily budget survives the purge; a dead window does not.
+    expect(
+      count(
+        db,
+        "SELECT COUNT(*) AS n FROM capture_attempts WHERE key = 'global'",
+      ),
+    ).toBe(1)
+    expect(
+      count(
+        db,
+        "SELECT COUNT(*) AS n FROM capture_attempts WHERE key = 'user-old'",
+      ),
+    ).toBe(0)
   })
 
   it('purges expired sessions and dead login windows but keeps fresh rows', async () => {
@@ -173,14 +192,19 @@ describe('nightly maintenance cron', () => {
     const insertAttempt = db.prepare(
       'INSERT INTO login_attempts (key, window_start, failures) VALUES (?, ?, ?)',
     )
-    // Two windows back: no future attempt can join it again.
-    insertAttempt.run(
-      'dead@example.com|203.0.113.7',
-      nowMs - 2 * LOGIN_WINDOW_MS,
-      5,
-    )
+    const dayMs = 24 * 60 * 60 * 1000
+    // Older than the longest window in the table: nothing can join it again.
+    insertAttempt.run('dead@example.com|203.0.113.7', nowMs - 2 * dayMs, 5)
+    insertAttempt.run('email:dead@example.com', nowMs - 2 * dayMs, 50)
     // The window containing the tick is still able to limit.
     insertAttempt.run('live@example.com|203.0.113.7', nowMs, 2)
+    // Today's per-email window started hours before the 03:17 tick — far
+    // older than the 15-minute email+IP window, but still live.
+    insertAttempt.run(
+      'email:live@example.com',
+      Math.floor(nowMs / dayMs) * dayMs,
+      40,
+    )
 
     await runScheduled(
       CRON.purge,
@@ -204,6 +228,20 @@ describe('nightly maintenance cron', () => {
         db,
         'SELECT COUNT(*) AS n FROM login_attempts WHERE key = ?',
         'live@example.com|203.0.113.7',
+      ),
+    ).toBe(1)
+    expect(
+      count(
+        db,
+        'SELECT COUNT(*) AS n FROM login_attempts WHERE key = ?',
+        'email:dead@example.com',
+      ),
+    ).toBe(0)
+    expect(
+      count(
+        db,
+        'SELECT COUNT(*) AS n FROM login_attempts WHERE key = ?',
+        'email:live@example.com',
       ),
     ).toBe(1)
   })

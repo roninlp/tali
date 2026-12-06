@@ -6,12 +6,12 @@ import {
   Predicate,
   Ref,
   Result,
-  Schedule,
 } from 'effect'
 import { chat as aiChat } from '@tanstack/ai-effect'
 import { openaiCompatibleText } from '@tanstack/ai-openai/compatible'
 import {
   DEFAULT_CAPTURE_BASE_URL,
+  DEFAULT_CAPTURE_DAILY_BUDGET,
   DEFAULT_CAPTURE_MODEL,
   DEFAULT_CAPTURE_USER_AGENT,
 } from '@tali/config'
@@ -54,6 +54,7 @@ import { makeDraftTools } from './capture-tools.js'
 // and model as the Worker; re-exported for the extractor's tests and eval.
 export {
   DEFAULT_CAPTURE_BASE_URL,
+  DEFAULT_CAPTURE_DAILY_BUDGET,
   DEFAULT_CAPTURE_MODEL,
   DEFAULT_CAPTURE_USER_AGENT,
 }
@@ -84,6 +85,8 @@ export interface CaptureConfigValue {
   readonly apiKey: string | undefined
   readonly baseUrl: string
   readonly model: string
+  /** Global Dissect runs per UTC day, across every user. */
+  readonly dailyBudget: number
 }
 
 export class CaptureConfig extends Context.Service<
@@ -95,6 +98,7 @@ export interface CaptureEnv {
   readonly OPENCODE_API_KEY?: string | undefined
   readonly CAPTURE_BASE_URL?: string | undefined
   readonly CAPTURE_MODEL?: string | undefined
+  readonly CAPTURE_DAILY_BUDGET?: string | undefined
 }
 
 /** Resolve the Worker bindings into the extractor's config. */
@@ -102,7 +106,17 @@ export const captureConfigOf = (env: CaptureEnv): CaptureConfigValue => ({
   apiKey: env.OPENCODE_API_KEY?.trim() || undefined,
   baseUrl: env.CAPTURE_BASE_URL?.trim() || DEFAULT_CAPTURE_BASE_URL,
   model: env.CAPTURE_MODEL?.trim() || DEFAULT_CAPTURE_MODEL,
+  dailyBudget: positiveIntOr(
+    env.CAPTURE_DAILY_BUDGET,
+    DEFAULT_CAPTURE_DAILY_BUDGET,
+  ),
 })
+
+/** A positive integer from a Worker var, or `fallback`. */
+const positiveIntOr = (raw: string | undefined, fallback: number): number => {
+  const parsed = Number(raw?.trim())
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback
+}
 
 // ── Service contract ──────────────────────────────────────────────────────
 
@@ -215,6 +229,31 @@ const captureFetchWrapper =
     return next(input, { ...init, headers })
   }
 
+/** HTTP statuses the gateway can answer differently a moment later. */
+const TRANSIENT_STATUS = /^(408|409|429|5\d\d)$/
+
+/**
+ * Whether a failed model attempt deserves the one retry: a dropped
+ * connection, a client-side timeout, or a 408/409/429/5xx.
+ *
+ * TanStack AI fails with `AIError`; its `cause` carries the provider error's
+ * `code`, which is the body's error code when there is one and otherwise the
+ * HTTP status as a string. A dropped connection or an SDK timeout has no code
+ * at all. Anything else — an auth failure, a bad request, a context overflow,
+ * an abort — is deterministic, so a second call would only spend the budget.
+ * (The SDK's own HTTP client has already retried a transient status twice
+ * before it surfaces here, whatever the body's code.)
+ */
+export const isTransientModelError = (error: unknown): boolean => {
+  if (!Predicate.isTagged(error, 'AIError')) return false
+  const cause = Predicate.hasProperty(error, 'cause') ? error.cause : undefined
+  const code = Predicate.hasProperty(cause, 'code') ? cause.code : undefined
+  return (
+    code === undefined ||
+    (typeof code === 'string' && TRANSIENT_STATUS.test(code))
+  )
+}
+
 const toModelError = (error: unknown): ModelTimeout | ModelUnavailable => {
   if (Predicate.isTagged(error, 'TimeoutError')) {
     return new ModelTimeout({ seconds: CAPTURE_TIMEOUT_SECONDS })
@@ -272,8 +311,9 @@ export const ExtractorLive = Layer.effect(
         })
 
         const [modelDuration, modelOutcome] = yield* attempt.pipe(
-          // One retry inside a single 60-second total budget (ADR-0012 §9).
-          Effect.retry(Schedule.recurs(1)),
+          // One retry inside a single 60-second total budget (ADR-0012 §9),
+          // and only for a failure that can pass on a second try.
+          Effect.retry({ times: 1, while: isTransientModelError }),
           Effect.timeout(Duration.seconds(CAPTURE_TIMEOUT_SECONDS)),
           Effect.mapError(toModelError),
           Effect.result,
