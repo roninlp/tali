@@ -1,7 +1,9 @@
 import { expect } from '@playwright/test'
 import {
   BASE,
+  HOUSEHOLD_HEADING,
   PASSWORD,
+  createHousehold,
   isExpectedNetworkNoise,
   launchApp,
   log,
@@ -34,19 +36,28 @@ const { browser, context, page, consoleErrors, pageErrors, close } =
   await launchApp(isExpectedNetworkNoise)
 
 const status = () => page.locator("header span[role='status']")
-const taskList = () => page.locator('.today-list')
-const quickAdd = () => page.getByLabel('کار تازه برای امروز')
+const todayList = target => target.getByRole('list', { name: 'کارهای امروز' })
+const taskList = () => todayList(page)
 const waitForStatus = async text => {
   await status().filter({ hasText: text }).waitFor({ timeout: 30_000 })
 }
 
+/**
+ * Today's quick-add, as the gate flow drives it: the floating «ساختن چیز تازه»
+ * menu → «کار تازه», due «امروز», so the task lands in «کارهای امروز».
+ */
 const addTask = async title => {
-  await quickAdd().waitFor({ timeout: 15_000 })
-  await quickAdd().fill(title)
-  // The input update crosses the Effect UI runtime queue before the submit
-  // handler sees the draft, so wait for the button to enable.
-  await expect(page.getByRole('button', { name: 'افزودن کار' })).toBeEnabled()
-  await quickAdd().press('Enter')
+  await page.getByRole('button', { name: 'ساختن چیز تازه' }).click()
+  await page.getByRole('menuitem', { name: 'کار تازه' }).click()
+  const dialog = page.getByRole('dialog', { name: 'کار تازه' })
+  await dialog.getByLabel('عنوان کار').fill(title)
+  await dialog.getByRole('button', { name: 'موعد' }).click()
+  const picker = page.getByRole('dialog', { name: 'انتخاب تاریخ موعد' })
+  await picker.getByRole('button', { name: 'امروز', exact: true }).click()
+  await picker.getByRole('button', { name: 'تأیید' }).click()
+  await expect(picker).toBeHidden()
+  await dialog.getByRole('button', { name: 'ساختن', exact: true }).click()
+  await expect(dialog).toBeHidden()
   await taskList().filter({ hasText: title }).waitFor({ timeout: 15_000 })
 }
 
@@ -73,11 +84,8 @@ try {
 
   await register('مالک', email)
   await page.waitForURL(`${BASE}/household`, { timeout: 20_000 })
-  await waitForHeading('خانه‌ی مشترک')
-  await page.getByRole('button', { name: 'ساختن خانه' }).click()
-  await page.locator('[data-testid="household-invite-code"]').waitFor({
-    timeout: 15_000,
-  })
+  await waitForHeading(HOUSEHOLD_HEADING)
+  await createHousehold(`خانه ${stamp}`)
   await page.getByRole('button', { name: 'ادامه به امروز' }).click()
   await page.waitForURL(`${BASE}/today`, { timeout: 15_000 })
   await waitForHeading('امروز')
@@ -88,8 +96,8 @@ try {
   await waitForStatus('همگام')
   log('an online quick-add is acknowledged and the queue drains')
 
-  // The SW caches no app shell, so a real offline reload cannot load the
-  // document. Flip navigator.onLine (the app's own signal) and cut the API
+  // The SW keeps only a built app shell, not Vite's dev modules, so a real
+  // offline reload cannot load the document in dev. Flip navigator.onLine (the app's own signal) and cut the API
   // paths instead; Vite still serves the document.
   await context.addInitScript(() => {
     let online = false
@@ -156,12 +164,10 @@ try {
     await secondPage.getByLabel('گذرواژه').fill(PASSWORD)
     await secondPage.getByRole('button', { name: 'ورود' }).click()
     await secondPage.waitForURL(`${BASE}/today`, { timeout: 20_000 })
-    await secondPage
-      .locator('.today-list')
+    await todayList(secondPage)
       .filter({ hasText: onlineTitle })
       .waitFor({ timeout: 20_000 })
-    await secondPage
-      .locator('.today-list')
+    await todayList(secondPage)
       .filter({ hasText: offlineTitle })
       .waitFor({ timeout: 20_000 })
     log('a second device pulls both tasks and converges')

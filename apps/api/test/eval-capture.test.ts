@@ -6,6 +6,7 @@ import { type CaptureId, CaptureDraft } from '@tali/domain'
 import {
   CaptureConfig,
   DEFAULT_CAPTURE_BASE_URL,
+  DEFAULT_CAPTURE_DAILY_BUDGET,
   DEFAULT_CAPTURE_MODEL,
   Extractor,
   ExtractorLive,
@@ -44,6 +45,7 @@ const layer = ExtractorLive.pipe(
       apiKey: process.env.OPENCODE_API_KEY,
       baseUrl: process.env.CAPTURE_BASE_URL ?? DEFAULT_CAPTURE_BASE_URL,
       model: process.env.CAPTURE_MODEL ?? DEFAULT_CAPTURE_MODEL,
+      dailyBudget: DEFAULT_CAPTURE_DAILY_BUDGET,
     }),
   ),
 )

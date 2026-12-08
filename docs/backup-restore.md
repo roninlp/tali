@@ -17,12 +17,13 @@ below) or the test suite.
 
 The purge hard-deletes rows whose `deletedAt` is older than
 `TRASH_RETENTION_DAYS` (30) across every sync-registered aggregate, together
-with their `change_feed` rows and derived state (`notes_fts`, `item_tags`) in
-one D1 batch per chunk. It is bounded to 40 rows per aggregate per night, so a
+with their `change_feed` rows (each leaves one fresh removal row that tells
+every mirror to drop it) and derived state (`notes_fts`, `item_tags`) in one D1
+batch per chunk. It is bounded to 40 rows per aggregate per night, so a
 large backlog can take more than one night. Each run logs one JSON line:
 
 ```json
-{"event":"trash.purge","at":"2026-10-23T03:17:00.000Z","cutoff":"2026-09-23T03:17:00.000Z","purged":3,"entities":[{"entityType":"note","selected":3,"purged":3}],"statements":14,"capped":false}
+{"event":"trash.purge","at":"2026-10-23T03:17:00.000Z","cutoff":"2026-09-23T03:17:00.000Z","purged":3,"entities":[{"entityType":"note","selected":3,"purged":3}],"queries":12,"capped":false}
 ```
 
 The backup writes:
@@ -58,7 +59,8 @@ It covers:
 - one backup + manifest per night for N nights, manifest verification and the
   retention window (including “never delete the newest complete backup”);
 - a full rebuild: migrations → dump → fresh database → sync bootstrap + push +
-  pull + FTS search.
+  pull + FTS search, with a rotated sync epoch that resets a device holding
+  the old one.
 
 To drive the **real Worker** path locally, boot the stack and invoke the
 scheduled handler with a real cron expression. `alchemy dev` also runs its own
@@ -156,6 +158,32 @@ Create a separate Worker environment/stage bound to the restored database, or
 rename/re-point the D1 binding in `infra/alchemy.run.ts` and redeploy. Never
 import over the live database: the script is not an incremental migration.
 
+**The sync epoch must change on every restore.** A restored `change_feed`
+restarts below the cursors live devices already hold, so new writes would
+reuse `seq` numbers those devices have passed and they would silently miss
+them (and keep rows the restore rolled back). `sync_meta.epoch` (migration
+0016) names the feed history: devices send it with every pull and re-bootstrap
+when it differs. The dump's last statement rotates it, so an import of a
+nightly dump needs no extra step. Confirm it differs from the live database:
+
+```sh
+pnpm dlx wrangler d1 execute tali-restore-drill --remote \
+  --command "SELECT epoch FROM sync_meta;"
+```
+
+Any **other** restore path (D1 Time Travel, a hand-made import, a dump taken
+before migration 0016 applied) must rotate it explicitly before devices
+reconnect:
+
+```sh
+pnpm dlx wrangler d1 execute <database> --remote \
+  --command "UPDATE sync_meta SET epoch = lower(hex(randomblob(16)));"
+```
+
+Devices whose cursor is ahead of the restored feed's newest `seq` are reset
+even without the epoch; the epoch is what still catches them once new writes
+have moved the feed past their cursor.
+
 ## Deploy-only step (not exercised in this repo)
 
 The deploy path has never been exercised here (#44: no Cloudflare credentials),
@@ -182,9 +210,21 @@ operational:
 
 - The provider's D1 export endpoint cannot export this database because
   `notes_fts` is an FTS5 virtual table; that is why the Worker writes the dump.
-- One `SELECT *` per table means the dump is loaded into Worker memory. The
-  product is a two-user household; if a table ever grows beyond Worker memory,
-  the dump needs per-table paging (and a larger CPU budget).
+- The dump reads every table with one `SELECT *` inside **one** D1 batch, so
+  it is a consistent snapshot (a batch is a single transaction), and the whole
+  database is loaded into Worker memory. The product is a two-user household;
+  if a table ever grows beyond Worker memory, the dump needs per-table paging
+  (and a larger CPU budget) and would then have to give up the single-batch
+  snapshot or rely on D1 Time Travel bookmarks instead.
+- **Size ceiling.** A Worker has 128 MB. The job holds the rows and the
+  rendered script together, then the script and its UTF-8 bytes (one encoding,
+  reused for the upload and the SHA-256), so peak memory is roughly three times
+  the `.sql` size (more, since rows as JS objects outweigh their SQL text).
+  Treat a dump of about **30 MB** (the manifest's `bytes`; an estimate, not a
+  measurement) as the ceiling; past that, move to per-table paging into an R2
+  multipart upload before the nightly job starts failing on memory. Streaming
+  the upload alone would not lift it: the single-batch read still materializes
+  every row.
 - `wrangler d1 execute --file` is subject to D1's statement-size limit. The dump
   splits `INSERT`s at 60 KB / 100 rows, measured in UTF-8 bytes (so Persian text
   gets the same margin). A single row larger than the 60 KB budget cannot be

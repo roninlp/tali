@@ -81,23 +81,42 @@ export const nextMirrorRecord = (
   ...(current?.syncError === undefined ? {} : { syncError: current.syncError }),
 })
 
+/**
+ * What each patched field said before this edit, from the mirror row the edit
+ * lands on (`null` for a field the row lacks). On a conflict the server applies
+ * a field whose stored value still equals its base and settles only a field
+ * both sides changed by LWW (§6). A create has no row and no base.
+ */
+const baseOf = (
+  current: MirrorRecord | undefined,
+  patch: Readonly<Record<string, unknown>>,
+): Record<string, unknown> | undefined =>
+  current === undefined
+    ? undefined
+    : Object.fromEntries(
+        Object.keys(patch).map(field => [field, current.data[field] ?? null]),
+      )
+
 /** The outbox entry a fresh write would append when it cannot fold. */
 export const newOutboxEntry = (
   current: MirrorRecord | undefined,
   write: LocalWrite,
   clientMutationId: string,
   now: string,
-): Omit<OutboxRecord, 'seq'> =>
-  ({
+): Omit<OutboxRecord, 'seq'> => {
+  const base = baseOf(current, write.patch)
+  return {
     clientMutationId,
     entityType: write.entityType,
     entityId: write.entityId,
     baseVersion: current?.version ?? 0,
     op: write.op,
     patch: write.patch,
+    ...(base === undefined ? {} : { base }),
     clientUpdatedAt: now,
     sent: false,
-  }) satisfies Omit<OutboxRecord, 'seq'>
+  } satisfies Omit<OutboxRecord, 'seq'>
+}
 
 /**
  * Fold an unsent upsert into the newest queued upsert for the row, in the
@@ -109,12 +128,20 @@ export const coalesceOutboxEntry = (
   latest: OutboxRecord | undefined,
   write: LocalWrite,
   now: string,
+  current?: MirrorRecord,
 ): OutboxRecord | undefined =>
   coalescible(latest, write)
     ? {
         ...latest,
         // Same seq, identity and anchor: the server sees one mutation.
         patch: { ...latest.patch, ...write.patch },
+        // A field keeps the base of its first edit in the session; a newly
+        // touched one is based on the mirror before this write. An entry
+        // without a base (a create, or one queued before bases existed)
+        // stays without one.
+        ...(latest.base === undefined
+          ? {}
+          : { base: { ...baseOf(current, write.patch), ...latest.base } }),
         clientUpdatedAt: laterInstant(latest.clientUpdatedAt, now),
         sent: false,
       }

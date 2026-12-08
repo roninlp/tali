@@ -112,7 +112,7 @@ test('flow 4: a fired medication reminder is answered Done from the notification
   ).toBeVisible()
 
   // ── The ledger moved the answer to history ─────────────────────────────
-  await alicePage.getByRole('button', { name: 'تاریخچه' }).click()
+  await alicePage.getByRole('radio', { name: 'تاریخچه' }).click()
   await expect(
     alicePage.getByRole('heading', { name: 'تاریخچه‌ی یادآوری‌ها' }),
   ).toBeVisible()

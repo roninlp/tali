@@ -35,7 +35,7 @@ To use it:
   `pnpm --filter @tali/web <script>`, or from this directory.
 - **Entry and root.** `src/app/main.ts` mounts the root with
   `BrowserHost.mount` and provides only platform/lifetime Layers:
-  `BrowserRouter`, `FetchHttpClient`, `SessionStore`, `Sync`, `PushService`,
+  `BrowserRouter`, `SessionStore`, `Sync`, `PushService`,
   `Toaster`, `CredentialDeriver`, and the dev-only DevTools tracer.
   `src/app/App.ts` owns the route, the session, the access guard, the theme
   choice/mode, the chrome state, the `today` date, the start/stop of sync, and
@@ -81,8 +81,9 @@ To use it:
   `onEmit`.
 - **Tests.** `@effect/vitest` + `Story`/`HtmlScene` for a component and
   `HtmlPlay` + `TestHost.layer()` for the app. Fake every service a test
-  touches (session, credentials, sync, push, toaster); never hit IndexedDB,
-  argon2id, or the network. `App.play.test.ts` covers the guard and sign-in;
+  touches (session, credentials, sync, push, toaster); never hit argon2id or
+  the network. The mirror-write and `Sync` suites run against
+  `fake-indexeddb`, never a browser IndexedDB. `App.play.test.ts` covers the guard and sign-in;
   page suites live beside their page.
 - **Effect version and lint.** The workspace is on Effect 4.2 through the pnpm
   catalog. `experimental-api-usage` is off for `src/app/**` in
@@ -107,7 +108,11 @@ To use it:
 - **Push and service-worker scope.** `public/sw.js`, `manifest.webmanifest`,
   and the icons are the app's public assets. The worker registers at `/sw.js`
   with scope `/`. Keep `src/lib/push/notification-actions.ts` and `public/sw.js`
-  in sync. `/settings` and `/push-health` show the device's VAPID, permission,
+  in sync. The worker also keeps the built app shell so an installed app
+  starts offline: navigations are network-first with the last index.html as
+  the fallback, and the hashed `/assets/*` files are cache-first; the API is
+  never cached. The root boots from the cached session and verifies
+  `/auth/me` behind the first frame. `/settings` and `/push-health` show the device's VAPID, permission,
   subscription, and last-action state; the local stack needs
   `VAPID_PRIVATE_KEY` before `pnpm dev` for a real subscription.
 - **Theme boot and preferences.** `public/theme-boot.js` applies
@@ -121,9 +126,6 @@ To use it:
   `float-card`, `menu-*`, `toast-*`, `panel`, `page-wrap`, `segmented`). Screens
   style themselves with Tailwind utilities at the call site and use logical
   properties for RTL. Vazirmatn ships in `src/fonts/` with its OFL licence.
-- **Observability.** `src/lib/tracing.ts` wires `OtlpTracer` for the
-  `traceparent` propagation; it is inert without `VITE_OTLP_TRACES_URL`. See
-  ADR-0013 and `../../infra/README.md` § Observability.
 - **Migration record.** `docs/plans/effect-ui-migration.md` lists the ported
   screens, the completed follow-ups (rename, DevTools, code splitting,
   preferences-aware pages, vendored-source removal) and the remaining known

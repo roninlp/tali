@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import { Schema, SchemaGetter } from 'effect'
 import { Rpc, RpcClient, RpcGroup } from 'effect/rpc'
 import type { RpcClientError } from 'effect/rpc/RpcClientError'
 import {
@@ -106,74 +106,109 @@ import {
 
 // ── Lists / ListItems (ticket #39; FR-LIST-01/02/03) ─────────────────────
 
+/**
+ * The one defect payload that crosses the RPC boundary: a fixed marker, never
+ * the server's error text, cause or stack. The default `Schema.Defect()` sends
+ * all three to the browser, and a D1 failure's message can name tables and
+ * values (`SQLITE …`). The client still gets a defect (the call fails); it just
+ * cannot read the internals.
+ */
+const PublicDefect = Schema.Defect().pipe(
+  Schema.decodeTo(Schema.Unknown, {
+    decode: SchemaGetter.transform(() => 'Internal server error'),
+    encode: SchemaGetter.transform((): unknown => ({
+      message: 'Internal server error',
+    })),
+  }),
+)
+
+/**
+ * The group's `Rpc.make`. Every procedure goes through this constructor so the
+ * defect redaction is declared once instead of 73 times, and a new procedure
+ * cannot opt back into leaking the default defect schema.
+ *
+ * The `Custom` interface keeps the success/error generics flowing into the
+ * derived client; without it the custom constructor would widen both to
+ * `Schema.Top`.
+ */
+interface RedactedRpc extends Rpc.Custom {
+  readonly out: Rpc.Custom.Out<this['success'], this['error']>
+}
+
+const makeRpc = Rpc.custom<RedactedRpc>(schemas => ({
+  success: schemas.success,
+  error: schemas.error,
+  defect: PublicDefect,
+}))
+
 const ListRpcError = Schema.Union([ListServiceError, Unauthorized])
 
-class CreateList extends Rpc.make('CreateList', {
+class CreateList extends makeRpc('CreateList', {
   payload: ListCreateInput,
   success: List,
   error: ListRpcError,
 }) {}
 
-class GetList extends Rpc.make('GetList', {
+class GetList extends makeRpc('GetList', {
   payload: Schema.Struct({ id: ListId }),
   success: List,
   error: ListRpcError,
 }) {}
 
-class UpdateList extends Rpc.make('UpdateList', {
+class UpdateList extends makeRpc('UpdateList', {
   payload: ListUpdateInput,
   success: List,
   error: ListRpcError,
 }) {}
 
-class DeleteList extends Rpc.make('DeleteList', {
+class DeleteList extends makeRpc('DeleteList', {
   payload: ListMutationInput,
   success: List,
   error: ListRpcError,
 }) {}
 
-class ListLists extends Rpc.make('ListLists', {
+class ListLists extends makeRpc('ListLists', {
   success: Schema.Array(List),
   error: ListRpcError,
 }) {}
 
-class CreateListItem extends Rpc.make('CreateListItem', {
+class CreateListItem extends makeRpc('CreateListItem', {
   payload: ListItemCreateInput,
   success: ListItem,
   error: ListRpcError,
 }) {}
 
-class AppendListItems extends Rpc.make('AppendListItems', {
+class AppendListItems extends makeRpc('AppendListItems', {
   payload: ListItemsAppendInput,
   success: Schema.Array(ListItem),
   error: ListRpcError,
 }) {}
 
-class ListListItems extends Rpc.make('ListListItems', {
+class ListListItems extends makeRpc('ListListItems', {
   payload: ListItemsQuery,
   success: Schema.Array(ListItem),
   error: ListRpcError,
 }) {}
 
-class UpdateListItem extends Rpc.make('UpdateListItem', {
+class UpdateListItem extends makeRpc('UpdateListItem', {
   payload: ListItemUpdateInput,
   success: ListItem,
   error: ListRpcError,
 }) {}
 
-class SetListItemChecked extends Rpc.make('SetListItemChecked', {
+class SetListItemChecked extends makeRpc('SetListItemChecked', {
   payload: ListItemCheckInput,
   success: ListItem,
   error: ListRpcError,
 }) {}
 
-class DeleteListItem extends Rpc.make('DeleteListItem', {
+class DeleteListItem extends makeRpc('DeleteListItem', {
   payload: ListItemMutationInput,
   success: ListItem,
   error: ListRpcError,
 }) {}
 
-class ReorderListItems extends Rpc.make('ReorderListItems', {
+class ReorderListItems extends makeRpc('ReorderListItems', {
   payload: ListReorderInput,
   success: Schema.Array(ListItem),
   error: ListRpcError,
@@ -181,89 +216,89 @@ class ReorderListItems extends Rpc.make('ReorderListItems', {
 
 const TaskRpcError = Schema.Union([TaskServiceError, Unauthorized])
 
-class CreateTask extends Rpc.make('CreateTask', {
+class CreateTask extends makeRpc('CreateTask', {
   payload: TaskCreateInput,
   success: Task,
   error: TaskRpcError,
 }) {}
 
-class GetTask extends Rpc.make('GetTask', {
+class GetTask extends makeRpc('GetTask', {
   payload: Schema.Struct({ id: TaskId }),
   success: Task,
   error: TaskRpcError,
 }) {}
 
-class UpdateTask extends Rpc.make('UpdateTask', {
+class UpdateTask extends makeRpc('UpdateTask', {
   payload: TaskUpdateInput,
   success: Task,
   error: TaskRpcError,
 }) {}
 
-class MoveTask extends Rpc.make('MoveTask', {
+class MoveTask extends makeRpc('MoveTask', {
   payload: TaskMoveInput,
   success: Task,
   error: TaskRpcError,
 }) {}
 
-class StartTask extends Rpc.make('StartTask', {
+class StartTask extends makeRpc('StartTask', {
   payload: TaskMutationInput,
   success: Task,
   error: TaskRpcError,
 }) {}
 
-class CompleteTask extends Rpc.make('CompleteTask', {
+class CompleteTask extends makeRpc('CompleteTask', {
   payload: TaskMutationInput,
   success: Task,
   error: TaskRpcError,
 }) {}
 
-class UndoTask extends Rpc.make('UndoTask', {
+class UndoTask extends makeRpc('UndoTask', {
   payload: TaskMutationInput,
   success: Task,
   error: TaskRpcError,
 }) {}
 
-class ListTasks extends Rpc.make('ListTasks', {
+class ListTasks extends makeRpc('ListTasks', {
   payload: TaskListInput,
   success: Schema.Array(Task),
   error: TaskRpcError,
 }) {}
 
-class GetTaskBuckets extends Rpc.make('GetTaskBuckets', {
+class GetTaskBuckets extends makeRpc('GetTaskBuckets', {
   success: TaskBuckets,
   error: TaskRpcError,
 }) {}
 
-class CreateProject extends Rpc.make('CreateProject', {
+class CreateProject extends makeRpc('CreateProject', {
   payload: ProjectCreateInput,
   success: Project,
   error: TaskRpcError,
 }) {}
 
-class RenameProject extends Rpc.make('RenameProject', {
+class RenameProject extends makeRpc('RenameProject', {
   payload: ProjectRenameInput,
   success: Project,
   error: TaskRpcError,
 }) {}
 
-class ListProjects extends Rpc.make('ListProjects', {
+class ListProjects extends makeRpc('ListProjects', {
   success: Schema.Array(Project),
   error: TaskRpcError,
 }) {}
 
-class CreateTag extends Rpc.make('CreateTag', {
+class CreateTag extends makeRpc('CreateTag', {
   payload: TagCreateInput,
   success: Tag,
   error: TaskRpcError,
 }) {}
 
-class RenameTag extends Rpc.make('RenameTag', {
+class RenameTag extends makeRpc('RenameTag', {
   payload: TagRenameInput,
   success: Tag,
   error: TaskRpcError,
 }) {}
 
-class ListTags extends Rpc.make('ListTags', {
+class ListTags extends makeRpc('ListTags', {
   success: Schema.Array(Tag),
   error: TaskRpcError,
 }) {}
@@ -272,74 +307,74 @@ class ListTags extends Rpc.make('ListTags', {
 
 const NoteRpcError = Schema.Union([NoteServiceError, Unauthorized])
 
-class CreateNote extends Rpc.make('CreateNote', {
+class CreateNote extends makeRpc('CreateNote', {
   payload: NoteCreateInput,
   success: Note,
   error: NoteRpcError,
 }) {}
 
-class GetNote extends Rpc.make('GetNote', {
+class GetNote extends makeRpc('GetNote', {
   payload: Schema.Struct({ id: NoteId }),
   success: Note,
   error: NoteRpcError,
 }) {}
 
 /** Version-keyed autosave; identical text is a no-op, stale text conflicts. */
-class SaveNote extends Rpc.make('SaveNote', {
+class SaveNote extends makeRpc('SaveNote', {
   payload: NoteSaveInput,
   success: Note,
   error: NoteRpcError,
 }) {}
 
-class UpdateNote extends Rpc.make('UpdateNote', {
+class UpdateNote extends makeRpc('UpdateNote', {
   payload: NoteUpdateInput,
   success: Note,
   error: NoteRpcError,
 }) {}
 
-class SetNotePinned extends Rpc.make('SetNotePinned', {
+class SetNotePinned extends makeRpc('SetNotePinned', {
   payload: NoteFlagInput,
   success: Note,
   error: NoteRpcError,
 }) {}
 
-class SetNoteArchived extends Rpc.make('SetNoteArchived', {
+class SetNoteArchived extends makeRpc('SetNoteArchived', {
   payload: NoteFlagInput,
   success: Note,
   error: NoteRpcError,
 }) {}
 
-class SetNoteTags extends Rpc.make('SetNoteTags', {
+class SetNoteTags extends makeRpc('SetNoteTags', {
   payload: NoteTagInput,
   success: Note,
   error: NoteRpcError,
 }) {}
 
-class TrashNote extends Rpc.make('TrashNote', {
+class TrashNote extends makeRpc('TrashNote', {
   payload: NoteMutationInput,
   success: Note,
   error: NoteRpcError,
 }) {}
 
-class RestoreNote extends Rpc.make('RestoreNote', {
+class RestoreNote extends makeRpc('RestoreNote', {
   payload: NoteMutationInput,
   success: Note,
   error: NoteRpcError,
 }) {}
 
-class ListNotes extends Rpc.make('ListNotes', {
+class ListNotes extends makeRpc('ListNotes', {
   payload: NoteListInput,
   success: Schema.Array(Note),
   error: NoteRpcError,
 }) {}
 
 /** The #42 dashboard seam: pinned, live, non-archived notes. */
-class ListPinnedNotes extends Rpc.make('ListPinnedNotes', {
+class ListPinnedNotes extends makeRpc('ListPinnedNotes', {
   success: Schema.Array(Note),
   error: NoteRpcError,
 }) {}
 
-class ListTrashNotes extends Rpc.make('ListTrashNotes', {
+class ListTrashNotes extends makeRpc('ListTrashNotes', {
   success: Schema.Array(Note),
   error: NoteRpcError,
 }) {}
@@ -348,52 +383,52 @@ class ListTrashNotes extends Rpc.make('ListTrashNotes', {
 
 const EventRpcError = Schema.Union([EventServiceError, Unauthorized])
 
-class CreateEvent extends Rpc.make('CreateEvent', {
+class CreateEvent extends makeRpc('CreateEvent', {
   payload: EventCreateInput,
   success: Event,
   error: EventRpcError,
 }) {}
 
-class GetEvent extends Rpc.make('GetEvent', {
+class GetEvent extends makeRpc('GetEvent', {
   payload: Schema.Struct({ id: EventId }),
   success: Event,
   error: EventRpcError,
 }) {}
 
-class UpdateEvent extends Rpc.make('UpdateEvent', {
+class UpdateEvent extends makeRpc('UpdateEvent', {
   payload: EventUpdateInput,
   success: Event,
   error: EventRpcError,
 }) {}
 
-class DeleteEvent extends Rpc.make('DeleteEvent', {
+class DeleteEvent extends makeRpc('DeleteEvent', {
   payload: EventMutationInput,
   success: Event,
   error: EventRpcError,
 }) {}
 
-class ListEvents extends Rpc.make('ListEvents', {
+class ListEvents extends makeRpc('ListEvents', {
   payload: EventListInput,
   success: Schema.Array(Event),
   error: EventRpcError,
 }) {}
 
 /** Expand every visible series into a window (`before` exclusive). */
-class ListEventOccurrences extends Rpc.make('ListEventOccurrences', {
+class ListEventOccurrences extends makeRpc('ListEventOccurrences', {
   payload: EventOccurrenceQuery,
   success: Schema.Array(EventOccurrence),
   error: EventRpcError,
 }) {}
 
 /** "This occurrence" / "this and following" edit. */
-class EditEventOccurrence extends Rpc.make('EditEventOccurrence', {
+class EditEventOccurrence extends makeRpc('EditEventOccurrence', {
   payload: EventOccurrenceEditInput,
   success: EventOccurrenceChange,
   error: EventRpcError,
 }) {}
 
 /** "This occurrence" / "this and following" delete. */
-class DeleteEventOccurrence extends Rpc.make('DeleteEventOccurrence', {
+class DeleteEventOccurrence extends makeRpc('DeleteEventOccurrence', {
   payload: EventOccurrenceDeleteInput,
   success: EventOccurrenceChange,
   error: EventRpcError,
@@ -403,39 +438,39 @@ class DeleteEventOccurrence extends Rpc.make('DeleteEventOccurrence', {
 
 const HabitRpcError = Schema.Union([HabitServiceError, Unauthorized])
 
-class CreateHabit extends Rpc.make('CreateHabit', {
+class CreateHabit extends makeRpc('CreateHabit', {
   payload: HabitCreateInput,
   success: Habit,
   error: HabitRpcError,
 }) {}
 
-class GetHabit extends Rpc.make('GetHabit', {
+class GetHabit extends makeRpc('GetHabit', {
   payload: Schema.Struct({ id: HabitId }),
   success: Habit,
   error: HabitRpcError,
 }) {}
 
-class UpdateHabit extends Rpc.make('UpdateHabit', {
+class UpdateHabit extends makeRpc('UpdateHabit', {
   payload: HabitUpdateInput,
   success: Habit,
   error: HabitRpcError,
 }) {}
 
 /** Soft delete — the row keeps its history for the undo toast. */
-class DeleteHabit extends Rpc.make('DeleteHabit', {
+class DeleteHabit extends makeRpc('DeleteHabit', {
   payload: HabitMutationInput,
   success: Habit,
   error: HabitRpcError,
 }) {}
 
 /** Undo a soft delete: the same habit comes back, history intact. */
-class RestoreHabit extends Rpc.make('RestoreHabit', {
+class RestoreHabit extends makeRpc('RestoreHabit', {
   payload: HabitMutationInput,
   success: Habit,
   error: HabitRpcError,
 }) {}
 
-class ListHabits extends Rpc.make('ListHabits', {
+class ListHabits extends makeRpc('ListHabits', {
   success: Schema.Array(Habit),
   error: HabitRpcError,
 }) {}
@@ -446,14 +481,14 @@ class ListHabits extends Rpc.make('ListHabits', {
  * Done → Partial → Missed without ever adding a second row. An old day is a
  * typed `HabitEntryOutOfWindow` failure.
  */
-class LogHabitEntry extends Rpc.make('LogHabitEntry', {
+class LogHabitEntry extends makeRpc('LogHabitEntry', {
   payload: HabitEntryLogInput,
   success: HabitEntry,
   error: HabitRpcError,
 }) {}
 
 /** The `[from, before)` range read behind Today and the statistics (#66). */
-class ListHabitEntries extends Rpc.make('ListHabitEntries', {
+class ListHabitEntries extends makeRpc('ListHabitEntries', {
   payload: HabitEntryRangeInput,
   success: Schema.Array(HabitEntry),
   error: HabitRpcError,
@@ -463,31 +498,31 @@ class ListHabitEntries extends Rpc.make('ListHabitEntries', {
 
 const ReminderRpcError = Schema.Union([ReminderServiceError, Unauthorized])
 
-class CreateReminder extends Rpc.make('CreateReminder', {
+class CreateReminder extends makeRpc('CreateReminder', {
   payload: ReminderCreateInput,
   success: Reminder,
   error: ReminderRpcError,
 }) {}
 
-class GetReminder extends Rpc.make('GetReminder', {
+class GetReminder extends makeRpc('GetReminder', {
   payload: Schema.Struct({ id: ReminderId }),
   success: Reminder,
   error: ReminderRpcError,
 }) {}
 
-class UpdateReminder extends Rpc.make('UpdateReminder', {
+class UpdateReminder extends makeRpc('UpdateReminder', {
   payload: ReminderUpdateInput,
   success: Reminder,
   error: ReminderRpcError,
 }) {}
 
-class DeleteReminder extends Rpc.make('DeleteReminder', {
+class DeleteReminder extends makeRpc('DeleteReminder', {
   payload: ReminderMutationInput,
   success: Reminder,
   error: ReminderRpcError,
 }) {}
 
-class ListReminders extends Rpc.make('ListReminders', {
+class ListReminders extends makeRpc('ListReminders', {
   payload: ReminderListInput,
   success: Schema.Array(Reminder),
   error: ReminderRpcError,
@@ -497,38 +532,38 @@ class ListReminders extends Rpc.make('ListReminders', {
 
 const OccasionRpcError = Schema.Union([OccasionServiceError, Unauthorized])
 
-class CreateOccasion extends Rpc.make('CreateOccasion', {
+class CreateOccasion extends makeRpc('CreateOccasion', {
   payload: OccasionCreateInput,
   success: Occasion,
   error: OccasionRpcError,
 }) {}
 
 /** The occasion plus its next projected occurrence and advance reminder. */
-class GetOccasion extends Rpc.make('GetOccasion', {
+class GetOccasion extends makeRpc('GetOccasion', {
   payload: Schema.Struct({ id: OccasionId }),
   success: OccasionDetail,
   error: OccasionRpcError,
 }) {}
 
-class UpdateOccasion extends Rpc.make('UpdateOccasion', {
+class UpdateOccasion extends makeRpc('UpdateOccasion', {
   payload: OccasionUpdateInput,
   success: Occasion,
   error: OccasionRpcError,
 }) {}
 
-class DeleteOccasion extends Rpc.make('DeleteOccasion', {
+class DeleteOccasion extends makeRpc('DeleteOccasion', {
   payload: OccasionMutationInput,
   success: Occasion,
   error: OccasionRpcError,
 }) {}
 
-class ListOccasions extends Rpc.make('ListOccasions', {
+class ListOccasions extends makeRpc('ListOccasions', {
   success: Schema.Array(Occasion),
   error: OccasionRpcError,
 }) {}
 
 /** The annual projection (`from`/`to` inclusive) for a month or agenda. */
-class ListOccasionOccurrences extends Rpc.make('ListOccasionOccurrences', {
+class ListOccasionOccurrences extends makeRpc('ListOccasionOccurrences', {
   payload: OccasionOccurrenceQuery,
   success: Schema.Array(OccasionOccurrence),
   error: OccasionRpcError,
@@ -539,7 +574,7 @@ class ListOccasionOccurrences extends Rpc.make('ListOccasionOccurrences', {
  * `reminderKey` and an `occasion` ReminderLink. Materialising one into the
  * reminder table is `MaterialiseOccasionReminders` on the same group.
  */
-class ListOccasionReminders extends Rpc.make('ListOccasionReminders', {
+class ListOccasionReminders extends makeRpc('ListOccasionReminders', {
   payload: OccasionOccurrenceQuery,
   success: Schema.Array(OccasionAdvanceReminder),
   error: OccasionRpcError,
@@ -555,7 +590,7 @@ const OccasionReminderRpcError = Schema.Union([
   Unauthorized,
 ])
 
-class MaterialiseOccasionReminders extends Rpc.make(
+class MaterialiseOccasionReminders extends makeRpc(
   'MaterialiseOccasionReminders',
   {
     payload: OccasionOccurrenceQuery,
@@ -565,7 +600,7 @@ class MaterialiseOccasionReminders extends Rpc.make(
 ) {}
 
 /** One-tap "prepare gift" task creation from an occasion. */
-class PrepareOccasionTask extends Rpc.make('PrepareOccasionTask', {
+class PrepareOccasionTask extends makeRpc('PrepareOccasionTask', {
   payload: OccasionPrepareInput,
   success: OccasionPreparation,
   error: OccasionRpcError,
@@ -576,7 +611,7 @@ class PrepareOccasionTask extends Rpc.make('PrepareOccasionTask', {
 const CaptureRpcError = Schema.Union([CaptureServiceError, Unauthorized])
 
 /** Run the Dissect and return the stored Capture with its drafts. */
-class DissectCapture extends Rpc.make('DissectCapture', {
+class DissectCapture extends makeRpc('DissectCapture', {
   payload: DissectCaptureInput,
   success: Capture,
   error: CaptureRpcError,
@@ -586,21 +621,21 @@ class DissectCapture extends Rpc.make('DissectCapture', {
  * Validate every reviewed draft, then apply them through the create services.
  * A mid-way failure is a success result that reports what landed.
  */
-class CommitCapture extends Rpc.make('CommitCapture', {
+class CommitCapture extends makeRpc('CommitCapture', {
   payload: CommitCaptureInput,
   success: CaptureCommitResult,
   error: CaptureRpcError,
 }) {}
 
 /** The history screen: one owner's captures, newest first. */
-class ListCaptures extends Rpc.make('ListCaptures', {
+class ListCaptures extends makeRpc('ListCaptures', {
   payload: ListCapturesInput,
   success: Schema.Array(Capture),
   error: CaptureRpcError,
 }) {}
 
 /** Drop one owned history row; the deleted Capture is echoed back. */
-class DeleteCapture extends Rpc.make('DeleteCapture', {
+class DeleteCapture extends makeRpc('DeleteCapture', {
   payload: DeleteCaptureInput,
   success: Capture,
   error: CaptureRpcError,

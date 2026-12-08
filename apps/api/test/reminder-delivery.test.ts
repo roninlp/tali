@@ -258,6 +258,7 @@ const makeHarness = () => {
       readonly userId?: string
       readonly endpoint?: string
       readonly id?: string
+      readonly createdAt?: string
     } = {},
   ): string => {
     const id = input.id ?? uuidV7()
@@ -271,8 +272,8 @@ const makeHarness = () => {
       input.endpoint ?? `https://push.example.net/${id}`,
       'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4',
       'BTBZMqHH6r4Tts7J_aSIgg',
-      NOW,
-      NOW,
+      input.createdAt ?? NOW,
+      input.createdAt ?? NOW,
     )
     return id
   }
@@ -768,6 +769,74 @@ describe('sweep — failures land in the inbox', () => {
     )
     expect(first.claimed + second.claimed).toBe(12)
     expect(h.dispatchRows()).toHaveLength(12)
+  })
+})
+
+describe('sweep — one owner cannot starve the tick (fetch budget)', () => {
+  /** `count` devices for `userId`, created one minute apart (oldest first). */
+  const devices = (
+    h: ReturnType<typeof makeHarness>,
+    userId: string,
+    count: number,
+  ): ReadonlyArray<string> =>
+    Array.from({ length: count }, (_, index) => {
+      const endpoint = `https://fcm.googleapis.com/wp/${userId}-${index}`
+      h.insertSubscription({
+        userId,
+        endpoint,
+        createdAt: after(NOW, index * 60_000),
+      })
+      return endpoint
+    })
+
+  it('skips a dispatch that does not fit the remaining budget and still sends later ones', async () => {
+    const h = makeHarness()
+    devices(h, USER_B, 1)
+    devices(h, USER_A, 10)
+    // Owed oldest first: B (1 device), A (10 devices), B again (1 device).
+    h.insertReminder({ title: 'B1', ownerId: USER_B, fireAt: T('09:00') })
+    h.insertReminder({ title: 'A', ownerId: USER_A, fireAt: T('09:01') })
+    h.insertReminder({ title: 'B2', ownerId: USER_B, fireAt: T('09:02') })
+
+    const first = await h.sweep(T('09:02'))
+
+    // A needs 10 of the 9 left: it waits, but B2 behind it still goes out.
+    expect(first).toMatchObject({ claimed: 3, pushed: 2, accepted: 2 })
+    expect(h.sends).toHaveLength(2)
+
+    // A is the oldest owed row on the next tick, so a fresh budget fits it.
+    const second = await h.sweep(after(T('09:02'), 60_000))
+    expect(second).toMatchObject({ pushed: 1, accepted: 1 })
+    expect(h.sends).toHaveLength(12)
+    expect(h.dispatchRows().map(row => row.push_outcome)).toEqual([
+      'accepted',
+      'accepted',
+      'accepted',
+    ])
+  })
+
+  it('pushes to the newest devices when an owner has more than a whole tick allows', async () => {
+    const h = makeHarness()
+    // More devices than the per-tick budget (rows from before the per-user
+    // registration cap): without a bound this dispatch could never fit.
+    const endpoints = devices(h, USER_A, 11)
+    h.insertReminder({ ownerId: USER_A, fireAt: T('09:00') })
+    devices(h, USER_B, 1)
+    h.insertReminder({ title: 'B', ownerId: USER_B, fireAt: T('09:01') })
+
+    const first = await h.sweep(T('09:01'))
+    expect(first).toMatchObject({ claimed: 2, pushed: 1, accepted: 1 })
+    expect(h.sends.map(send => send.subscription.endpoint)).toEqual(
+      endpoints.slice(1),
+    )
+
+    // B was only waiting for budget, not blocked.
+    const second = await h.sweep(after(T('09:01'), 60_000))
+    expect(second).toMatchObject({ pushed: 1, accepted: 1 })
+    expect(h.dispatchRows().map(row => row.push_outcome)).toEqual([
+      'accepted',
+      'accepted',
+    ])
   })
 })
 

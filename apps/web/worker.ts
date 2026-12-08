@@ -31,26 +31,18 @@ const ASSETS_PREFIX = '/assets/'
  * has. A browser (or installed PWA) that kept the previous index.html asks for
  * the previous asset hashes; the asset layer answers a missing path with the
  * SPA shell as `text/html`, which the browser refuses to execute and leaves a
- * blank page. This tiny module clears the stale caches/service worker once, then
- * reloads into the current shell. The attempt counter prevents a reload loop.
+ * blank page. This tiny module reloads into the current shell: index.html is
+ * `no-store` and the service worker fetches navigations network-first, so the
+ * reload gets the new build. It deliberately leaves the caches and the service
+ * worker alone, because unregistering the worker ends the Web Push
+ * subscription and drops the push config it keeps. The attempt counter
+ * prevents a reload loop.
  */
-const RECOVERY_MODULE = `;(async () => {
+const RECOVERY_MODULE = `;(() => {
   const key = 'tali:asset-heal'
   const attempts = Number(sessionStorage.getItem(key) || '0')
   if (attempts >= 2) return
   sessionStorage.setItem(key, String(attempts + 1))
-  try {
-    if ('caches' in self) {
-      const keys = await caches.keys()
-      await Promise.all(keys.map(name => caches.delete(name)))
-    }
-  } catch {}
-  try {
-    if ('serviceWorker' in navigator) {
-      const registrations = await navigator.serviceWorker.getRegistrations()
-      await Promise.all(registrations.map(registration => registration.unregister()))
-    }
-  } catch {}
   location.reload()
 })()
 `

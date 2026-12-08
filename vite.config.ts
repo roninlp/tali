@@ -45,9 +45,12 @@ export default defineConfig({
     // config directly.
     projects: [
       'apps/api',
+      'apps/reminders',
       'apps/web',
       'packages/conflict-lab',
       'packages/domain',
+      'packages/push',
+      'packages/reminder-domain',
       'packages/sync-client',
       'packages/telemetry',
     ],

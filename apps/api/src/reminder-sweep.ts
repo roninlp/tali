@@ -9,8 +9,12 @@ import {
   type ReminderDispatchId,
   type ReminderId,
   type UserId,
+  normalizeInstant,
 } from '@tali/domain'
-import { DELIVERY_HORIZON_MINUTES } from '@tali/domain/reminder-policy'
+import {
+  SWEEP_HORIZON_MS,
+  SWEEP_MAX_ATTEMPTS,
+} from '@tali/domain/reminder-policy'
 import type { PushSubscription } from '@tali/domain'
 import { PushSubscriptionRepo, ReminderDispatchRepo, SyncRepo } from '@tali/sql'
 import { pushTopic, pushTtlSeconds } from '@tali/push'
@@ -47,10 +51,6 @@ import { ReminderService, type ReminderServiceApi } from './reminder-service.js'
 export const SWEEP_MAX_DISPATCHES = 10
 /** Push at most this many times per tick (a dispatch fans out per device). */
 export const SWEEP_MAX_FETCHES = 10
-/** Transient failures are retried this many times before the dispatch expires. */
-export const SWEEP_MAX_ATTEMPTS = 3
-/** A dispatch first deliverable later than this never pushes (inbox-only). */
-export const SWEEP_HORIZON_MS = DELIVERY_HORIZON_MINUTES * 60_000
 /**
  * New occasion reminders one tick may create. Two reads discover every
  * household's due drafts; each create is ~7 statements, so this cap keeps the
@@ -150,9 +150,6 @@ const emptyResult = (): {
   expired: 0,
   subscriptionsDeleted: 0,
 })
-
-const normalizeInstant = (value: string): string =>
-  new Date(value).toISOString()
 
 const isPastHorizon = (now: string, deliverAt: string): boolean =>
   Date.parse(now) - Date.parse(deliverAt) > SWEEP_HORIZON_MS
@@ -304,7 +301,13 @@ export class ReminderSweep extends Context.Service<ReminderSweep>()(
               continue
             }
 
-            const targets = byOwner.get(dispatch.userId) ?? []
+            // Newest devices only, at most a whole tick's budget (rows are read
+            // oldest first). Registration already caps a user at
+            // `MAX_PUSH_SUBSCRIPTIONS_PER_USER`; this bound is what guarantees
+            // progress even for rows written before that cap.
+            const targets = (byOwner.get(dispatch.userId) ?? []).slice(
+              -SWEEP_MAX_FETCHES,
+            )
             if (targets.length === 0) {
               // Nobody to push to (no subscription, or all just failed): the
               // ledger row is the inbox path, never a silent drop.
@@ -319,8 +322,13 @@ export class ReminderSweep extends Context.Service<ReminderSweep>()(
             }
             // Ten fetches is the mechanical cap. A dispatch that cannot reach
             // *all* its devices rolls to the next tick untouched rather than
-            // expiring on a partial fan-out.
-            if (fetchBudget < targets.length) break
+            // expiring on a partial fan-out — but it only skips itself: later
+            // dispatches that still fit go out this tick, so one owner with
+            // many devices cannot stall every other household. Because no
+            // dispatch needs more than the whole budget (above), the oldest
+            // owed dispatch always fits a fresh tick, so a skipped row is
+            // reached on a later tick.
+            if (fetchBudget < targets.length) continue
             fetchBudget -= targets.length
             planned.push({
               row,

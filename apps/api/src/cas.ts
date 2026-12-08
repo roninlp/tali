@@ -26,7 +26,7 @@ export const MAX_CAS_ATTEMPTS = 3
  */
 export interface CasUpdate<A, E> {
   /** Attempts before the conflict; defaults to `MAX_CAS_ATTEMPTS`. */
-  readonly attempts?: number
+  readonly attempts?: number | undefined
   /** Read the row the write is based on. Re-run on every attempt. */
   readonly read: Effect.Effect<A, E>
   /**
@@ -46,6 +46,15 @@ export interface CasUpdate<A, E> {
   readonly write: (current: A, next: A) => Effect.Effect<boolean, E>
   /** The typed error raised once every attempt has lost. */
   readonly conflict: () => E
+  /**
+   * The version the caller last saw (`updateEnvelope.baseVersion`). When set,
+   * a write planned against any other version fails with `conflict` instead of
+   * overwriting a change the caller never saw; a no-op plan still answers the
+   * current row. Omitted, the update applies to whatever row it reads.
+   */
+  readonly baseVersion?: A extends { readonly version: number }
+    ? number | undefined
+    : never
 }
 
 /**
@@ -61,7 +70,7 @@ export interface CasUpdate<A, E> {
  */
 export interface SettlingCasUpdate<A, E, R> {
   /** Attempts before the conflict; defaults to `MAX_CAS_ATTEMPTS`. */
-  readonly attempts?: number
+  readonly attempts?: number | undefined
   /** Read the row the attempt is based on. Re-run on every attempt. */
   readonly read: Effect.Effect<A, E>
   /**
@@ -81,7 +90,7 @@ export interface SettlingCasUpdate<A, E, R> {
 }
 
 interface CasRetry<E, X> {
-  readonly attempts?: number
+  readonly attempts?: number | undefined
   /** `Some` answers the request; `None` is a lost CAS and retries. */
   readonly attempt: Effect.Effect<Option.Option<X>, E>
   readonly conflict: () => E
@@ -109,6 +118,13 @@ const retryingUpdate = <A, E>(input: CasUpdate<A, E>): Effect.Effect<A, E> =>
       const current = yield* input.read
       const next = yield* input.plan(current)
       if (next === null) return Option.some(current)
+      if (
+        input.baseVersion !== undefined &&
+        (current as { readonly version?: unknown }).version !==
+          input.baseVersion
+      ) {
+        return yield* Effect.fail(input.conflict())
+      }
       const applied = yield* input.write(current, next)
       return applied ? Option.some(next) : Option.none()
     }),

@@ -137,7 +137,7 @@ idle cadence (~74 s); the idle change widens it. Comment nit only.
 
 ### 7. `nit` — `git diff --check` is not clean (research docs only)
 
-Trailing whitespace in `docs/research/deploy-latency/beam.md` and
+Trailing whitespace in `docs/research/deploy-latency/raw/beam.md` and
 `.../iceman.md`. Implementation code is clean; these are the pre-P0 research
 notes. Cosmetic, but it means `git diff --check` cannot be used as a gate on
 this branch without first trimming the research files.

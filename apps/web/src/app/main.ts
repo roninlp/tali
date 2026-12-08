@@ -1,5 +1,4 @@
 import { Effect, Layer } from 'effect'
-import { FetchHttpClient } from 'effect/http'
 import { BrowserHost, BrowserRouter } from 'effect/ui/html'
 import { Toaster } from 'effect/ui/kit'
 
@@ -13,8 +12,8 @@ import { SessionStore } from './session'
 /**
  * The Effect UI browser entry.
  *
- * It provides only platform Layers: the Router over `window.history`, the
- * HTTP client, and the session store the root reads before its first render.
+ * It provides only platform Layers: the Router over `window.history` and the
+ * session store the root reads before its first render.
  * Feature Layers are provided by the components that own them. The Effect
  * DevTools tracer is a development-only Layer. The `import.meta.env.DEV`
  * branch is static, so a production build drops the module and its chunk.
@@ -34,10 +33,14 @@ const Main = BrowserHost.mount(
 ).pipe(
   Layer.provide([
     BrowserRouter.layer({ routes: AppRoute }),
-    FetchHttpClient.layer,
     SessionStore.layer,
-    Sync.layer,
-    PushService.layer,
+    // Sync and Push are built beside the mount, not inside it, so they need
+    // the browser host for the document's `Query.Connectivity` and
+    // `Query.Visibility`. Without it both read the always-true defaults and
+    // never see the device go offline, come back, or hide the tab.
+    Layer.mergeAll(Sync.layer, PushService.layer).pipe(
+      Layer.provide(BrowserHost.layer()),
+    ),
     Toaster.layer,
     CredentialDeriver.layer,
     devTools,

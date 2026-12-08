@@ -5,8 +5,7 @@ import { requestJson } from '../http'
 import { PushSubscriptionInput } from './subscription'
 
 /**
- * `POST /push/register` (ticket #20), ported from
- * `apps/web/src/lib/push/push-api.ts`.
+ * `POST /push/register` (ticket #20).
  *
  * Returns failures as values rather than throwing: the permission panel shows
  * a calm message and the subscription stays usable locally (a later boot

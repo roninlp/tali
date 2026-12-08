@@ -74,7 +74,11 @@ const pushSnapshot: PushSnapshot = {
 }
 
 const start = () =>
-  Story.make(SettingsPageNoDeps, { themeChoice: 'tali', mode: 'light' })
+  Story.make(SettingsPageNoDeps, {
+    email: 'alice@example.com',
+    themeChoice: 'tali',
+    mode: 'light',
+  })
 
 it.effect('picks a house theme and reports it to the root', () =>
   Effect.gen(function* () {
@@ -163,6 +167,7 @@ it.effect('rejects an invalid time zone without issuing a command', () =>
 it.effect('draws the time zone error on its field', () =>
   Effect.gen(function* () {
     const scene = yield* HtmlScene.make(SettingsPageNoDeps, {
+      email: 'alice@example.com',
       themeChoice: 'tali',
       mode: 'light',
     })
@@ -257,12 +262,20 @@ it.effect('submits a valid password and reports failure to the root', () =>
         }),
       )
       .send(SettingsMessage.SubmittedPassword())
-      .expectExact(ChangePassword)
+      // The email comes from the page instead of another `/auth/me`.
+      .expectExact(
+        ChangePassword.make({
+          email: 'alice@example.com',
+          currentPassword: Redacted.make('current-pass-1'),
+          newPassword: Redacted.make('new-password-1'),
+        }),
+      )
 
-    assert.deepStrictEqual(story.pending[0]?.command.args, {
-      currentPassword: 'current-pass-1',
-      newPassword: 'new-password-1',
-    })
+    // Command args become span attributes: the passwords stay redacted.
+    const args = JSON.stringify(story.pending[0]?.command.args)
+
+    assert.notInclude(args, 'current-pass-1')
+    assert.notInclude(args, 'new-password-1')
 
     story
       .resolve(

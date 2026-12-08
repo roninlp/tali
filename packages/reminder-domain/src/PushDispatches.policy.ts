@@ -3,10 +3,10 @@ import type * as PolicyModule from '@alchemy.run/domain/Policy'
 import { Effect } from 'effect'
 import { pushTopic, pushTtlSeconds, reminderPushPayload } from '@tali/push'
 import {
-  DispatchDueForPush,
   SWEEP_HORIZON_MS,
   SWEEP_MAX_ATTEMPTS,
-} from './DeliverDue.command.js'
+} from '@tali/domain/reminder-policy'
+import { DispatchDueForPush } from './DeliverDue.command.js'
 import type { ExpireReason } from './Dispatch.js'
 import { PushService, PushSubscriptionStore } from './PushService.external.js'
 import { RecordPushOutcome } from './RecordPushOutcome.command.js'

@@ -69,7 +69,7 @@ export interface CalendarViewer {
 
 export interface MonthViewOptions {
   /** Any date in the Jalali month to show; defaults to the viewer's today. */
-  readonly anchor?: LocalDate
+  readonly anchor?: LocalDate | undefined
   /** Optional day drill-down. */
   readonly day?: LocalDate | null
 }

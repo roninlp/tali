@@ -30,6 +30,17 @@ export const workerFetch = (
   init?: RequestInit,
 ): Promise<Response> => exports.default.fetch(`http://localhost${path}`, init)
 
+/**
+ * A request from an explicit origin. Production reaches the api Worker over
+ * `https` (the web Worker forwards the browser URL); local tooling uses
+ * `http://localhost`. Cookie attributes depend on that difference.
+ */
+export const workerFetchFrom = (
+  origin: string,
+  path: string,
+  init?: RequestInit,
+): Promise<Response> => exports.default.fetch(`${origin}${path}`, init)
+
 export const jsonRequest = (
   method: string,
   cookie?: string,
@@ -50,18 +61,42 @@ export const sessionCookieOf = (response: Response): string | undefined => {
   return header?.split(';')[0]
 }
 
+let ipCounter = 0
+
+/**
+ * A distinct client address per call. Registration is limited per IP
+ * (`CF-Connecting-IP`), and the suites register far more accounts than one
+ * address may; in production every person arrives from their own address.
+ */
+export const uniqueClientIp = (): string => {
+  ipCounter += 1
+  return `10.${(ipCounter >> 16) & 255}.${(ipCounter >> 8) & 255}.${ipCounter & 255}`
+}
+
+/** `init` sent from `ip`, as Cloudflare's edge would stamp it. */
+export const fromIp = (ip: string, init: RequestInit): RequestInit => ({
+  ...init,
+  headers: {
+    ...(init.headers as Record<string, string>),
+    'cf-connecting-ip': ip,
+  },
+})
+
 export const register = async (
   email = `boundary-${crypto.randomUUID()}@example.com`,
   displayName = 'کاربر مرزی',
 ): Promise<Session> => {
   const response = await workerFetch(
     '/auth/register',
-    jsonRequest('POST', undefined, {
-      email,
-      loginKey: LOGIN_KEY,
-      displayName,
-      timeZone: 'Asia/Tehran',
-    }),
+    fromIp(
+      uniqueClientIp(),
+      jsonRequest('POST', undefined, {
+        email,
+        loginKey: LOGIN_KEY,
+        displayName,
+        timeZone: 'Asia/Tehran',
+      }),
+    ),
   )
   if (response.status !== 201) {
     throw new Error(

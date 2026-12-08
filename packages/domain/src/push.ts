@@ -21,27 +21,42 @@ import { NonEmptyString, PushSubscriptionId, UserId } from './common.js'
  *
  * The endpoint is a **client-supplied URL that the Worker POSTs to**, so it is
  * the one place a malicious (or compromised) browser could aim a server-side
- * request. Push services are always public HTTPS origins, so the checks are
- * deliberately narrow:
+ * request. Only the real Web Push services are accepted:
  *
  * - `https:` only (no plaintext, no `data:`/`file:`/`javascript:`);
  * - no `user:password@` credentials (they would be sent to the origin);
  * - the default port, or explicitly 443;
- * - no IP literal (v4/v6) and no `.local`/`.internal`/`.localhost` name, so a
- *   row cannot point at loopback, link-local, RFC 1918, or a LAN host;
+ * - the host is a known push service (`PUSH_SERVICE_HOSTS` exactly, or a
+ *   subdomain of `PUSH_SERVICE_HOST_SUFFIXES`) — FCM (Chrome, Edge on
+ *   Android, Opera), Mozilla autopush (Firefox), Apple (Safari) and WNS (Edge
+ *   on Windows). That also rules out IP literals, loopback and LAN names;
  * - a length cap (the longest real endpoints are ~300 characters).
  *
- * Residual risk: a public hostname that resolves to a private address (DNS
- * rebinding). Cloudflare's `fetch` refuses private/reserved IP ranges at the
- * edge, and the send sets `redirect: "manual"`, so a redirect cannot bounce the
- * request to a different origin. An allowlist (FCM/Mozilla/Apple/WNS) would
- * close the rest but would make every new push service a deploy; ADR-0005 does
- * not ask for one.
+ * A new browser push service is a deploy: add its host here. The send also
+ * sets `redirect: "manual"`, so a redirect cannot bounce the request to a
+ * different origin.
  */
 export const MAX_PUSH_ENDPOINT_LENGTH = 2048
 
-const IPV4 = /^(?:\d{1,3}\.){3}\d{1,3}$/u
-const RESERVED_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa']
+/** Push services addressed by one exact host. */
+export const PUSH_SERVICE_HOSTS: ReadonlyArray<string> = [
+  'fcm.googleapis.com',
+  'android.googleapis.com',
+  'updates.push.services.mozilla.com',
+]
+/** Push services addressed by any subdomain of these (leading dot = subdomain only). */
+export const PUSH_SERVICE_HOST_SUFFIXES: ReadonlyArray<string> = [
+  '.push.services.mozilla.com',
+  '.push.apple.com',
+  '.notify.windows.com',
+]
+
+/**
+ * Devices one user may register (ticket #61). Registering past it drops the
+ * user's least recently registered subscriptions, so one owner's fan-out always
+ * fits inside the sweep's per-tick push budget.
+ */
+export const MAX_PUSH_SUBSCRIPTIONS_PER_USER = 5
 
 export const isSafePushEndpoint = (value: string): boolean => {
   if (value.length === 0 || value.length > MAX_PUSH_ENDPOINT_LENGTH)
@@ -56,14 +71,10 @@ export const isSafePushEndpoint = (value: string): boolean => {
   if (url.username !== '' || url.password !== '') return false
   if (url.port !== '' && url.port !== '443') return false
   const host = url.hostname.toLowerCase()
-  if (host === '' || host === 'localhost') return false
-  // URL normalizes decimal/hex IPv4 forms to dotted-quad, so this also catches
-  // `https://2130706433/` and `https://0x7f.0.0.1/`.
-  if (IPV4.test(host)) return false
-  // IPv6 hostnames keep their brackets (`[::1]`).
-  if (host.startsWith('[')) return false
-  if (RESERVED_SUFFIXES.some(suffix => host.endsWith(suffix))) return false
-  return true
+  return (
+    PUSH_SERVICE_HOSTS.includes(host) ||
+    PUSH_SERVICE_HOST_SUFFIXES.some(suffix => host.endsWith(suffix))
+  )
 }
 
 /** `PushSubscription.toJSON()` — exactly what the browser hands us. */

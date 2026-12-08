@@ -1,7 +1,6 @@
 import * as Domain from '@alchemy.run/domain'
 import { Schema } from 'effect'
 import {
-  DELIVERY_HORIZON_MINUTES,
   ReminderDispatchId,
   ReminderId,
   ReminderTier,
@@ -36,11 +35,6 @@ import { ReminderOwnerId } from './ReminderOwner.id.js'
  * note re-interprets ADR-0005's per-tick fetch budget).
  */
 export const SWEEP_MAX_PUSHES = 10
-/** Transient failures are retried this many times before the dispatch expires. */
-export const SWEEP_MAX_ATTEMPTS = 3
-
-/** The delivery horizon from ADR-0005 §4 (owned here, shared with the api). */
-export const SWEEP_HORIZON_MS = DELIVERY_HORIZON_MINUTES * 60_000
 
 /**
  * The sweep decided this dispatch may be pushed now. Carries the words the

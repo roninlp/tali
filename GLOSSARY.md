@@ -193,9 +193,16 @@ habit it is about, and an optional **Silence**.
 
 _Avoid:_ "notification" for the reminder itself — that is the delivery.
 
+### Kind
+
+What the user picks for a reminder: medication, exercise, chore or general. The
+field is `kind` and the labels are `REMINDER_KIND_LABELS`, but the schema is
+named `ReminderType` (and the web client's copy `ReminderKind`) — all three are
+the same **Kind**.
+
 ### Tier
 
-The delivery class derived from a reminder's kind: `critical` for medication,
+The delivery class derived from a reminder's **Kind**: `critical` for medication,
 `normal` for everything else. It is never chosen by hand. Critical fires bypass
 **Quiet Hours**; the only way to quiet one is a per-reminder **Silence**.
 

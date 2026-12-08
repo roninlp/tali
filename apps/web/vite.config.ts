@@ -72,7 +72,7 @@ export default defineConfig({
     },
   },
   test: {
-    include: ['src/**/*.{test,spec}.ts'],
+    include: ['src/**/*.{test,spec}.ts', 'worker.test.ts'],
     environment: 'happy-dom',
   },
 })

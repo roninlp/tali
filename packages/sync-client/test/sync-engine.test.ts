@@ -50,10 +50,15 @@ const page = <A>(pages: ReadonlyArray<A>): (() => A) => {
 }
 
 const transport = (parts: {
-  readonly pull?: (cursor: number, limit: number) => Promise<SyncPullResponse>
+  readonly pull?: (
+    cursor: number,
+    limit: number,
+    epoch?: string,
+  ) => Promise<SyncPullResponse>
   readonly bootstrap?: (
     offset: number,
     limit: number,
+    pageToken?: string,
   ) => Promise<SyncBootstrapResponse>
   readonly push?: (
     entries: ReadonlyArray<SyncPushEntry>,
@@ -536,6 +541,137 @@ describe('client sync engine', () => {
     store.close()
   })
 
+  it('re-bootstraps on a new server epoch and moves the cursor back to the restored feed', async () => {
+    const store = await open()
+    const rolledBack = uuidV7()
+    const restored = uuidV7()
+    await store.mergeServer([
+      {
+        entityType: 'listItem',
+        entityId: rolledBack,
+        version: 3,
+        updatedAt: '2026-10-19T08:00:00.000Z',
+        deletedAt: null,
+        data: { name: 'بعد از نسخهٔ پشتیبان' },
+      },
+    ])
+    // This device synced the live database up to seq 50 in epoch "live".
+    await store.setCursor(50, 'live')
+
+    // The server was restored from a backup (feed ends at 41, epoch
+    // "restored") and new writes then moved its feed past 50: only the epoch
+    // can tell the histories apart.
+    const pulls: Array<{ cursor: number; epoch: string | undefined }> = []
+    const bootstraps: Array<string | undefined> = []
+    const engine = createSyncEngine(
+      transport({
+        pull: async (cursor, _limit, epoch) => {
+          pulls.push({ cursor, epoch })
+          return epoch === 'restored'
+            ? { ...emptyPull(cursor), epoch: 'restored' }
+            : { ...emptyPull(cursor), resetRequired: true, epoch: 'restored' }
+        },
+        bootstrap: async (_offset, _limit, pageToken) => {
+          bootstraps.push(pageToken)
+          return pageToken === undefined
+            ? {
+                items: [],
+                nextOffset: 0,
+                hasMore: true,
+                cursor: 41,
+                nextPageToken: 'page-2',
+                epoch: 'restored',
+              }
+            : {
+                items: [
+                  {
+                    entityType: 'listItem',
+                    entityId: restored,
+                    version: 2,
+                    updatedAt: '2026-10-18T08:00:00.000Z',
+                    deletedAt: null,
+                    data: { name: 'بازیابی‌شده' },
+                  },
+                ],
+                nextOffset: 1,
+                hasMore: false,
+                cursor: 60,
+                epoch: 'restored',
+              }
+        },
+      }),
+    )
+
+    await engine.sync(store)
+
+    expect(pulls).toEqual([{ cursor: 50, epoch: 'live' }])
+    // Keyset paging: the second page is requested by the first page's token.
+    expect(bootstraps).toEqual([undefined, 'page-2'])
+    // The row the restore rolled back is gone; the restored one is mirrored.
+    expect(await store.get('listItem', rolledBack)).toBeUndefined()
+    expect(await store.get('listItem', restored)).toBeDefined()
+    // The first page's cursor wins, even though it is below the old one.
+    expect(await store.cursor()).toBe(41)
+    expect(await store.epoch()).toBe('restored')
+
+    await engine.sync(store)
+    expect(pulls.at(-1)).toEqual({ cursor: 41, epoch: 'restored' })
+    expect(bootstraps).toHaveLength(2)
+    store.close()
+  })
+
+  it('adopts the server epoch from a pull when the device has none yet', async () => {
+    const store = await open()
+    await store.setCursor(7)
+    const sent: Array<string | undefined> = []
+    const engine = createSyncEngine(
+      transport({
+        pull: async (cursor, _limit, epoch) => {
+          sent.push(epoch)
+          return { ...emptyPull(cursor), epoch: 'server' }
+        },
+      }),
+    )
+
+    await engine.sync(store)
+    expect(await store.epoch()).toBe('server')
+    expect(await store.cursor()).toBe(7)
+    await engine.sync(store)
+    expect(sent).toEqual([undefined, 'server'])
+    store.close()
+  })
+
+  it('keeps working against a server that reports no epoch or page token', async () => {
+    const store = await open()
+    const offsets: Array<number> = []
+    const engine = createSyncEngine(
+      transport({
+        pull: async (cursor, _limit, epoch) => {
+          expect(epoch).toBeUndefined()
+          return cursor === 0
+            ? { ...emptyPull(0), resetRequired: true }
+            : emptyPull(cursor)
+        },
+        bootstrap: async offset => {
+          offsets.push(offset)
+          return {
+            items: [],
+            nextOffset: offset + 1,
+            hasMore: offset < 2,
+            cursor: 9,
+          }
+        },
+      }),
+    )
+
+    await engine.sync(store)
+    expect(offsets).toEqual([0, 1, 2])
+    expect(await store.cursor()).toBe(9)
+    expect(await store.epoch()).toBeUndefined()
+    await engine.sync(store)
+    store.close()
+  })
+
   it('does not skip a remote change that lands between our pull and our push', async () => {
     const store = await open()
     const local = uuidV7()
@@ -856,6 +992,270 @@ describe('client sync engine', () => {
       code: 'ValidationError',
     })
     second.close()
+  })
+
+  it('keeps offline work through a re-bootstrap and marks it when its push is refused', async () => {
+    const store = await open()
+    const offline = uuidV7()
+    await store.writeLocal({
+      entityType: 'listItem',
+      entityId: offline,
+      op: 'upsert',
+      patch: { name: 'آفلاین', listId: 'list-hidden' },
+    })
+    await store.setCursor(3, 'live')
+
+    const engine = createSyncEngine(
+      transport({
+        pull: async () => ({ ...emptyPull(3), resetRequired: true }),
+        bootstrap: async () => ({
+          items: [],
+          nextOffset: 0,
+          hasMore: false,
+          cursor: 9,
+          epoch: 'restored',
+        }),
+        push: async entries => ({
+          results: entries.map(entry => ({
+            _tag: 'rejected' as const,
+            clientMutationId: entry.clientMutationId,
+            entityType: entry.entityType,
+            entityId: entry.entityId,
+            code: 'ParentForbidden',
+            message: 'The parent list is not visible',
+          })),
+          cursor: 0,
+        }),
+      }),
+    )
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await engine.sync(store)
+    warn.mockRestore()
+
+    expect(await store.pending()).toHaveLength(0)
+    expect(await store.get('listItem', offline)).toMatchObject({
+      data: { name: 'آفلاین' },
+      syncError: { code: 'ParentForbidden' },
+    })
+    expect(await store.cursor()).toBe(9)
+    store.close()
+  })
+
+  it('keeps offline work the server stops showing until its push resolves', async () => {
+    const store = await open()
+    const offline = uuidV7()
+    await store.writeLocal({
+      entityType: 'listItem',
+      entityId: offline,
+      op: 'upsert',
+      patch: { name: 'آفلاین' },
+    })
+
+    const engine = createSyncEngine(
+      transport({
+        pull: async () => ({
+          ...emptyPull(4),
+          removed: [{ entityType: 'listItem', entityId: offline }],
+        }),
+        push: async entries => ({
+          results: entries.map(entry => ({
+            _tag: 'rejected' as const,
+            clientMutationId: entry.clientMutationId,
+            entityType: entry.entityType,
+            entityId: entry.entityId,
+            code: 'ParentDeleted',
+            message: 'The parent list was deleted',
+          })),
+          cursor: 0,
+        }),
+      }),
+    )
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await engine.sync(store)
+    warn.mockRestore()
+
+    expect(await store.get('listItem', offline)).toMatchObject({
+      syncError: { code: 'ParentDeleted' },
+    })
+    expect(await store.failedCount()).toBe(1)
+    store.close()
+  })
+
+  it('drops a kept row once its push meets a hard-purged tombstone', async () => {
+    const store = await open()
+    const id = uuidV7()
+    await store.ack(
+      [],
+      [
+        {
+          entityType: 'listItem',
+          entityId: id,
+          version: 2,
+          updatedAt: '2026-10-19T08:00:00.000Z',
+          deletedAt: null,
+          data: { name: 'سرور' },
+        },
+      ],
+    )
+    await store.writeLocal({
+      entityType: 'listItem',
+      entityId: id,
+      op: 'upsert',
+      patch: { name: 'ویرایش آفلاین' },
+    })
+
+    const engine = createSyncEngine(
+      transport({
+        pull: async () => ({
+          ...emptyPull(6),
+          removed: [{ entityType: 'listItem', entityId: id }],
+        }),
+        push: async entries => ({
+          results: entries.map(entry => ({
+            _tag: 'tombstone' as const,
+            clientMutationId: entry.clientMutationId,
+            entityType: entry.entityType,
+            entityId: entry.entityId,
+            version: 0,
+            seq: 0,
+          })),
+          cursor: 0,
+        }),
+      }),
+    )
+
+    await engine.sync(store)
+
+    expect(await store.pending()).toHaveLength(0)
+    expect(await store.get('listItem', id)).toBeUndefined()
+    store.close()
+  })
+
+  it('still pushes the outbox when the pull fails, then reports the pull failure', async () => {
+    const store = await open()
+    const id = uuidV7()
+    await store.writeLocal({
+      entityType: 'listItem',
+      entityId: id,
+      op: 'upsert',
+      patch: { name: 'در صف' },
+    })
+    const pushed: Array<string> = []
+    const engine = createSyncEngine(
+      transport({
+        pull: async () => {
+          throw new SyncRejected('InternalError')
+        },
+        push: async entries => {
+          pushed.push(...entries.map(entry => entry.entityId))
+          return {
+            results: entries.map(entry => ({
+              _tag: 'applied' as const,
+              clientMutationId: entry.clientMutationId,
+              entityType: entry.entityType,
+              entityId: entry.entityId,
+              version: 1,
+              seq: 2,
+            })),
+            cursor: 2,
+          }
+        },
+      }),
+    )
+
+    await expect(engine.sync(store)).rejects.toMatchObject({
+      code: 'InternalError',
+    })
+    expect(pushed).toEqual([id])
+    expect(await store.pending()).toHaveLength(0)
+    store.close()
+  })
+
+  it('quarantines the entry a refused push names instead of resending it forever', async () => {
+    const store = await open()
+    const bad = uuidV7()
+    const good = uuidV7()
+    await store.writeLocal({
+      entityType: 'note',
+      entityId: bad,
+      op: 'upsert',
+      patch: { title: 42 },
+    })
+    await store.writeLocal({
+      entityType: 'listItem',
+      entityId: good,
+      op: 'upsert',
+      patch: { name: 'سالم' },
+    })
+    const requests: Array<ReadonlyArray<string>> = []
+    const engine = createSyncEngine(
+      transport({
+        push: async entries => {
+          requests.push(entries.map(entry => entry.entityId))
+          if (entries.some(entry => entry.entityId === bad)) {
+            throw new SyncRejected('BadRequest', { entityId: bad }, false)
+          }
+          return {
+            results: entries.map(entry => ({
+              _tag: 'applied' as const,
+              clientMutationId: entry.clientMutationId,
+              entityType: entry.entityType,
+              entityId: entry.entityId,
+              version: 1,
+              seq: 3,
+            })),
+            cursor: 3,
+          }
+        },
+      }),
+    )
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await expect(engine.sync(store)).resolves.toBeUndefined()
+    warn.mockRestore()
+
+    expect(requests).toEqual([[bad, good], [good]])
+    expect(await store.pending()).toHaveLength(0)
+    expect(await store.get('note', bad)).toMatchObject({
+      data: { title: 42 },
+      syncError: { code: 'InvalidPatch' },
+    })
+    expect((await store.get('listItem', good))?.syncError).toBeUndefined()
+    store.close()
+  })
+
+  it('quarantines the whole batch when a refused push names no entry', async () => {
+    const store = await open()
+    const first = uuidV7()
+    const second = uuidV7()
+    for (const id of [first, second]) {
+      await store.writeLocal({
+        entityType: 'listItem',
+        entityId: id,
+        op: 'upsert',
+        patch: { name: id },
+      })
+    }
+    let calls = 0
+    const engine = createSyncEngine(
+      transport({
+        push: async () => {
+          calls += 1
+          throw new SyncRejected('UnsupportedEntity', {}, false)
+        },
+      }),
+    )
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await expect(engine.sync(store)).resolves.toBeUndefined()
+    warn.mockRestore()
+
+    expect(calls).toBe(1)
+    expect(await store.pending()).toHaveLength(0)
+    expect(await store.failedCount()).toBe(2)
+    store.close()
   })
 
   it('pages a pull until hasMore is false', async () => {
@@ -1433,5 +1833,88 @@ describe('the HTTP transport error envelope', () => {
     await expect(
       httpSyncTransport({ baseUrl: '' }).pull(0, 10),
     ).rejects.toMatchObject({ code: 'sync-failed', retryable: true })
+  })
+})
+
+describe('the HTTP transport decoding', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('skips pull rows this build cannot read and still advances the cursor', async () => {
+    const known = uuidV7()
+    const row = (entityType: string, entityId: string) => ({
+      entityType,
+      entityId,
+      version: 1,
+      updatedAt: '2026-10-19T08:00:00.000Z',
+      deletedAt: null,
+      data: { name: 'سرور' },
+    })
+    vi.stubGlobal('fetch', () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            entries: [
+              {
+                seq: 5,
+                entityType: 'hologram',
+                entityId: 'h1',
+                op: 'upsert',
+                version: 1,
+                updatedAt: '2026-10-19T08:00:00.000Z',
+                ownerId: 'u1',
+                visibility: 'shared',
+              },
+            ],
+            items: [row('hologram', 'h1'), row('listItem', known), { bad: 1 }],
+            removed: [{ entityType: 'hologram', entityId: 'h2' }],
+            nextCursor: 5,
+            hasMore: false,
+            resetRequired: false,
+          }),
+        ),
+      ),
+    )
+    const store = await open()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    await createSyncEngine(httpSyncTransport({ baseUrl: '' })).sync(store)
+
+    expect(warn).toHaveBeenCalledTimes(1)
+    warn.mockRestore()
+    expect(await store.get('listItem', known)).toBeDefined()
+    expect(await store.cursor()).toBe(5)
+    store.close()
+  })
+})
+
+describe('the HTTP transport query', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('sends the epoch and the bootstrap page token only when it has them', async () => {
+    const urls: Array<string> = []
+    vi.stubGlobal('fetch', (url: string) => {
+      urls.push(url)
+      const body = url.startsWith('/sync/pull')
+        ? emptyPull(0)
+        : { items: [], nextOffset: 0, hasMore: false, cursor: 0 }
+      return Promise.resolve(new Response(JSON.stringify(body)))
+    })
+    const http = httpSyncTransport({ baseUrl: '' })
+
+    await http.pull(3, 10)
+    await http.pull(3, 10, 'a b')
+    await http.bootstrap(0, 10)
+    await http.bootstrap(2, 10, '["t","task","x&y"]')
+
+    expect(urls).toEqual([
+      '/sync/pull?cursor=3&limit=10',
+      '/sync/pull?cursor=3&limit=10&epoch=a%20b',
+      '/sync/bootstrap?offset=0&limit=10',
+      `/sync/bootstrap?offset=2&limit=10&pageToken=${encodeURIComponent('["t","task","x&y"]')}`,
+    ])
   })
 })

@@ -13,8 +13,7 @@ import type {
 } from '../habits-model'
 
 /**
- * Habit mirror writes, ported from `apps/web/src/lib/habits/model.ts`
- * (ticket #66; FR-HAB-01/02/03).
+ * Habit mirror writes (ticket #66; FR-HAB-01/02/03).
  *
  * Every helper commits the mirror row and its outbox entry in one
  * `writeLocal` transaction before resolving, so the habit is in the list —

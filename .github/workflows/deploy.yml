@@ -1,7 +1,12 @@
 name: Deploy
 
+# Deploy runs after CI on main, not beside it: a red typecheck/build/test on a
+# push leaves the previous deployment live instead of shipping the broken one.
+# `workflow_dispatch` still deploys on demand (no CI gate to wait for).
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
@@ -25,11 +30,18 @@ env:
 jobs:
   deploy:
     name: Deploy to Cloudflare
+    # A completed CI run on main only deploys when it passed; a manual dispatch
+    # is the operator's call and skips the gate.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
     steps:
+      # Under `workflow_run` the checkout defaults to the default branch's HEAD,
+      # not the commit CI just verified. Pin the run's commit.
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - uses: pnpm/action-setup@v6
         with:
@@ -85,3 +97,22 @@ jobs:
           CAPTURE_BASE_URL: ${{ vars.CAPTURE_BASE_URL }}
           CAPTURE_MODEL: ${{ vars.CAPTURE_MODEL }}
           TALI_BACKUPS: ${{ vars.TALI_BACKUPS || 'on' }}
+
+      # The deploy does not publish the stage's public (web) origin as a
+      # workflow output, so it is a repository variable (Settings → Variables).
+      # Unset: skip with a notice rather than guess a hostname.
+      - name: Post-deploy smoke
+        if: steps.guard.outputs.skip != 'true'
+        env:
+          DEPLOY_URL: ${{ vars.DEPLOY_URL }}
+        run: |
+          if [ -z "$DEPLOY_URL" ]; then
+            echo "::notice::DEPLOY_URL is not set; skipping the post-deploy smoke check."
+            exit 0
+          fi
+          code=$(curl -sS -o /dev/null -w '%{http_code}' --retry 5 --retry-delay 5 --retry-all-errors "$DEPLOY_URL/api/health")
+          echo "GET /api/health -> $code"
+          case "$code" in
+            2*) ;;
+            *) echo "::error::Health check failed ($code)"; exit 1 ;;
+          esac

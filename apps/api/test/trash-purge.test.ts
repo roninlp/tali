@@ -5,7 +5,7 @@ import { D1Client } from '@effect/sql-d1'
 import { type SyncEntityType, TRASH_RETENTION_MS } from '@tali/domain'
 import {
   PURGE_MAX_ROWS_PER_AGGREGATE,
-  PURGE_MAX_STATEMENTS_PER_TICK,
+  PURGE_MAX_QUERIES_PER_TICK,
   TrashPurgeRepo,
   TrashPurgeRepoLive,
 } from '@tali/sql'
@@ -182,6 +182,32 @@ const insertFeed = (
   ).run(HOUSEHOLD, entityType, id, NOW, USER)
 }
 
+const maxSeq = (db: DatabaseSync): number =>
+  (
+    db.prepare('SELECT MAX(seq) AS seq FROM change_feed').get() as {
+      seq: number
+    }
+  ).seq
+
+/**
+ * A purged entity's feed history is exactly one fresh `delete` row, newer than
+ * every pre-purge row, so any mirror's next pull sees it as a removal.
+ */
+const expectFinalFeedRow = (
+  db: DatabaseSync,
+  entityType: SyncEntityType,
+  entityId: string,
+  seqBefore: number,
+) => {
+  const rows = db
+    .prepare(
+      'SELECT entity_type AS entityType, op, seq FROM change_feed WHERE entity_id = ?',
+    )
+    .all(entityId) as Array<{ entityType: string; op: string; seq: number }>
+  expect(rows).toEqual([{ entityType, op: 'delete', seq: expect.any(Number) }])
+  expect(rows[0]!.seq).toBeGreaterThan(seqBefore)
+}
+
 const countWhere = (
   db: DatabaseSync,
   sql: string,
@@ -243,10 +269,11 @@ describe('trash purge', () => {
         ('old-note', 'note', 'old-tag', '${HOUSEHOLD}', '${NOW}')
     `)
 
+    const seqBefore = maxSeq(h.db)
     const result = await h.purge(NOW)
 
     expect(result.purged).toBe(ENTITIES.length)
-    expect(result.statements).toBeLessThanOrEqual(PURGE_MAX_STATEMENTS_PER_TICK)
+    expect(result.queries).toBeLessThanOrEqual(PURGE_MAX_QUERIES_PER_TICK)
     expect(result.capped).toBe(false)
 
     for (const entityType of ENTITIES) {
@@ -273,13 +300,8 @@ describe('trash purge', () => {
         ),
       ).toBe(1)
 
-      expect(
-        countWhere(
-          h.db,
-          'SELECT COUNT(*) AS n FROM change_feed WHERE entity_id = ?',
-          `old-${entityType}`,
-        ),
-      ).toBe(0)
+      // The history is replaced by one fresh removal row for the pull.
+      expectFinalFeedRow(h.db, entityType, `old-${entityType}`, seqBefore)
       expect(
         countWhere(
           h.db,
@@ -378,9 +400,9 @@ describe('trash purge', () => {
     const first = await h.purge(NOW)
     expect(first.purged).toBe(PURGE_MAX_ROWS_PER_AGGREGATE)
     expect(first.capped).toBe(true)
-    expect(first.statements).toBeLessThanOrEqual(PURGE_MAX_STATEMENTS_PER_TICK)
+    expect(first.queries).toBeLessThanOrEqual(PURGE_MAX_QUERIES_PER_TICK)
     expect(h.fake.statementCalls).toBeLessThanOrEqual(
-      PURGE_MAX_STATEMENTS_PER_TICK,
+      PURGE_MAX_QUERIES_PER_TICK,
     )
 
     const second = await h.purge(NOW)
@@ -496,7 +518,6 @@ describe('trash purge', () => {
     seedRow(h.db, 'note', 'older-note', justOlder)
     insertFeed(h.db, 'note', 'boundary-note')
     insertFeed(h.db, 'note', 'older-note')
-    // Keep the max-seq guard from preserving the only purged feed row.
     seedRow(h.db, 'note', 'live-note', null)
     insertFeed(h.db, 'note', 'live-note')
 
@@ -516,7 +537,7 @@ describe('trash purge', () => {
     ).toBe(0)
   })
 
-  it("deletes a purged habit's entries and their feed rows", async () => {
+  it("deletes a purged habit's entries, leaving one removal feed row each", async () => {
     const h = makeHarness()
     seedRow(h.db, 'habit', 'old-habit', OLD)
     h.db
@@ -530,9 +551,8 @@ describe('trash purge', () => {
       .run(USER, HOUSEHOLD)
     insertFeed(h.db, 'habit', 'old-habit')
     insertFeed(h.db, 'habitEntry', 'entry-of-old-habit')
-    // A newer live feed row keeps the max-seq guard from retaining the child row.
-    seedRow(h.db, 'note', 'live-note', null)
-    insertFeed(h.db, 'note', 'live-note')
+    insertFeed(h.db, 'habitEntry', 'entry-of-old-habit')
+    const seqBefore = maxSeq(h.db)
 
     await h.purge(NOW)
 
@@ -548,18 +568,8 @@ describe('trash purge', () => {
         "SELECT COUNT(*) AS n FROM habit_entries WHERE id = 'entry-of-old-habit'",
       ),
     ).toBe(0)
-    expect(
-      countWhere(
-        h.db,
-        "SELECT COUNT(*) AS n FROM change_feed WHERE entity_id = 'entry-of-old-habit'",
-      ),
-    ).toBe(0)
-    expect(
-      countWhere(
-        h.db,
-        "SELECT COUNT(*) AS n FROM change_feed WHERE entity_id = 'old-habit'",
-      ),
-    ).toBe(0)
+    expectFinalFeedRow(h.db, 'habitEntry', 'entry-of-old-habit', seqBefore)
+    expectFinalFeedRow(h.db, 'habit', 'old-habit', seqBefore)
   })
 
   it('repairs live tasks when their project is purged, with a feed row and new version', async () => {
@@ -598,7 +608,7 @@ describe('trash purge', () => {
         h.db,
         "SELECT COUNT(*) AS n FROM change_feed WHERE entity_id = 'old-project'",
       ),
-    ).toBe(0)
+    ).toBe(1)
   })
 
   it("removes a purged tag from live items' tag_ids and feeds that change", async () => {
@@ -662,5 +672,52 @@ describe('trash purge', () => {
          WHERE entity_type IN ('task', 'note') AND version = 2`,
       ),
     ).toBe(2)
+  })
+
+  it("purges a full chunk of tags under D1's 100-parameter limit", async () => {
+    const h = makeHarness()
+    const count = PURGE_MAX_ROWS_PER_AGGREGATE + 5
+    const tagIds = Array.from(
+      { length: count },
+      (_, index) => `old-tag-${String(index).padStart(2, '0')}`,
+    )
+    for (const id of tagIds) {
+      seedRow(h.db, 'tag', id, OLD)
+      insertFeed(h.db, 'tag', id)
+    }
+    h.db
+      .prepare(
+        `INSERT INTO tasks
+        (id, title, owner_id, household_id, visibility, status, priority, time_zone,
+         tag_ids, created_at, updated_at, version, deleted_at)
+       VALUES ('live-task', 'task', ?, ?, 'shared', 'todo', 'medium', 'UTC',
+         ?, '2025-01-01T00:00:00.000Z', '2025-01-01T00:00:00.000Z', 1, NULL)`,
+      )
+      .run(USER, HOUSEHOLD, JSON.stringify([...tagIds, 'live-tag']))
+
+    const first = await h.purge(NOW)
+    expect(first.purged).toBe(PURGE_MAX_ROWS_PER_AGGREGATE)
+    expect(first.capped).toBe(true)
+    const afterFirst = h.db
+      .prepare(
+        "SELECT tag_ids AS tagIds, version FROM tasks WHERE id = 'live-task'",
+      )
+      .get() as { tagIds: string; version: number }
+    expect(JSON.parse(afterFirst.tagIds)).toEqual([
+      ...tagIds.slice(PURGE_MAX_ROWS_PER_AGGREGATE),
+      'live-tag',
+    ])
+    expect(afterFirst.version).toBe(2)
+
+    const second = await h.purge(NOW)
+    expect(second.purged).toBe(5)
+    const afterSecond = h.db
+      .prepare(
+        "SELECT tag_ids AS tagIds, version FROM tasks WHERE id = 'live-task'",
+      )
+      .get() as { tagIds: string; version: number }
+    expect(JSON.parse(afterSecond.tagIds)).toEqual(['live-tag'])
+    expect(afterSecond.version).toBe(3)
+    expect(countWhere(h.db, 'SELECT COUNT(*) AS n FROM tags')).toBe(0)
   })
 })

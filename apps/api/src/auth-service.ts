@@ -24,6 +24,7 @@ import {
   type InviteCode,
   type SessionContext,
   type UserId,
+  type UserPreferences,
 } from '@tali/domain'
 import {
   HouseholdRepo,
@@ -52,10 +53,6 @@ const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
 const SESSION_RENEW_THRESHOLD_MS = 7 * 24 * 60 * 60 * 1000
 /** Invite codes are short-lived secrets handed over out-of-band. */
 const INVITE_CODE_BYTES = 8
-
-/** Rate-limit bucket identity: one email+IP pair shares a fixed window. */
-const limitKey = (email: string, clientIp: string): string =>
-  `${email}|${clientIp}`
 
 const uniqueViolationOn = (
   error: { readonly message: string; readonly cause: unknown },
@@ -106,8 +103,16 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
         }
       })
 
-    const register = (input: RegisterInput) =>
+    const register = (input: RegisterInput, clientIp: string) =>
       Effect.gen(function* () {
+        // Before any work: an open sign-up is the way to mint accounts that
+        // can each spend Capture's per-user model budget.
+        const limit = yield* limiter.consumeRegistration(clientIp)
+        if (limit.limited) {
+          return yield* new RateLimited({
+            retryAfterSeconds: limit.retryAfterSeconds,
+          })
+        }
         const email = normalizeEmail(input.email)
         const existing = yield* users.findByEmail(email).pipe(Effect.orDie)
         if (Option.isSome(existing)) {
@@ -139,7 +144,9 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
                 : Effect.die(error),
             ),
           )
-        return { user: userRows[0], token }
+        // SAFETY: the batch's first statement is a single-row INSERT … RETURNING
+        // that either inserts (one row) or fails the whole batch above.
+        return { user: userRows[0]!, token }
       })
 
     /**
@@ -150,8 +157,7 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
     const login = (input: LoginInput, clientIp: string) =>
       Effect.gen(function* () {
         const email = normalizeEmail(input.email)
-        const key = limitKey(email, clientIp)
-        const limit = yield* limiter.consume(key)
+        const limit = yield* limiter.consume(email, clientIp)
         if (limit.limited) {
           return yield* new RateLimited({
             retryAfterSeconds: limit.retryAfterSeconds,
@@ -170,7 +176,7 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
           return yield* new InvalidCredentials()
         }
 
-        yield* limiter.clear(key)
+        yield* limiter.clear(email, clientIp)
         const { token, session } = yield* mintSession(user.id)
         yield* sessions.insert(session).pipe(Effect.orDie)
         // Same context `/auth/me` would report, so login needs no second round trip.
@@ -189,16 +195,21 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
     /**
      * Swap the stored verifier after proving the current login key. Re-deriving
      * happens in the browser; this endpoint only ever handles keys.
+     *
+     * Every other session of the user is revoked in the same batch: a password
+     * change is how a user locks out a device or a thief, so a cookie minted
+     * under the old credential must stop working. The caller's own session
+     * (`currentToken`) survives, so the change does not sign them out.
      */
     const changePassword = (
       userId: UserId,
+      currentToken: string,
       input: ChangePasswordInput,
       clientIp: string,
     ) =>
       Effect.gen(function* () {
         const user = yield* users.findById(userId).pipe(Effect.orDie)
-        const key = limitKey(user.email, clientIp)
-        const limit = yield* limiter.consume(key)
+        const limit = yield* limiter.consume(user.email, clientIp)
         if (limit.limited) {
           return yield* new RateLimited({
             retryAfterSeconds: limit.retryAfterSeconds,
@@ -211,14 +222,18 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
         }
 
         const credential = yield* verifier.enroll(input.newLoginKey)
-        yield* users
-          .update({
-            ...user,
-            ...credential,
-            updatedAt: new Date().toISOString(),
-          })
+        const keepTokenHash = yield* sha256Hex(currentToken)
+        yield* d1
+          .batch([
+            users.updateCredentialStatement({
+              id: user.id,
+              ...credential,
+              updatedAt: new Date().toISOString(),
+            }),
+            sessions.deleteOthersStatement({ userId: user.id, keepTokenHash }),
+          ])
           .pipe(Effect.orDie)
-        yield* limiter.clear(key)
+        yield* limiter.clear(user.email, clientIp)
       })
 
     const logout = (token: string): Effect.Effect<void> =>
@@ -228,29 +243,35 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
       })
 
     /**
-     * Resolve the cookie's session and principal. Reads are free; a renewal is
-     * a write, so only the cookie-bearing `/auth/me` route asks for one, and
-     * only once the remaining lifetime is below `SESSION_RENEW_THRESHOLD_MS`.
+     * Resolve the cookie's session and principal in one joined read (session,
+     * user, membership, stored preferences). Reads are free; a renewal is a
+     * write, so only the auth routes that can re-stamp the cookie ask for one
+     * (`meWithRenewal`), and only once the remaining lifetime is below
+     * `SESSION_RENEW_THRESHOLD_MS`.
      */
     const resolveSession =
       (renew: boolean) =>
       (
         token: string,
       ): Effect.Effect<
-        { readonly context: SessionContext; readonly renewed: boolean },
+        {
+          readonly context: SessionContext
+          readonly preferences: Option.Option<UserPreferences>
+          readonly renewed: boolean
+        },
         Unauthorized
       > =>
         Effect.gen(function* () {
           const tokenHash = yield* sha256Hex(token)
           const found = yield* sessions
-            .findByTokenHash(tokenHash)
+            .findPrincipalByTokenHash(tokenHash)
             .pipe(Effect.orDie)
           if (Option.isNone(found)) {
             return yield* new Unauthorized()
           }
-          const session = found.value
+          const { user, householdId, preferences } = found.value
           const now = Date.now()
-          const expiresAt = Date.parse(session.expiresAt)
+          const expiresAt = Date.parse(found.value.expiresAt)
           // A corrupted timestamp must fail closed, not become an immortal session.
           if (!Number.isFinite(expiresAt) || expiresAt <= now) {
             yield* sessions.deleteByTokenHash(tokenHash).pipe(Effect.orDie)
@@ -265,17 +286,9 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
               })
               .pipe(Effect.orDie)
           }
-          const user = yield* users.findById(session.userId).pipe(Effect.orDie)
-          const membership = yield* memberships
-            .findByUserId(user.id)
-            .pipe(Effect.orDie)
           return {
-            context: {
-              user: toUserProfile(user),
-              householdId: Option.isSome(membership)
-                ? membership.value.householdId
-                : null,
-            },
+            context: { user: toUserProfile(user), householdId },
+            preferences,
             renewed,
           }
         })
@@ -291,10 +304,29 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
       )
 
     /**
+     * `me` plus the user's stored preferences row (`none` when never saved),
+     * from the same single read. The defaults fallback lives in `principal.ts`.
+     */
+    const principal = (
+      token: string,
+    ): Effect.Effect<
+      {
+        readonly context: SessionContext
+        readonly preferences: Option.Option<UserPreferences>
+      },
+      Unauthorized
+    > =>
+      resolveSession(false)(token).pipe(
+        Effect.map(({ context, preferences }) => ({ context, preferences })),
+      )
+
+    /**
      * Resolve the principal and slide the session when it is close to expiry.
-     * Only `GET /auth/me` uses this: it can re-stamp the cookie in the same
-     * response, so the browser and the row keep expiring together. Extending
-     * the row without the cookie would strand the browser on a dead session.
+     * Only the auth routes that re-stamp the cookie in the same response use
+     * this (`GET /auth/me`, `POST /auth/change-password`, `POST /household`,
+     * `POST /household/join`), so the browser and the row keep expiring
+     * together. Extending the row without the cookie would strand the browser
+     * on a dead session.
      */
     const meWithRenewal = resolveSession(true)
 
@@ -332,7 +364,9 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
                 : Effect.die(error),
             ),
           )
-        return householdRows[0]
+        // SAFETY: the batch's first statement is a single-row INSERT … RETURNING
+        // that either inserts (one row) or fails the whole batch above.
+        return householdRows[0]!
       })
 
     const joinHousehold = (userId: UserId, input: JoinHouseholdInput) =>
@@ -380,6 +414,7 @@ export class AuthService extends Context.Service<AuthService>()('AuthService', {
       changePassword,
       logout,
       me,
+      principal,
       meWithRenewal,
       createHousehold,
       joinHousehold,

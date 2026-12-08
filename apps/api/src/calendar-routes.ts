@@ -13,8 +13,8 @@ import {
   fail,
   noHouseholdFailure,
   requestUrl,
+  unauthorizedFailure,
 } from './http-envelope.js'
-import { PreferencesService } from './preferences-service.js'
 import { principalResolver, requireHousehold } from './principal.js'
 
 /**
@@ -57,9 +57,8 @@ const dateParam = (
 export const CalendarRoutes = HttpRouter.use(router =>
   Effect.gen(function* () {
     const auth = yield* AuthService
-    const preferences = yield* PreferencesService
     const calendar = yield* CalendarService
-    const principal = principalResolver(auth, preferences)
+    const principal = principalResolver(auth)
 
     yield* router.add(
       'GET',
@@ -89,7 +88,7 @@ export const CalendarRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
             NoHousehold: noHouseholdFailure,
           },
           () => fail(500, 'InternalError', 'Unexpected server error', true),
@@ -130,7 +129,7 @@ export const CalendarRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
             NoHousehold: noHouseholdFailure,
           },
           () => fail(500, 'InternalError', 'Unexpected server error', true),

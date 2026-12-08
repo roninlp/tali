@@ -1,4 +1,4 @@
-import { Effect, Layer } from 'effect'
+import { Effect, Layer, Option } from 'effect'
 import { HttpServerRequest } from 'effect/http'
 import { describe, expect, it } from 'vite-plus/test'
 import {
@@ -7,12 +7,10 @@ import {
   UserPreferences,
   type Email,
   type HouseholdId,
-  type PreferenceDefaults,
   type SessionContext,
   type UserId,
 } from '@tali/domain'
 import { AuthService } from '../src/auth-service.js'
-import { PreferencesService } from '../src/preferences-service.js'
 import {
   NoHousehold,
   principalFromToken,
@@ -57,7 +55,10 @@ const CONTEXT: SessionContext = {
 const unused = (..._args: ReadonlyArray<unknown>): Effect.Effect<never> =>
   Effect.die(new Error('stub method not used in this test'))
 
-const authStub = (context: SessionContext = CONTEXT) => ({
+const authStub = (
+  context: SessionContext = CONTEXT,
+  stored: Option.Option<UserPreferences> = Option.none(),
+) => ({
   register: unused,
   login: unused,
   changePassword: unused,
@@ -66,31 +67,16 @@ const authStub = (context: SessionContext = CONTEXT) => ({
     token === VALID_TOKEN
       ? Effect.succeed(context)
       : Effect.fail(new Unauthorized()),
+  principal: (token: string) =>
+    token === VALID_TOKEN
+      ? Effect.succeed({ context, preferences: stored })
+      : Effect.fail(new Unauthorized()),
   meWithRenewal: unused,
   createHousehold: unused,
   joinHousehold: unused,
 })
 
-/**
- * The real service seeds a missing row from the defaults it is handed, so the
- * stub does the same and records what the resolver passed.
- */
-const preferencesStub = (
-  seen: Array<PreferenceDefaults>,
-  stored?: UserPreferences,
-) => ({
-  get: (userId: UserId, defaults: PreferenceDefaults = {}) => {
-    seen.push(defaults)
-    return Effect.succeed(stored ?? defaultPreferences(userId, defaults))
-  },
-  update: unused,
-})
-
-const servicesLayer = (seen: Array<PreferenceDefaults> = []) =>
-  Layer.merge(
-    Layer.succeed(AuthService, authStub()),
-    Layer.succeed(PreferencesService, preferencesStub(seen)),
-  )
+const servicesLayer = () => Layer.succeed(AuthService, authStub())
 
 const requestWith = (token?: string) =>
   HttpServerRequest.fromWeb(
@@ -171,12 +157,8 @@ describe('sessionFromToken', () => {
 
 describe('principalOf', () => {
   it('pairs the context with preferences seeded from the profile', async () => {
-    const seen: Array<PreferenceDefaults> = []
     const principal = await Effect.runPromise(
-      Effect.provide(
-        principalOf(requestWith(VALID_TOKEN)),
-        servicesLayer(seen),
-      ),
+      Effect.provide(principalOf(requestWith(VALID_TOKEN)), servicesLayer()),
     )
 
     expect(principal.context).toEqual(CONTEXT)
@@ -187,8 +169,16 @@ describe('principalOf', () => {
       digits: 'latin',
       checkedItemPlacement: 'bottom',
     })
-    // The resolver hands the service exactly the profile defaults.
-    expect(seen).toEqual([profileDefaults(CONTEXT)])
+    // A missing row is exactly the defaults seeded from the profile.
+    expect({
+      ...principal.preferences,
+      createdAt: undefined,
+      updatedAt: undefined,
+    }).toEqual({
+      ...defaultPreferences(USER_ID, profileDefaults(CONTEXT)),
+      createdAt: undefined,
+      updatedAt: undefined,
+    })
   })
 
   it('serves a stored preferences row over the profile defaults', async () => {
@@ -203,10 +193,7 @@ describe('principalOf', () => {
     const principal = await Effect.runPromise(
       Effect.provide(
         principalOf(requestWith(VALID_TOKEN)),
-        Layer.merge(
-          Layer.succeed(AuthService, authStub()),
-          Layer.succeed(PreferencesService, preferencesStub([], stored)),
-        ),
+        Layer.succeed(AuthService, authStub(CONTEXT, Option.some(stored))),
       ),
     )
 
@@ -247,10 +234,7 @@ describe('principalFromToken', () => {
 describe('bound resolvers', () => {
   it('run without a service environment once the route captured them', async () => {
     const resolved = await Effect.runPromise(
-      principalResolver(
-        authStub(),
-        preferencesStub([]),
-      )(requestWith(VALID_TOKEN)),
+      principalResolver(authStub())(requestWith(VALID_TOKEN)),
     )
     expect(resolved.context).toEqual(CONTEXT)
 

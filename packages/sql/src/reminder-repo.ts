@@ -347,7 +347,7 @@ export class ReminderRepo extends Context.Service<ReminderRepo>()(
       const listVisible = (input: {
         readonly householdId: string
         readonly userId: UserId
-        readonly includeDeleted?: boolean
+        readonly includeDeleted?: boolean | undefined
       }) =>
         Effect.map(
           sql<ReminderRow>`
@@ -620,8 +620,8 @@ export class ReminderDispatchRepo extends Context.Service<ReminderDispatchRepo>(
       const listInbox = (input: {
         readonly userId: UserId
         readonly now: string
-        readonly history?: boolean
-        readonly limit?: number
+        readonly history?: boolean | undefined
+        readonly limit?: number | undefined
       }) =>
         Effect.gen(function* () {
           const limit = input.limit ?? 100

@@ -1,6 +1,6 @@
 import { Context, Effect, Layer, Schema } from 'effect'
 import { SqlClient, SqlModel, SqlSchema, Statement } from 'effect/sql'
-import { User } from '@tali/domain'
+import { User, type UserId } from '@tali/domain'
 
 /**
  * D1-backed repository for `User` (ticket #15).
@@ -34,12 +34,32 @@ export class UserRepo extends Context.Service<UserRepo>()('UserRepo', {
     const insertStatement = (user: User): Statement.Statement<User> =>
       sql<User>`INSERT INTO users ${sql.insert({ ...user })} RETURNING *`
 
+    /**
+     * Raw statement so a password change can swap the credential and revoke
+     * the user's other sessions in one `D1Client.batch`.
+     */
+    const updateCredentialStatement = (input: {
+      readonly id: UserId
+      readonly credentialVerifier: string
+      readonly credentialSalt: string
+      readonly kdfVersion: number
+      readonly updatedAt: string
+    }): Statement.Statement<never> => sql<never>`
+      UPDATE users SET
+        credential_verifier = ${input.credentialVerifier},
+        credential_salt = ${input.credentialSalt},
+        kdf_version = ${input.kdfVersion},
+        updated_at = ${input.updatedAt}
+      WHERE id = ${input.id}
+    `
+
     return {
       insert: base.insert,
       update: base.update,
       findById: base.findById,
       findByEmail,
       insertStatement,
+      updateCredentialStatement,
     }
   }),
 }) {}

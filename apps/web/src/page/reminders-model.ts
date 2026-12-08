@@ -14,8 +14,7 @@ import type {
 } from '../lib/reminders/api'
 
 /**
- * Pure copy and formatting for the missed-reminder inbox, ported from
- * `apps/web/src/components/reminder-inbox.tsx` (ticket #61; FR-REM-02/03).
+ * Pure copy and formatting for the missed-reminder inbox (ticket #61; FR-REM-02/03).
  */
 
 export const SNOOZE_CHOICES: ReadonlyArray<number> = SNOOZE_PRESETS_MINUTES

@@ -8,8 +8,7 @@ import {
 } from '@tali/domain'
 
 /**
- * Client-side credential derivation (ADR-0001), ported from
- * `apps/web/src/lib/login-key.ts`.
+ * Client-side credential derivation (ADR-0001).
  *
  * The password is stretched in the browser with argon2id (19 MiB, t=2, p=1)
  * and only the resulting 32-byte login key is sent to the API. The salt is

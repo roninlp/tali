@@ -9,7 +9,7 @@ import {
 } from '@tali/domain'
 
 /**
- * Note body ⇄ editor text, ported from `apps/web/src/lib/notes/body.ts`.
+ * Note body ⇄ editor text.
  *
  * The aggregate's `body` stays structured JSON (the TipTap/ProseMirror slot
  * from the feature map). The first editor is plain text/Markdown because no

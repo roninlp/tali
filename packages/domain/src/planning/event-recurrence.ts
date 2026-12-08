@@ -208,6 +208,55 @@ export const isEventOccurrence = (
   }).includes(instanceId as LocalDate)
 }
 
+/** The parts of a rule that place occurrences (`end` only bounds them). */
+const ruleGrid = (rule: RecurrenceRule | null): string =>
+  rule === null
+    ? 'none'
+    : JSON.stringify([
+        rule.frequency,
+        rule.interval,
+        [...(rule.byDay ?? [])].sort(),
+        [...(rule.byMonthDay ?? [])].sort(),
+        rule.nthWeekday?.nth ?? null,
+        rule.nthWeekday?.day ?? null,
+      ])
+
+/**
+ * Does an edit move the series' occurrence keys? Exceptions are keyed by the
+ * occurrence's local start date (ADR-0004), so a new anchor date, zone or rule
+ * grid leaves them pointing at dates that are no longer — or are different —
+ * occurrences. A time-of-day change, a new duration or a new `end` keeps
+ * every key. A value that cannot be read counts as moved.
+ */
+export const occurrenceKeysMoved = (
+  before: Pick<EventOccurrenceSource, 'timing' | 'timeZone' | 'recurrence'>,
+  after: Pick<EventOccurrenceSource, 'timing' | 'timeZone' | 'recurrence'>,
+): boolean => {
+  try {
+    return (
+      before.timeZone !== after.timeZone ||
+      ruleGrid(before.recurrence) !== ruleGrid(after.recurrence) ||
+      eventAnchorDate(before) !== eventAnchorDate(after)
+    )
+  } catch {
+    return true
+  }
+}
+
+/**
+ * The exception list after a series edit: kept while the keys stay put,
+ * cleared when they move (ADR-0004) — an orphaned override would vanish and a
+ * delete could land on a different occurrence.
+ */
+export const exceptionsAfterSeriesEdit = (
+  before: Pick<
+    EventOccurrenceSource,
+    'timing' | 'timeZone' | 'recurrence' | 'exceptions'
+  >,
+  after: Pick<EventOccurrenceSource, 'timing' | 'timeZone' | 'recurrence'>,
+): ReadonlyArray<EventException> =>
+  occurrenceKeysMoved(before, after) ? [] : before.exceptions
+
 /** The occurrence overrides already stored for `instanceId`, if any. */
 export const storedOccurrenceOverrides = (
   event: Pick<EventOccurrenceSource, 'exceptions'>,
@@ -392,7 +441,8 @@ export const eventOccurrencesOf = (
  * A stored override on that first occurrence is folded into the new series
  * values field by field (the edit wins) and then dropped: leaving it in the
  * exception list would shadow the series values on the occurrence the edit was
- * made from.
+ * made from. An edit that moves the occurrence keys (a new anchor date or
+ * zone) drops every exception (`exceptionsAfterSeriesEdit`).
  */
 export const patchEventSeries = (
   event: Event,
@@ -404,6 +454,8 @@ export const patchEventSeries = (
     ...storedOccurrenceOverrides(event, anchor),
     ...overrides,
   }
+  const timing = merged.timing ?? event.timing
+  const timeZone = merged.timeZone ?? event.timeZone
   return new Event({
     ...event,
     title: merged.title ?? event.title,
@@ -411,11 +463,13 @@ export const patchEventSeries = (
       merged.description !== undefined ? merged.description : event.description,
     location: merged.location !== undefined ? merged.location : event.location,
     color: merged.color !== undefined ? merged.color : event.color,
-    timing: merged.timing ?? event.timing,
-    timeZone: merged.timeZone ?? event.timeZone,
-    exceptions: event.exceptions.filter(
-      exception => exception.instanceId !== anchor,
-    ),
+    timing,
+    timeZone,
+    exceptions: exceptionsAfterSeriesEdit(event, {
+      timing,
+      timeZone,
+      recurrence: event.recurrence,
+    }).filter(exception => exception.instanceId !== anchor),
     version: event.version + 1,
     updatedAt: now,
   })

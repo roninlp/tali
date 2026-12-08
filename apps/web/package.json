@@ -16,7 +16,6 @@
     "@tali/domain": "workspace:*",
     "@tali/rpc": "workspace:*",
     "@tali/sync-client": "workspace:*",
-    "@tali/telemetry": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

@@ -61,6 +61,7 @@ const pull = (
     readonly householdId: string
     readonly cursor: number
     readonly limit?: number
+    readonly epoch?: string
   },
 ): Promise<SyncPullResponse> =>
   harness.run(
@@ -91,6 +92,7 @@ const bootstrap = (
     readonly userId: string
     readonly householdId: string
     readonly offset?: number
+    readonly pageToken?: string
     readonly limit?: number
   },
 ): Promise<SyncBootstrapResponse> =>
@@ -109,6 +111,7 @@ const entry = (input: {
   readonly op?: 'upsert' | 'delete'
   readonly at?: string
   readonly clientMutationId?: string
+  readonly base?: Record<string, unknown>
 }): SyncPushEntry => ({
   clientMutationId: input.clientMutationId ?? uuidV7(),
   entityType: input.entityType ?? 'listItem',
@@ -116,6 +119,7 @@ const entry = (input: {
   baseVersion: input.baseVersion,
   op: input.op ?? 'upsert',
   patch: input.patch ?? {},
+  ...(input.base === undefined ? {} : { base: input.base }),
   clientUpdatedAt: input.at ?? NOW(),
 })
 
@@ -508,7 +512,7 @@ describe('sync engine', () => {
     expect(feedCount(h.db)).toBe(before)
   })
 
-  it('scopes the feed to the household and turns a private flip into a removal', async () => {
+  it('scopes the feed to the household and keeps a private row from the spouse', async () => {
     const h = makeHarness()
     const shared = uuidV7()
     const priv = uuidV7()
@@ -533,8 +537,9 @@ describe('sync engine', () => {
     })
     expect(forB.entries.map(item => item.entityId)).toEqual([shared])
     expect(forB.items.map(item => item.entityId)).toEqual([shared])
-    // DP-9: the spouse's private row is "remove from mirror", not invisible.
-    expect(forB.removed).toContainEqual({
+    // ADR-0011: a row private from creation never reaches the spouse, not
+    // even as a removal id (a flip to private still does; see below).
+    expect(forB.removed).not.toContainEqual({
       entityType: 'listItem',
       entityId: priv,
     })
@@ -1087,7 +1092,11 @@ describe('sync engine', () => {
         .filter(item => item.entityType === 'task')
         .map(item => item.entityId),
     ).toEqual([shared])
-    expect(forB.removed).toContainEqual({ entityType: 'task', entityId: priv })
+    // Private from creation: not even its id reaches the other member.
+    expect(forB.removed).not.toContainEqual({
+      entityType: 'task',
+      entityId: priv,
+    })
 
     const boot = await h.run(
       Effect.gen(function* () {
@@ -1929,7 +1938,7 @@ describe('sync engine', () => {
     const mutation = entry({
       entityId: id,
       baseVersion: 0,
-      patch: { title: 'سالم' },
+      patch: { name: 'سالم' },
     })
     await expect(
       push(h, { userId: USER_A, householdId: HOUSEHOLD, entries: [mutation] }),
@@ -2092,6 +2101,215 @@ describe('sync engine', () => {
   })
 })
 
+describe('restored database (sync epoch)', () => {
+  const epochOf = (h: Harness): string =>
+    (
+      h.db.prepare('SELECT epoch FROM sync_meta WHERE id = 1').get() as {
+        readonly epoch: string
+      }
+    ).epoch
+
+  const seedOne = async (h: Harness): Promise<number> => {
+    const result = await push(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      entries: [
+        entry({ entityId: uuidV7(), baseVersion: 0, patch: { name: 'شیر' } }),
+      ],
+    })
+    return result.cursor
+  }
+
+  it('requires a reset for a cursor ahead of the newest feed row', async () => {
+    const h = makeHarness()
+    const seq = await seedOne(h)
+
+    // The restored feed ends at `seq`; this device had already pulled past it.
+    const ahead = await pull(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      cursor: seq + 5,
+    })
+    expect(ahead.resetRequired).toBe(true)
+    expect(ahead.entries).toEqual([])
+    expect(ahead.nextCursor).toBe(seq + 5)
+
+    const current = await pull(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      cursor: seq,
+    })
+    expect(current.resetRequired).toBe(false)
+  })
+
+  it('returns the epoch from pull and bootstrap, and resets a client on a different one', async () => {
+    const h = makeHarness()
+    const epoch = epochOf(h)
+    expect(epoch).toMatch(/^[0-9a-f]{32}$/)
+    const seq = await seedOne(h)
+
+    const boot = await bootstrap(h, { userId: USER_A, householdId: HOUSEHOLD })
+    expect(boot.epoch).toBe(epoch)
+    expect(boot.cursor).toBe(seq)
+
+    const same = await pull(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      cursor: 0,
+      epoch,
+    })
+    expect(same.resetRequired).toBe(false)
+    expect(same.epoch).toBe(epoch)
+    expect(same.items).toHaveLength(1)
+
+    // A restore rotated the epoch and new writes moved the feed past the old
+    // cursor: only the epoch can still tell the two histories apart.
+    h.db.exec(
+      'UPDATE sync_meta SET epoch = lower(hex(randomblob(16))) WHERE id = 1',
+    )
+    await seedOne(h)
+    const stale = await pull(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      cursor: seq,
+      epoch,
+    })
+    expect(stale.resetRequired).toBe(true)
+    expect(stale.entries).toEqual([])
+    expect(stale.epoch).toBe(epochOf(h))
+    expect(stale.epoch).not.toBe(epoch)
+  })
+
+  it('keeps serving a client that predates the epoch (no epoch sent)', async () => {
+    const h = makeHarness()
+    const seq = await seedOne(h)
+    h.db.exec(
+      'UPDATE sync_meta SET epoch = lower(hex(randomblob(16))) WHERE id = 1',
+    )
+    const second = await seedOne(h)
+
+    const legacy = await pull(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      cursor: seq,
+    })
+    expect(legacy.resetRequired).toBe(false)
+    expect(legacy.items).toHaveLength(1)
+    expect(legacy.nextCursor).toBe(second)
+  })
+})
+
+describe('bootstrap keyset paging', () => {
+  /** Walk every page by token; returns the ids in delivery order. */
+  const walk = async (
+    h: Harness,
+    limit: number,
+    between?: (page: number, delivered: ReadonlyArray<string>) => void,
+  ): Promise<ReadonlyArray<string>> => {
+    const ids: Array<string> = []
+    let pageToken: string | undefined
+    for (let page = 0; page < 100; page += 1) {
+      const result = await bootstrap(h, {
+        userId: USER_A,
+        householdId: HOUSEHOLD,
+        limit,
+        ...(pageToken === undefined ? {} : { pageToken }),
+      })
+      ids.push(...result.items.map(item => item.entityId))
+      if (!result.hasMore) {
+        expect(result.nextPageToken).toBeUndefined()
+        return ids
+      }
+      expect(result.nextPageToken).toBeDefined()
+      pageToken = result.nextPageToken
+      between?.(page, ids)
+    }
+    throw new Error('bootstrap never finished')
+  }
+
+  /** Tasks and notes that all share one `updated_at` (ties across tables). */
+  const seedTies = (h: Harness, count: number): ReadonlyArray<string> => {
+    const at = '2026-02-01T00:00:00.000Z'
+    const ids: Array<string> = []
+    for (let index = 0; index < count; index += 1) {
+      const id = uuidV7()
+      ids.push(id)
+      const table = index % 2 === 0 ? 'tasks' : 'notes'
+      h.db.exec(`
+        INSERT INTO ${table} (id, title, owner_id, household_id, created_at, updated_at, version)
+        VALUES ('${id}', 'ردیف ${index}', '${USER_A}', '${HOUSEHOLD}', '${at}', '${at}', 1)
+      `)
+    }
+    return ids
+  }
+
+  it('returns every row exactly once across pages, ties on updated_at included', async () => {
+    const h = makeHarness()
+    const ids = seedTies(h, 7)
+    const early = uuidV7()
+    h.db.exec(`
+      INSERT INTO occasions
+        (id, title, owner_id, household_id, origin_date, created_at, updated_at, version)
+      VALUES ('${early}', 'زودتر', '${USER_A}', '${HOUSEHOLD}', '2026-01-04',
+        '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 1)
+    `)
+
+    for (const limit of [1, 2, 3, 500]) {
+      const seen = await walk(h, limit)
+      expect(seen).toHaveLength(ids.length + 1)
+      expect(new Set(seen).size).toBe(seen.length)
+      expect(seen[0]).toBe(early)
+      expect([...seen].sort()).toEqual([...ids, early].sort())
+    }
+  })
+
+  it('does not lose a row when an earlier row is updated between page requests', async () => {
+    const h = makeHarness()
+    const ids = seedTies(h, 6)
+
+    // After the first page, a row the device already received is updated
+    // (it moves to the end of the order). Offset paging shifted every later
+    // row one place left and skipped the one at the page boundary.
+    let moved: string | undefined
+    const seen = await walk(h, 2, (page, delivered) => {
+      if (page !== 0) return
+      moved = delivered[0]
+      for (const table of ['tasks', 'notes']) {
+        h.db
+          .prepare(
+            `UPDATE ${table} SET updated_at = '2026-03-01T00:00:00.000Z', version = 2 WHERE id = ?`,
+          )
+          .run(moved ?? '')
+      }
+    })
+
+    expect(moved).toBeDefined()
+    // Every row arrives; the updated one is delivered again at its new position.
+    expect(new Set(seen)).toEqual(new Set(ids))
+    expect(seen.filter(id => id === moved)).toHaveLength(2)
+  })
+
+  it('still pages by the legacy offset for clients that predate the token', async () => {
+    const h = makeHarness()
+    const ids = seedTies(h, 5)
+    const seen: Array<string> = []
+    let offset = 0
+    for (;;) {
+      const page = await bootstrap(h, {
+        userId: USER_A,
+        householdId: HOUSEHOLD,
+        offset,
+        limit: 2,
+      })
+      seen.push(...page.items.map(item => item.entityId))
+      expect(page.nextOffset).toBe(offset + page.items.length)
+      if (!page.hasMore) break
+      offset = page.nextOffset
+    }
+    expect([...seen].sort()).toEqual([...ids].sort())
+  })
+})
+
 describe('visibility policy (ADR-0011)', () => {
   it("rejects a patch that sets a household aggregate's fixed visibility", async () => {
     const h = makeHarness()
@@ -2225,6 +2443,185 @@ describe('visibility policy (ADR-0011)', () => {
       entityType: 'task',
       entityId: taskId,
     })
+  })
+
+  it('never sends the partner a removal id for a row private from creation', async () => {
+    const h = makeHarness()
+    const taskId = uuidV7()
+    const listId = uuidV7()
+    const itemId = uuidV7()
+    const habitId = uuidV7()
+    const habitEntryId = uuidV7()
+
+    await push(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      entries: [
+        entry({
+          entityType: 'task',
+          entityId: taskId,
+          baseVersion: 0,
+          patch: { title: 'خصوصی', visibility: 'private' },
+        }),
+        entry({
+          entityType: 'list',
+          entityId: listId,
+          baseVersion: 0,
+          patch: { title: 'فهرست', visibility: 'private' },
+        }),
+        entry({
+          entityType: 'habit',
+          entityId: habitId,
+          baseVersion: 0,
+          patch: {
+            title: 'ورزش',
+            frequency: { _tag: 'daily' },
+            timeZone: 'UTC',
+            visibility: 'private',
+          },
+        }),
+      ],
+    })
+    await push(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      entries: [
+        entry({
+          entityType: 'listItem',
+          entityId: itemId,
+          baseVersion: 0,
+          patch: { name: 'شیر', listId },
+        }),
+        entry({
+          entityType: 'habitEntry',
+          entityId: habitEntryId,
+          baseVersion: 0,
+          patch: {
+            habitId,
+            localDate: '2026-10-20',
+            timeZone: 'UTC',
+            status: 'done',
+          },
+        }),
+        entry({
+          entityType: 'task',
+          entityId: taskId,
+          baseVersion: 1,
+          patch: { title: 'باز هم خصوصی' },
+        }),
+      ],
+    })
+    await push(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      entries: [
+        entry({
+          entityType: 'task',
+          entityId: taskId,
+          baseVersion: 2,
+          op: 'delete',
+        }),
+      ],
+    })
+
+    const ids = [taskId, listId, itemId, habitId, habitEntryId]
+    const partner = await pull(h, {
+      userId: USER_B,
+      householdId: HOUSEHOLD,
+      cursor: 0,
+    })
+    expect(partner.removed).toEqual([])
+    for (const id of ids) expect(JSON.stringify(partner)).not.toContain(id)
+
+    // The owner still gets every row (the deleted task as a tombstone).
+    const owner = await pull(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      cursor: 0,
+    })
+    expect(owner.removed).toEqual([])
+    expect(new Set(owner.items.map(item => item.entityId))).toEqual(
+      new Set(ids),
+    )
+
+    // A feed row from before migration 0017 has no recorded predecessor, so
+    // it keeps the old behaviour and is sent as a removal.
+    h.db
+      .prepare(
+        "UPDATE change_feed SET prev_visibility = 'unknown' WHERE entity_id = ?",
+      )
+      .run(taskId)
+    const legacy = await pull(h, {
+      userId: USER_B,
+      householdId: HOUSEHOLD,
+      cursor: 0,
+    })
+    expect(legacy.removed).toEqual([{ entityType: 'task', entityId: taskId }])
+  })
+
+  it('removes an un-shared row once, then keeps its private edits from the partner', async () => {
+    const h = makeHarness()
+    const taskId = uuidV7()
+
+    await push(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      entries: [
+        entry({
+          entityType: 'task',
+          entityId: taskId,
+          baseVersion: 0,
+          patch: { title: 'مشترک' },
+        }),
+      ],
+    })
+    const held = await pull(h, {
+      userId: USER_B,
+      householdId: HOUSEHOLD,
+      cursor: 0,
+    })
+    expect(held.items.map(item => item.entityId)).toEqual([taskId])
+
+    await push(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      entries: [
+        entry({
+          entityType: 'task',
+          entityId: taskId,
+          baseVersion: 1,
+          patch: { visibility: 'private' },
+        }),
+      ],
+    })
+    const unshared = await pull(h, {
+      userId: USER_B,
+      householdId: HOUSEHOLD,
+      cursor: held.nextCursor,
+    })
+    expect(unshared.items).toEqual([])
+    expect(unshared.removed).toEqual([{ entityType: 'task', entityId: taskId }])
+
+    // Later private edits are private activity: no further removal ids.
+    await push(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      entries: [
+        entry({
+          entityType: 'task',
+          entityId: taskId,
+          baseVersion: 2,
+          patch: { title: 'حالا خصوصی' },
+        }),
+      ],
+    })
+    const after = await pull(h, {
+      userId: USER_B,
+      householdId: HOUSEHOLD,
+      cursor: unshared.nextCursor,
+    })
+    expect(after.removed).toEqual([])
+    expect(JSON.stringify(after)).not.toContain(taskId)
   })
 
   it("inherits a list item's visibility from its list and refuses to widen it", async () => {
@@ -2792,7 +3189,8 @@ describe('inherited visibility is parent-gated (ADR-0011)', () => {
       cursor: 0,
     })
     expect(partner.items.find(item => item.entityId === itemId)).toBeUndefined()
-    expect(partner.removed).toContainEqual({
+    // Private from creation, so the partner never learns its id either.
+    expect(partner.removed).not.toContainEqual({
       entityType: 'listItem',
       entityId: itemId,
     })
@@ -2975,5 +3373,132 @@ describe('inherited visibility is parent-gated (ADR-0011)', () => {
       _tag: 'rejected',
       code: 'VisibilityInherited',
     })
+  })
+})
+
+describe('three-way field merge (§6)', () => {
+  const task = (
+    entityId: string,
+    baseVersion: number,
+    patch: Record<string, unknown>,
+    options: { readonly base?: Record<string, unknown>; readonly at?: string },
+  ) =>
+    entry({
+      entityType: 'task',
+      entityId,
+      baseVersion,
+      patch,
+      ...options,
+    })
+
+  const pushAs = (h: Harness, userId: string, entries: Array<SyncPushEntry>) =>
+    push(h, { userId, householdId: HOUSEHOLD, entries })
+
+  const seedTask = async (h: Harness): Promise<string> => {
+    const id = uuidV7()
+    await pushAs(h, USER_A, [
+      task(id, 0, { title: 'اول', priority: 'medium' }, {}),
+    ])
+    return id
+  }
+
+  it('keeps an older offline edit of a field nobody else changed', async () => {
+    const h = makeHarness()
+    const id = await seedTask(h)
+
+    // B changes the priority and lands first, with a correct clock.
+    await pushAs(h, USER_B, [
+      task(id, 1, { priority: 'high' }, { base: { priority: 'medium' } }),
+    ])
+    // A renamed offline earlier (an older clock), and syncs last.
+    const rename = nonRejected(
+      await pushAs(h, USER_A, [
+        task(id, 1, { title: 'دوم' }, { base: { title: 'اول' }, at: PAST }),
+      ]),
+    )
+    expect(rename._tag).toBe('conflict')
+    expect(rename.item?.data).toMatchObject({ title: 'دوم', priority: 'high' })
+  })
+
+  it('settles a real same-field race by LWW, with a future clock clamped to now', async () => {
+    const h = makeHarness()
+    const id = await seedTask(h)
+    await pushAs(h, USER_B, [
+      task(id, 1, { title: 'ب' }, { base: { title: 'اول' } }),
+    ])
+
+    // Both changed the title: the older edit loses.
+    const older = nonRejected(
+      await pushAs(h, USER_A, [
+        task(id, 1, { title: 'الف' }, { base: { title: 'اول' }, at: PAST }),
+      ]),
+    )
+    expect(older._tag).toBe('conflict')
+    expect(older.item?.data.title).toBe('ب')
+
+    // A row stamped ahead of this isolate's clock (another isolate's skew):
+    // a device clock further ahead still cannot beat it, because the edit
+    // time is clamped to the server's now.
+    h.db
+      .prepare('UPDATE tasks SET updated_at = ? WHERE id = ?')
+      .run(new Date(Date.now() + 30_000).toISOString(), id)
+    const fast = nonRejected(
+      await pushAs(h, USER_A, [
+        task(
+          id,
+          1,
+          { title: 'ساعت تند' },
+          {
+            base: { title: 'اول' },
+            at: new Date(Date.now() + 3_600_000).toISOString(),
+          },
+        ),
+      ]),
+    )
+    expect(fast.item?.data.title).toBe('ب')
+  })
+
+  it('keeps whole-patch LWW for an entry without a base (older clients)', async () => {
+    const h = makeHarness()
+    const id = await seedTask(h)
+    await pushAs(h, USER_B, [task(id, 1, { priority: 'high' }, {})])
+
+    const legacy = nonRejected(
+      await pushAs(h, USER_A, [task(id, 1, { title: 'دوم' }, { at: PAST })]),
+    )
+    expect(legacy._tag).toBe('conflict')
+    expect(legacy.item?.data).toMatchObject({ title: 'اول', priority: 'high' })
+  })
+
+  it('still lets a completion win and a delete win', async () => {
+    const h = makeHarness()
+    const id = await seedTask(h)
+    await pushAs(h, USER_B, [
+      task(id, 1, { status: 'done' }, { base: { status: 'todo' } }),
+    ])
+
+    // A newer reopen-to-doing races the completion: done wins.
+    const doing = nonRejected(
+      await pushAs(h, USER_A, [
+        task(
+          id,
+          1,
+          { status: 'doing', title: 'سوم' },
+          { base: { status: 'todo', title: 'اول' } },
+        ),
+      ]),
+    )
+    expect(doing.item?.data).toMatchObject({ status: 'done', title: 'سوم' })
+
+    // B deletes; A's offline edit with a matching base cannot resurrect it.
+    await pushAs(h, USER_B, [
+      entry({ entityType: 'task', entityId: id, baseVersion: 3, op: 'delete' }),
+    ])
+    const revived = nonRejected(
+      await pushAs(h, USER_A, [
+        task(id, 3, { priority: 'low' }, { base: { priority: 'medium' } }),
+      ]),
+    )
+    expect(revived._tag).toBe('tombstone')
   })
 })

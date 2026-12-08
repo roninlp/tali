@@ -1,6 +1,6 @@
 # ADR-0014: The reminder firing machinery is a domain model on Durable Objects
 
-- **Status:** Proposed (Stage 1 pilot, part-delivered — see "Landed / Deliberately not moved").
+- **Status:** Accepted (pilot merged, not deployed; cutover pending — see "Landed / Deliberately not moved").
 - **Deciders:** Tali owner + developer.
 - **Related:** ADR-0005 (the firing mechanism this supersedes piece by piece), ADR-0002 (the owner's time zone), #61 (delivery), #13 (scheduling policy), #4 (Web Push).
 

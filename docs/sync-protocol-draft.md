@@ -1,10 +1,10 @@
 # Tali — Offline-first Sync Protocol (Draft)
 
-> **Status:** PROTOTYPE — decision-ready draft for the owner + developer to settle live. Not a final contract.
+> **Status:** Living spec — the code cites it as the reference for the `/sync/*` protocol (push, pull, bootstrap, conflicts). Parts still read as the original draft (its decision points (DP-n) and recommendations); where it and the code disagree, the code is authoritative and the gap is a doc bug. Status reviewed 2026-12-07.
 > **Ticket:** [#8](https://github.com/roninlp/tali/issues/8) (HITL grilling — this doc prepares the decisions, it does not close them).
 > **Builds on:** [#7](https://github.com/roninlp/tali/issues/7) `docs/domain-model-draft.md` (settled domain model) and the settled transport/DB decisions on the [map #1](https://github.com/roninlp/tali/issues/1).
 > **Source authority:** `docs/must-have-feature-map.html` §7 (data & sync contracts), CC-02 ("Offline-first sync"), CC-03 ("Soft delete, undo, and trash"); `docs/research/effect-drizzle-d1.md` (D1 atomicity via `batch()`, no transactions); `docs/research/effect-rpc-solidstart.md` (sync = plain HTTP, not RPC).
-> **Effect version:** v4.0.5 (vendored at `repos/effect`). Wire shapes are `@effect/schema` (`Schema.*`) codecs shared by `web` and `api` via `packages/domain`.
+> **Effect version:** 4.2 (pnpm catalog; vendored at `repos/effect`; the draft was written against v4.0.5). Wire shapes are `@effect/schema` (`Schema.*`) codecs shared by `web` and `api` via `packages/domain`.
 
 ---
 
@@ -75,12 +75,15 @@ Denormalizing `ownerId` + `visibility` onto the feed entry is deliberate: the pu
 
 **Cursor too old (`resetRequired`):** the feed is retained for a window (see **DP-8**). If the client's `cursor` predates the retained window, the server responds `resetRequired: true` instead of a delta, and the client re-bootstraps. This is the safety net that lets us bound feed growth.
 
+**Cursor from another history (`resetRequired`, epoch):** a `seq` only means something inside one database history. Restoring a backup rolls the feed back, so new writes reuse seqs that live clients have already passed. The server therefore also resets a cursor **ahead of the newest feed row**, and every pull/bootstrap response carries the database `epoch` (`sync_meta`, migration 0016). The client stores the epoch next to its cursor and sends it as `?epoch=`; a different server epoch answers `resetRequired`. Restoring from a nightly dump rotates the epoch automatically; any other restore path must rotate it by hand (`docs/backup-restore.md` §5). A client that sends no epoch (a build that predates it) gets only the cursor checks; a client that has none yet adopts the epoch from its next pull page. A bootstrap **replaces** the stored cursor (it may move backwards onto a restored feed); a pull only ever advances it.
+
 ### 3.3 Bootstrap — `GET /sync/bootstrap`
 
 Returns, paged:
 - `context`: the current `User`, `Household`, `Membership`s, and the household `Tag` set (fetched whole, rarely change).
 - `items`: **all** visible common items (every `shared` + own-`private` live row), paged like pull.
-- `cursor`: the current max `seq`, so the client starts incremental pulls from "now".
+- `cursor`: the current max `seq`, so the client starts incremental pulls from "now". It is read before the page's rows, and the client keeps the first page's value, so a change committed while the pages are read is delivered by the next pull.
+- Paging is by **keyset** on the total order `(updatedAt, entityType, id)`: the response's opaque `nextPageToken` is passed back as `?pageToken=`. A row updated or trashed between page requests then cannot shift a later row into a gap (an updated row is simply delivered again at its new position). `offset`/`nextOffset` remain for clients that predate the token; offset paging can skip a row at a page boundary.
 
 ---
 
@@ -101,12 +104,14 @@ The store keeps a local `sent` flag that is set immediately before a push leaves
   baseVersion: number,        // the row's version this client LAST saw (0 = insert)
   op: "upsert" | "delete",
   patch: Record<string, unknown>,   // changed fields only (partial) — see DP-3
+  base?: Record<string, unknown>,   // each patched field's value before the edit (§6.5)
   clientUpdatedAt: string     // UTC datetime of the client edit (LWW input)
 }
 ```
 
-- `baseVersion` is the **optimistic concurrency** anchor. When a client edits a row it recorded `baseVersion = <version it last saw>`. The next edit to *the same row* from the same client chains off the version the server assigned to the previous edit — so per-entity causal order is preserved (see §4.3). Until that response arrives the client has not seen a newer server version, so a second edit queued against the same row stores the **same** anchor; the push engine substitutes the version returned for the preceding entry of that entity when it sends the chain.
-- `patch` is **partial** (only fields the user actually changed), which is what makes field-level LWW possible (two users editing *different* fields of one row don't clobber each other).
+- `baseVersion` is the **optimistic concurrency** anchor. When a client edits a row it recorded `baseVersion = <version it last saw>`. The next edit to *the same row* from the same client chains off the version the server assigned to the previous edit — so per-entity causal order is preserved (see §4.3). Until that response arrives the client has not seen a newer server version, so a second edit queued against the same row stores the **same** anchor; the push engine substitutes the version returned for the preceding entry of that entity when it sends the chain, and the ack that drops the preceding entry rewrites the stored anchor of the entity's remaining unsent entries to that version in the same transaction, so a link sent by a later pass (after a reload or a failed pass) still chains off the acked write.
+- `patch` is **partial** (only fields the user actually changed), which is what makes field-level merging possible (two users editing *different* fields of one row don't clobber each other).
+- `base` (optional) maps each patched field to the value the client's mirror held before the edit. A folded edit keeps the earliest base per field and adds the mirror's value for a newly touched field; a create carries none. The server uses it to tell a field nobody else changed from a real same-field race (§6.5).
 
 ### 4.2 Server apply (idempotent + atomic on D1)
 
@@ -183,14 +188,18 @@ Two distinct questions are bundled here and should be decided separately (see **
 
 Conflicts only happen when a push's `baseVersion` is **behind** the row's current `version` (two devices/people wrote concurrently, or offline-edit vs remote-edit). The server is the **single resolver** (see DP-2); rules apply in this precedence order:
 
-1. **Tombstone wins** (settled). If the stored row is soft-deleted (`deletedAt` set), a non-delete push **does not resurrect** it. The server returns `{ _tag: "tombstone" }`; the client surfaces "this item was deleted elsewhere" and may offer to re-create as a **new** entity (fresh UUID v7). *(This is the settled answer to map decision #8's sub-question: delete beats a concurrent offline edit; nothing resurrects.)*
+1. **Tombstone wins** (settled). If the stored row is soft-deleted (`deletedAt` set), a non-delete push **does not resurrect** it. The server returns `{ _tag: "tombstone" }`; the client surfaces "this item was deleted elsewhere" and may offer to re-create as a **new** entity (fresh UUID v7). The same holds after the 30-day trash purge hard-deleted the row: a push with `baseVersion > 0` for a row the server no longer stores is answered `tombstone` (with no `item`) and never re-inserts it; the purge's final feed row has already delivered the row to that client as `removed`. *(This is the settled answer to map decision #8's sub-question: delete beats a concurrent offline edit; nothing resurrects.)*
 2. **Delete-with-recovery** (CC-03, settled). If the *incoming* push is a delete but the stored row was *edited* since `baseVersion`, the **delete wins** (row goes to trash), and because it's soft-delete the edit is recoverable. A delete is never silently lost to a concurrent edit.
 3. **Checklist done-wins** (settled). For `ListItem.done` (and analogously `Task.status` when a completion is involved): if either side has `done = true` (or `status = "done"`), the merged result is `done = true`. "I checked it off" beats "I renamed it".
 4. **Recurrence single-writer** (settled). `recurrence` (events/tasks) is only ever written by the **owner**; there are no concurrent *cross-user* recurrence edits to merge. Two devices of the *same* owner serialize cleanly via `baseVersion` chaining, so a stale recurrence push is simply rejected (tell the user to refresh) rather than merged.
-5. **Field-level LWW** for everything else. The client's `patch` lists only the fields it changed. On conflict, merge field-by-field:
+5. **Three-way field merge** for everything else. The client's `patch` lists only the fields it changed, and `base` records what each of those fields said in the client's mirror before the edit (the earliest value when edits fold; absent on a create). On conflict, merge field-by-field:
    - fields **not** in the patch → keep the server's value;
-   - fields **in** the patch → compare `patch.clientUpdatedAt` against the row's `updatedAt`; the newer wins.
-   - This is "field-level LWW" using the single row-level `updatedAt` as the recency proxy — two users editing *different* fields never clobber, and same-field races resolve by recency (see **DP-3** for the granularity tradeoff).
+   - fields **in** the patch whose stored value still equals their `base` (JSON-equal, `null` for a missing value) → nobody else changed them: apply, whatever the clocks say;
+   - fields **in** the patch whose stored value differs from their `base` → a real same-field race: compare `clientUpdatedAt`, clamped to the server's now, against the row's `updatedAt`; the newer wins.
+   - An entry **without** `base` (a client that predates it) keeps whole-patch LWW: all of its fields win or lose together on the clamped `clientUpdatedAt`.
+   - Rules 1–3 still apply on top: tombstone and delete win, and a completion (`done`/`status = "done"`) on either side wins.
+
+   The clamp only stops a fast device clock from claiming the future; a device clock that runs ahead of the server's still wins a same-field race it should lose. Disjoint-field edits no longer depend on any clock (see **DP-3** for the granularity tradeoff).
 
 When the server resolves a conflict, it writes the **merged** row with a bumped `version` (so the merge itself syncs to the other device), appends a feed entry, and returns the authoritative merged row in the push result so the client adopts it immediately.
 
@@ -264,6 +273,7 @@ export const SyncPushEntry = Schema.Struct({
   baseVersion: Schema.Int,             // version this client last saw (0 = insert)
   op: SyncOp,
   patch: Schema.Record({ key: Schema.String, value: Schema.Unknown }), // changed fields only
+  base: Schema.optional(Schema.Record({ key: Schema.String, value: Schema.Unknown })), // pre-edit values (§6.5)
   clientUpdatedAt: Schema.DateTimeUtcFromString
 })
 
@@ -330,7 +340,7 @@ Each is a crisp question with a recommendation. **These are the real decisions t
   *Recommendation:* **server-side, at push time, server is the single resolver.** The push response returns authoritative merged rows so the client adopts truth immediately and every device converges on the same bytes. Client-side resolution (pull a "both versions" conflict and let the client merge) spreads the rules across web clients and risks two clients merging differently. The client still does its own *optimistic* merge for outbox replay, but the server's merge is final.
 
 - **DP-3 — "Field-level LWW" granularity: partial `patch` vs whole-row write?**
-  *Recommendation:* **partial `patch` (only changed fields), LWW by `updatedAt` on the touched fields.** This is what makes two users editing *different* fields of one row (e.g. one renames a shared list item, the other toggles it) merge cleanly instead of clobbering. Whole-row LWW is simpler but loses that. Trade the cost: the patch must list its changed fields, and LWW recency uses the single row-level `updatedAt` as the proxy (no per-field timestamps).
+  *Recommendation:* **partial `patch` (only changed fields), LWW by `updatedAt` on the touched fields.** This is what makes two users editing *different* fields of one row (e.g. one renames a shared list item, the other toggles it) merge cleanly instead of clobbering. Whole-row LWW is simpler but loses that. Trade the cost: the patch must list its changed fields, and LWW recency uses the single row-level `updatedAt` as the proxy (no per-field timestamps). *Settled:* the entry's `base` (pre-edit values) makes this a three-way merge, so the LWW proxy only decides fields both sides changed (§6.5).
 
 - **DP-4 — Exactly-once apply: `applied_mutations` dedup table, `version` compare-and-set, or both?**
   *Recommendation:* **both.** `clientMutationId` + an `applied_mutations` table gives idempotent replay after a lost response (skip, return the stored result). The `version = baseVersion` compare-and-set on the upsert guards against the rare double-fire and doubles as conflict detection. Dedup-table-only is vulnerable to the upsert running twice in a race; CAS-only can't return "already applied" to a retried request.
@@ -348,7 +358,7 @@ Each is a crisp question with a recommendation. **These are the real decisions t
   *Recommendation:* **bounded.** Keep `change_feed` (and `applied_mutations`) for **90 days**, then purge; a client whose cursor predates the window gets `resetRequired: true` and re-bootstraps (safe — soft-deleted rows are still queryable until their 30-day trash purge, and truly-purged rows are gone by the settled purge semantics anyway). Unbounded feed growth is a slow D1 size/perf tax for a 2-user household. The 30-day tombstone purge stays as settled; only the *feed* retention window is new.
 
 - **DP-9 — Sync scope: household-scoped feed + per-client visibility filter vs per-user feed?**
-  *Recommendation:* **household-scoped `change_feed`, filtered per client** (`ownerId == me OR visibility == shared`). One feed per household, one `seq` namespace, and the pull filter is a single-table `WHERE`. The per-user-feed alternative (write each change to each member's feed) duplicates writes and complicates visibility flips. *Consequence to accept:* when a spouse flips a shared item to `private`, the *other* client must learn it can no longer see the row — which the denormalized `visibility` on the feed entry expresses as "remove from mirror". This is the one non-obvious case the filter must handle. Inherited children add a second case: `habitEntry` and `listItem` are filtered by the parent's **current** visibility too, and a parent flip emits removals for its existing children even though their own feed rows did not change (ADR-0011).
+  *Recommendation:* **household-scoped `change_feed`, filtered per client** (`ownerId == me OR visibility == shared`). One feed per household, one `seq` namespace, and the pull filter is a single-table `WHERE`. The per-user-feed alternative (write each change to each member's feed) duplicates writes and complicates visibility flips. *Consequence to accept:* when a spouse flips a shared item to `private`, the *other* client must learn it can no longer see the row — which the denormalized `visibility` on the feed entry expresses as "remove from mirror". This is the one non-obvious case the filter must handle. Inherited children add a second case: `habitEntry` and `listItem` are filtered by the parent's **current** visibility too, and a parent flip emits removals for its existing children even though their own feed rows did not change (ADR-0011). A removal is sent only to a member who could hold the row — their own, or shared after the write (`visibility`) or before it (`prev_visibility`, recorded at write time since migration 0017) — so a partner's row that was private from creation never reaches them, not even as an id; rows whose predecessor is unknown (pre-0017 or pruned) keep the always-remove behaviour.
 
 ---
 

@@ -4,10 +4,12 @@ import { Effect, Layer, Tracer } from 'effect'
 import {
   type CaptureDraft,
   type HouseholdId,
+  captureDedupeKey,
   ModelUnavailable,
   type UserId,
   isEventCaptureDraft,
   localDateIn,
+  uuidV7,
 } from '@tali/domain'
 import { reminderFireAt } from '@tali/domain/reminder-policy'
 import {
@@ -17,8 +19,10 @@ import {
   type CaptureViewer,
 } from '../src/capture-service.js'
 import {
+  CaptureConfig,
   Extractor,
   ExtractorReplay,
+  captureConfigOf,
   noteDraftFromText,
 } from '../src/capture-extractor.js'
 import { makeServiceHarness } from './harness.js'
@@ -95,10 +99,15 @@ const fiveDrafts: ReadonlyArray<CaptureDraft> = [
 const makeHarness = (
   extractor: Layer.Layer<Extractor>,
   tracer?: Tracer.Tracer,
+  config = captureConfigOf({}),
 ) => {
   const harness = makeServiceHarness(
     ({ d1 }) =>
-      CaptureServiceLive.pipe(Layer.provide(extractor), Layer.provide(d1)),
+      CaptureServiceLive.pipe(
+        Layer.provide(extractor),
+        Layer.provide(Layer.succeed(CaptureConfig, config)),
+        Layer.provide(d1),
+      ),
     CaptureService,
   )
 
@@ -216,6 +225,135 @@ describe('CaptureService.dissect', () => {
     )
     expect(limited._tag).toBe('CaptureRateLimited')
     expect(h.count('capture')).toBe(20)
+  })
+
+  it('caps Dissect runs across every user with the global daily budget', async () => {
+    const h = makeHarness(
+      Layer.succeed(Extractor, {
+        dissect: () => Effect.succeed([noteDraftFromText('یادداشت')]),
+      }),
+      undefined,
+      { ...captureConfigOf({}), dailyBudget: 3 },
+    )
+    // Fresh accounts each stay far below the per-user hourly cap.
+    const asUser = (index: number): CaptureViewer => ({
+      ...viewer,
+      userId: `user-${index}` as UserId,
+    })
+
+    for (let index = 0; index < 3; index += 1) {
+      const capture = await h.svc(svc =>
+        svc.dissect(asUser(index), { text: 'متن' }, NOW),
+      )
+      expect(capture.status).toBe('parsed')
+    }
+
+    const limited = await h.svc(svc =>
+      Effect.flip(svc.dissect(asUser(3), { text: 'متن' }, NOW)),
+    )
+    expect(limited._tag).toBe('CaptureRateLimited')
+    assert(limited._tag === 'CaptureRateLimited')
+    expect(limited.retryAfterSeconds).toBeGreaterThanOrEqual(1)
+    expect(limited.retryAfterSeconds).toBeLessThanOrEqual(24 * 60 * 60)
+    expect(h.count('capture')).toBe(3)
+  })
+
+  it('reads the global daily budget from CAPTURE_DAILY_BUDGET', () => {
+    expect(captureConfigOf({}).dailyBudget).toBe(500)
+    expect(captureConfigOf({ CAPTURE_DAILY_BUDGET: ' 40 ' }).dailyBudget).toBe(
+      40,
+    )
+    expect(captureConfigOf({ CAPTURE_DAILY_BUDGET: 'zero' }).dailyBudget).toBe(
+      500,
+    )
+  })
+
+  it('runs the model once for two identical submissions in flight together', async () => {
+    let modelRuns = 0
+    const h = makeHarness(
+      Layer.succeed(Extractor, {
+        dissect: input =>
+          Effect.gen(function* () {
+            modelRuns += 1
+            // Still running when the twin arrives: its row is `pending`.
+            yield* Effect.sleep('20 millis')
+            return [noteDraftFromText(input.text)]
+          }),
+      }),
+    )
+
+    const [first, second] = await h.svc(svc =>
+      Effect.all(
+        [
+          svc.dissect(viewer, { text: FIVE_TEXT }, NOW),
+          svc.dissect(viewer, { text: FIVE_TEXT }, NOW),
+        ],
+        { concurrency: 'unbounded' },
+      ),
+    )
+
+    expect(second.id).toBe(first.id)
+    expect(modelRuns).toBe(1)
+    expect(h.count('capture')).toBe(1)
+  })
+
+  it('returns the in-flight capture to an identical submission', async () => {
+    let modelRuns = 0
+    const h = makeHarness(
+      Layer.succeed(Extractor, {
+        dissect: input =>
+          Effect.gen(function* () {
+            modelRuns += 1
+            yield* Effect.sleep('50 millis')
+            return [noteDraftFromText(input.text)]
+          }),
+      }),
+    )
+
+    const [first, second] = await h.svc(svc =>
+      Effect.all(
+        [
+          svc.dissect(viewer, { text: FIVE_TEXT }, NOW),
+          // Arrives after the first row is written, while its model runs.
+          Effect.delay(
+            svc.dissect(viewer, { text: FIVE_TEXT }, NOW),
+            '10 millis',
+          ),
+        ],
+        { concurrency: 'unbounded' },
+      ),
+    )
+
+    expect(second.id).toBe(first.id)
+    expect(modelRuns).toBe(1)
+    expect(h.count('capture')).toBe(1)
+    // The twin spent no rate-limit slot either.
+    expect(
+      (
+        h.db
+          .prepare('SELECT count FROM capture_attempts WHERE key = ?')
+          .get(USER_A) as { readonly count: number }
+      ).count,
+    ).toBe(1)
+  })
+
+  it('still runs again after an identical failed submission', async () => {
+    const h = makeHarness(replayLayer(FIVE_TEXT, fiveDrafts))
+    // A failed twin from the same instant does not dedupe a retry.
+    h.db
+      .prepare(
+        `INSERT INTO capture (id, owner_id, text, status, dedupe_key, created_at)
+         VALUES ('failed-twin', ?, ?, 'failed', ?, ?)`,
+      )
+      .run(USER_A, FIVE_TEXT, captureDedupeKey(FIVE_TEXT), NOW)
+
+    const capture = await h.svc(svc =>
+      svc.dissect(viewer, { text: FIVE_TEXT }, NOW),
+    )
+
+    expect(capture.id).not.toBe('failed-twin')
+    expect(capture.status).toBe('parsed')
+    expect(h.count('capture')).toBe(2)
   })
 })
 
@@ -477,6 +615,33 @@ describe('CaptureService.list', () => {
     const rows = await h.svc(svc => svc.list(viewer, {}))
     expect(rows).toHaveLength(1)
     expect(rows[0]?.ownerId).toBe(USER_A)
+  })
+  it('reports a run that never settled (the isolate died mid-call) as failed', async () => {
+    const h = makeHarness(replayLayer(FIVE_TEXT, fiveDrafts))
+    const insertPending = (text: string, ageMs: number) =>
+      h.db
+        .prepare(
+          `INSERT INTO capture (id, owner_id, text, status, drafts, created_ids,
+             dedupe_key, created_at)
+           VALUES (?, ?, ?, 'pending', '[]', '[]', ?, ?)`,
+        )
+        .run(
+          uuidV7(),
+          USER_A,
+          text,
+          text,
+          new Date(Date.now() - ageMs).toISOString(),
+        )
+    // Past the 60-second model budget plus margin: no run can still settle it.
+    insertPending('stuck', 5 * 60_000)
+    // Inside the budget: a live run may still settle it.
+    insertPending('live', 10_000)
+
+    const rows = await h.svc(svc => svc.list(viewer, {}))
+    const byId = new Map(rows.map(row => [row.text, row]))
+    expect(byId.get('stuck')).toMatchObject({ status: 'failed' })
+    expect(byId.get('stuck')?.error).not.toBeNull()
+    expect(byId.get('live')).toMatchObject({ status: 'pending', error: null })
   })
 })
 

@@ -8,6 +8,7 @@ import {
   NonEmptyString,
   TagIds,
   TimestampUtc,
+  type ValidationIssue,
 } from './common.js'
 
 /**
@@ -47,3 +48,15 @@ export const ListItemCreate = Schema.Struct({
   tagIds: Schema.optional(TagIds),
 })
 export type ListItemCreate = Schema.Schema.Type<typeof ListItemCreate>
+
+/**
+ * The list-item invariant every write path enforces (RPC service and sync
+ * push): an item needs a non-blank name. `listId` is deliberately not
+ * required — pre-#39 orphan rows have none and must stay editable.
+ */
+export const validateListItem = (
+  item: Pick<ListItem, 'name'>,
+): ValidationIssue | undefined =>
+  item.name.trim() === ''
+    ? { field: 'name', message: 'an item needs a name' }
+    : undefined

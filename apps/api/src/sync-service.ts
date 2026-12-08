@@ -15,11 +15,12 @@ import {
   resolveInheritedVisibility,
   type SyncBootstrapResponse,
   type SyncEntityRow,
-  type SyncEntityType,
+  SyncEntityType,
   type SyncPullResponse,
   SyncPushEntry,
   type SyncPushResponse,
   type SyncPushResult,
+  type ValidationIssue,
   type Visibility,
   visibilityPolicyOf,
 } from '@tali/domain'
@@ -28,6 +29,7 @@ import {
   SyncRepo,
   SyncRepoLive,
   type AppliedMutation,
+  type BootstrapKey,
   type EntityRef,
   type FeedRow,
   type ResolvedSyncEntityDefinition,
@@ -55,6 +57,32 @@ export const FEED_RETENTION_MS = 90 * 24 * 60 * 60 * 1000
 const DEFAULT_PULL_LIMIT = 500
 const MAX_PULL_LIMIT = 1000
 const MAX_PUSH_ENTRIES = 200
+
+/**
+ * The bootstrap keyset token: the last page row's `(updatedAt, entityType,
+ * entityId)` as a JSON tuple. Clients treat it as opaque.
+ */
+const BootstrapPageToken = Schema.fromJsonString(
+  Schema.Tuple([Schema.String, SyncEntityType, Schema.String]),
+)
+const decodePageToken = Schema.decodeUnknownOption(BootstrapPageToken)
+const encodePageToken = Schema.encodeSync(BootstrapPageToken)
+
+/** A bootstrap `pageToken` as a keyset position, or `undefined` if malformed. */
+export const decodeBootstrapPageToken = (
+  token: string,
+): BootstrapKey | undefined =>
+  Option.match(decodePageToken(token), {
+    onNone: () => undefined,
+    onSome: ([updatedAt, entityType, entityId]) => ({
+      updatedAt,
+      entityType,
+      entityId,
+    }),
+  })
+
+const bootstrapPageToken = (key: BootstrapKey): string =>
+  encodePageToken([key.updatedAt, key.entityType, key.entityId])
 
 /**
  * Hard ceiling on the D1 batches one push may issue, including its first
@@ -132,7 +160,8 @@ type Plan =
       readonly kind: 'nowrite'
       readonly entry: PushEntry
       readonly tag: 'conflict' | 'tombstone'
-      readonly state: SyncEntityState
+      /** Absent when the row was hard-purged: there is nothing left to return. */
+      readonly state: SyncEntityState | undefined
     }
   | {
       readonly kind: 'write'
@@ -353,6 +382,50 @@ const sameData = (
 ): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 /**
+ * Whether `data` breaks the aggregate's domain invariant in a way the push
+ * must reject: not when `previous` (the stored row) already broke it in the
+ * same field with the same value — a legacy row stays editable.
+ */
+const violatesInvariant = (
+  definition: ResolvedSyncEntityDefinition,
+  data: Record<string, unknown>,
+  previous: Record<string, unknown> | undefined,
+): boolean => {
+  const issue = definition.invariant?.(data)
+  if (issue === undefined) return false
+  if (previous === undefined) return true
+  let stored: ValidationIssue | undefined
+  try {
+    stored = definition.invariant?.(previous)
+  } catch {
+    // An unreadable stored row grandfathers nothing.
+    stored = undefined
+  }
+  return !(
+    stored?.field === issue.field &&
+    sameValue(previous[issue.field], data[issue.field])
+  )
+}
+
+/**
+ * One field's value against the client's base. A missing value is `null` on
+ * both sides (the client records a field its mirror lacked as `null`), and
+ * object keys are compared in sorted order, so a reordered timing or
+ * frequency object still counts as unchanged.
+ */
+const sameValue = (a: unknown, b: unknown): boolean =>
+  canonicalJson(a) === canonicalJson(b)
+
+const canonicalJson = (value: unknown): string =>
+  JSON.stringify(value ?? null, (_key, inner: unknown) =>
+    inner !== null && typeof inner === 'object' && !Array.isArray(inner)
+      ? Object.fromEntries(
+          Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : 1)),
+        )
+      : inner,
+  )
+
+/**
  * Allowlist the patch against the registry's writable fields, dropping unknown
  * keys and values that fail a field guard. Client field names are never
  * interpolated into SQL — the registry maps them to trusted columns.
@@ -418,6 +491,11 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
       readonly userId: string
       readonly householdId: string
       readonly entries: ReadonlyArray<PushEntry>
+      /**
+       * The pusher's preference zone (profile fallback), the default the RPC
+       * path gives a created item that names none. `UTC` when omitted.
+       */
+      readonly timeZone?: string
     }): Effect.Effect<SyncPushResponse, SyncServiceError> =>
       Effect.gen(function* () {
         if (input.entries.length > MAX_PUSH_ENTRIES) {
@@ -533,12 +611,18 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
           plans.push({ kind: 'rejected', entry, code, message })
         }
 
-        /** Strict decode boundary for client-authored data. */
+        /**
+         * Strict decode boundary for client-authored data, then the
+         * aggregate's domain invariant. A violation the stored row already had
+         * — same field, value unchanged — is tolerated, so a row written before
+         * the rule existed stays editable; a write cannot introduce one.
+         */
         const validate = (
           definition: ResolvedSyncEntityDefinition,
           data: Record<string, unknown>,
           meta: SyncEntityMeta,
           entry: PushEntry,
+          previous?: Record<string, unknown>,
         ): Effect.Effect<Record<string, unknown>, SyncInvalidPatch> =>
           Effect.flatMap(
             Effect.sync(() => {
@@ -553,7 +637,14 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
             }),
             result =>
               result.ok
-                ? Effect.succeed(result.data)
+                ? violatesInvariant(definition, result.data, previous)
+                  ? Effect.fail(
+                      new SyncInvalidPatch({
+                        entityType: entry.entityType,
+                        entityId: entry.entityId,
+                      }),
+                    )
+                  : Effect.succeed(result.data)
                 : Schema.isSchemaError(result.error)
                   ? Effect.fail(
                       new SyncInvalidPatch({
@@ -573,8 +664,9 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
           data: Record<string, unknown>,
           meta: SyncEntityMeta,
           entry: PushEntry,
+          previous: Record<string, unknown>,
         ) =>
-          validate(definition, data, meta, entry).pipe(
+          validate(definition, data, meta, entry, previous).pipe(
             Effect.asSome,
             Effect.catchTag('SyncInvalidPatch', () => Effect.succeedNone),
           )
@@ -684,6 +776,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
               householdId: input.householdId,
               now,
               clientUpdatedAt: asIso(entry.clientUpdatedAt),
+              timeZone: input.timeZone ?? 'UTC',
             })
             return yield* validate(
               definition,
@@ -719,6 +812,21 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
             current.visibility === 'private'
           ) {
             return yield* new SyncEntityForbidden({ entityId: entry.entityId })
+          }
+
+          // A missing row that the client knew at a server version was
+          // hard-purged from the trash (#85). It must stay gone: answer the
+          // tombstone a deleted row gets instead of inserting it again. The
+          // pull that runs before every push already removed it from the
+          // client's mirror.
+          if (current === undefined && entry.baseVersion > 0) {
+            plans.push({
+              kind: 'nowrite',
+              entry,
+              tag: 'tombstone',
+              state: undefined,
+            })
+            continue
           }
 
           const patch = sanitizePatch(definition, entry.patch, {
@@ -932,6 +1040,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
                 householdId: input.householdId,
                 now,
                 clientUpdatedAt: asIso(entry.clientUpdatedAt),
+                timeZone: input.timeZone ?? 'UTC',
               })
               const visibility = resolvedVisibility(
                 entry.entityType,
@@ -1040,6 +1149,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
               merged,
               { version: current.version + 1, updatedAt: now, deletedAt: null },
               entry,
+              current.data,
             )
             if (Option.isNone(validated)) {
               reject(
@@ -1075,17 +1185,33 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
             continue
           }
 
-          // 3. Conflict: field-level LWW on the fields in the patch, with
-          // checklist done-wins / task completion as the settled exception
-          // (§6.3/§6.5).
+          // 3. Conflict: a three-way field merge. A patched field whose stored
+          // value still equals the client's base applies; a field both sides
+          // changed goes to the newer edit, with the client clock clamped to
+          // ours (no edit is dated after it arrived). Checklist done-wins
+          // / task completion stay the settled exception (§6.3/§6.5).
+          const base = entry.base
+          const uncontested =
+            base === undefined
+              ? undefined
+              : new Set(
+                  Object.keys(updatePatch).filter(
+                    field =>
+                      Object.hasOwn(base, field) &&
+                      sameValue(base[field], current.data[field]),
+                  ),
+                )
           const incomingNewer =
-            Date.parse(asIso(entry.clientUpdatedAt)) >
-            Date.parse(current.updatedAt)
+            Math.min(
+              Date.parse(asIso(entry.clientUpdatedAt)),
+              Date.parse(now),
+            ) > Date.parse(current.updatedAt)
           const merged = definition.merge({
             current: current.data,
             patch: updatePatch,
             incomingNewer,
             conflict: true,
+            ...(uncontested === undefined ? {} : { uncontested }),
             now,
           })
           const validated = yield* validateEntry(
@@ -1093,6 +1219,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
             merged,
             { version: current.version + 1, updatedAt: now, deletedAt: null },
             entry,
+            current.data,
           )
           if (Option.isNone(validated)) {
             reject(
@@ -1315,7 +1442,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
             clientMutationId: plan.entry.clientMutationId,
             entityType: plan.entry.entityType,
             entityId: plan.entry.entityId,
-            version: state?.version ?? plan.state.version,
+            version: state?.version ?? plan.entry.baseVersion,
             seq: mutation?.seq ?? 0,
             ...item,
           }
@@ -1334,6 +1461,8 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
       readonly householdId: string
       readonly cursor: number
       readonly limit?: number
+      /** The epoch the client's cursor belongs to; absent from older clients. */
+      readonly epoch?: string | undefined
     }): Effect.Effect<SyncPullResponse> =>
       Effect.gen(function* () {
         const limit = Math.min(
@@ -1348,14 +1477,30 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
         // The feed can't serve entries between the cursor and the oldest
         // retained seq. Cursor 0 on an aged feed is stale too: fresh mirrors
         // re-bootstrap rather than silently missing live rows (§3.2/DP-8).
-        // An empty feed with a non-zero cursor is the same situation: the trash
-        // purge can remove the last row's feed entry at ~30 days, and a client
-        // that still holds that row must be told to re-bootstrap rather than
-        // keep a purged mirror forever.
-        const min = yield* repo.minSeq
+        //
+        // A cursor *ahead* of the newest feed row (an empty feed included)
+        // belongs to another database history: a wiped or restored database
+        // whose feed restarted below it. A trash purge never empties the feed
+        // (each purged row leaves one removal row for this pull), and AUTOINCREMENT
+        // never reuses a seq, so on a live database this cannot happen.
+        //
+        // Once new writes push the restored feed past an old cursor, only the
+        // epoch can tell the histories apart: a client that sent the epoch it
+        // bootstrapped from and finds a different one must re-bootstrap. A
+        // client that predates the epoch sends none and gets the first two
+        // checks only.
+        const position = yield* repo.feedPosition
+        const min = position.minSeq
+        const epochChanged =
+          input.epoch !== undefined &&
+          position.epoch !== undefined &&
+          input.epoch !== position.epoch
         const resetRequired =
-          (Option.isSome(min) && input.cursor < min.value - 1) ||
-          (Option.isNone(min) && input.cursor > 0)
+          epochChanged ||
+          input.cursor > position.maxSeq ||
+          (Option.isSome(min) && input.cursor < min.value - 1)
+        const epoch =
+          position.epoch === undefined ? {} : { epoch: position.epoch }
         if (resetRequired) {
           return {
             entries: [],
@@ -1364,6 +1509,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
             nextCursor: input.cursor,
             hasMore: false,
             resetRequired: true,
+            ...epoch,
           }
         }
 
@@ -1444,12 +1590,24 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
                 : parentAllowsChild(parent, input)
           const visible = ownVisible && inheritedVisible
 
+          // A removal is owed only to a member who could hold the row: their
+          // own, or shared after this write or before it. A partner's row
+          // that was private all along never reaches them, not even as an id
+          // (ADR-0011). `unknown` (pre-0017 rows, or a pruned predecessor)
+          // keeps the old always-remove behaviour.
+          const mayHold =
+            row.ownerId === input.userId ||
+            row.prevVisibility === 'unknown' ||
+            row.prevVisibility === 'shared' ||
+            feedVisibility(row.entityType, row.visibility) === 'shared'
+
           // A list/habit that becomes invisible (private to the other member,
           // or hard-purged) must remove its children from the partner's mirror
           // even when those children have no new feed rows of their own.
           if (
             (row.entityType === 'list' || row.entityType === 'habit') &&
-            (state === undefined || !ownVisible)
+            (state === undefined || !ownVisible) &&
+            mayHold
           ) {
             parentsToCascade.push({
               entityType: row.entityType,
@@ -1481,7 +1639,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
 
           // DP-9: a spouse's visibility flip must reach this mirror as a
           // removal. It is not a delete and queues no mutation.
-          addRemoved(row)
+          if (mayHold) addRemoved(row)
         }
 
         if (parentsToCascade.length > 0) {
@@ -1496,13 +1654,17 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
           nextCursor,
           hasMore,
           resetRequired: false,
+          ...epoch,
         }
       }).pipe(Effect.orDie)
 
     const bootstrap = (input: {
       readonly userId: string
       readonly householdId: string
+      /** Legacy paging for clients that predate `pageToken`. */
       readonly offset?: number
+      /** The previous page's `nextPageToken`; wins over `offset`. */
+      readonly pageToken?: string | undefined
       readonly limit?: number
     }): Effect.Effect<SyncBootstrapResponse> =>
       Effect.gen(function* () {
@@ -1511,14 +1673,25 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
           MAX_PULL_LIMIT,
         )
         const offset = Math.max(input.offset ?? 0, 0)
+        const after =
+          input.pageToken === undefined
+            ? undefined
+            : decodeBootstrapPageToken(input.pageToken)
+        if (input.pageToken !== undefined && after === undefined) {
+          // The route refuses a malformed token with a 400 before this runs.
+          return yield* Effect.die(new Error('invalid bootstrap page token'))
+        }
         // Read the high-water cursor *before* the visible rows. A write that
         // lands during paging then has a `seq` above the cursor and is delivered
         // by the next incremental pull; reading it afterwards could skip a row
-        // that the page did not include.
-        const cursor = yield* repo.maxSeq
+        // that the page did not include. The client keeps the first page's
+        // cursor, i.e. the position before any row was read.
+        const position = yield* repo.feedPosition
+        const cursor = position.maxSeq
         const refs = yield* repo.bootstrapPage({
           householdId: input.householdId,
           userId: input.userId,
+          after,
           offset,
           limit,
         })
@@ -1551,9 +1724,20 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
           return parentAllowsChild(parent, input)
         })
 
-        // `nextOffset` advances over the refs consumed, not the visible rows,
-        // so a filtered page can never make the client re-read or skip a ref.
-        return { items, nextOffset: offset + page.length, hasMore, cursor }
+        // `nextOffset` / `nextPageToken` advance over the refs consumed, not
+        // the visible rows, so a filtered page can never make the client
+        // re-read or skip a ref.
+        const last = page.at(-1)
+        return {
+          items,
+          nextOffset: offset + page.length,
+          hasMore,
+          cursor,
+          ...(hasMore && last !== undefined
+            ? { nextPageToken: bootstrapPageToken(last) }
+            : {}),
+          ...(position.epoch === undefined ? {} : { epoch: position.epoch }),
+        }
       }).pipe(Effect.orDie)
 
     return { pull, bootstrap, push }

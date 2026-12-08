@@ -6,11 +6,15 @@ import {
   commonItemFields,
   EventExceptionId,
   EventId,
+  isInstant,
+  isRealLocalDate,
   LocalDate,
   NonEmptyString,
+  normalizeInstant,
   OccasionId,
   TimeZone,
   TimestampUtc,
+  type ValidationIssue,
 } from './common.js'
 
 /**
@@ -172,3 +176,68 @@ export class Event extends Model.Class<Event>('Event')({
   /** The annual date this event comes from — reserved for #59. */
   occasionId: Schema.NullOr(OccasionId),
 }) {}
+
+// ── Write invariants (shared by the RPC service and the sync push) ────────
+
+/**
+ * A timing the write paths accept: a timed event needs two real instants and
+ * must not end before it starts; an all-day event needs a real local date.
+ * Instants are checked in their stored (normalized) form.
+ */
+export const validateEventTiming = (
+  timing: EventTiming,
+): ValidationIssue | undefined => {
+  if (timing._tag === 'allDay')
+    return isRealLocalDate(timing.date)
+      ? undefined
+      : {
+          field: 'timing',
+          message: 'an all-day event needs a real calendar date',
+        }
+  if (!isInstant(timing.start) || !isInstant(timing.end))
+    return { field: 'timing', message: 'a timed event needs ISO-8601 instants' }
+  return Date.parse(timing.end) < Date.parse(timing.start)
+    ? { field: 'timing', message: 'an event cannot end before it starts' }
+    : undefined
+}
+
+/**
+ * An exception list the write paths accept: every occurrence key is a real
+ * local date and unique inside the event — two exceptions for one occurrence
+ * would make the expansion ambiguous.
+ */
+export const validateEventExceptions = (
+  exceptions: ReadonlyArray<EventException>,
+): ValidationIssue | undefined => {
+  const seen = new Set<string>()
+  for (const exception of exceptions) {
+    if (!isRealLocalDate(exception.instanceId))
+      return {
+        field: 'exceptions',
+        message: 'an exception must point at a real occurrence date',
+      }
+    if (seen.has(exception.instanceId))
+      return {
+        field: 'exceptions',
+        message: 'two exceptions cannot target the same occurrence',
+      }
+    seen.add(exception.instanceId)
+  }
+  return undefined
+}
+
+/** The first event invariant violation, or `undefined`. */
+export const validateEvent = (
+  event: Pick<Event, 'timing' | 'exceptions'>,
+): ValidationIssue | undefined =>
+  validateEventTiming(event.timing) ?? validateEventExceptions(event.exceptions)
+
+/** `timing` with its instants in stored (canonical UTC) form. */
+export const normalizeEventTiming = (timing: EventTiming): EventTiming =>
+  timing._tag === 'timed'
+    ? {
+        _tag: 'timed',
+        start: normalizeInstant(timing.start),
+        end: normalizeInstant(timing.end),
+      }
+    : timing

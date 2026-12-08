@@ -29,8 +29,15 @@ import {
   sameHabitFrequency,
   timedEventTiming,
   defaultVisibilityFor,
+  exceptionsAfterSeriesEdit,
+  normalizeEventTiming,
+  normalizeInstant,
   resolveCreateVisibility,
   successorTask,
+  validateEvent,
+  validateListItem,
+  validateTask,
+  type ValidationIssue,
   Tag,
   Task,
   type SyncEntityType,
@@ -118,6 +125,8 @@ export interface SyncCreateContext {
   readonly householdId: string
   readonly now: string
   readonly clientUpdatedAt: string
+  /** The pusher's preference zone: the default for a created row naming none. */
+  readonly timeZone: string
 }
 
 export interface SyncMergeInput {
@@ -127,6 +136,12 @@ export interface SyncMergeInput {
   readonly incomingNewer: boolean
   /** True when the push's `baseVersion` was behind the stored row. */
   readonly conflict: boolean
+  /**
+   * Patched fields whose stored value still equals the client's `base`: no
+   * other writer changed them, so a conflict applies them whatever the clocks
+   * say. Absent for an entry without a base (whole-patch LWW).
+   */
+  readonly uncontested?: ReadonlySet<string>
   /** The server's commit instant. */
   readonly now: string
 }
@@ -137,6 +152,7 @@ export interface SyncMergeDefaults {
   readonly patch: Record<string, unknown>
   readonly incomingNewer: boolean
   readonly conflict: boolean
+  readonly uncontested?: ReadonlySet<string>
 }
 
 export type SyncFieldGuard = (value: unknown) => boolean
@@ -192,6 +208,16 @@ export interface SyncEntityDefinition {
     data: Record<string, unknown>,
     meta: SyncEntityMeta,
   ) => Record<string, unknown>
+  /**
+   * The aggregate's domain invariants (`validateTask`, …) — the same function
+   * its RPC service calls. The push runs it on every upsert's validated data
+   * and rejects a violation as `InvalidPatch`; deletes never run it. It is not
+   * part of `validate`, which also re-checks service writes and must keep
+   * accepting a row stored before the rule existed.
+   */
+  readonly invariant?: (
+    data: Record<string, unknown>,
+  ) => ValidationIssue | undefined
   /**
    * Merge a patch into the stored data (§6 LWW + completion). Optional: the
    * registry defaults to the shared `mergeFields` LWW, which already honours
@@ -256,9 +282,9 @@ export interface SyncIndexInput {
   /** The row after this write, already merged and validated. */
   readonly state: SyncEntityState
   /** The row before this write; absent when the entry inserted the row. */
-  readonly previous?: SyncEntityState
+  readonly previous?: SyncEntityState | undefined
   /** The sanitized client patch, when the caller has one. */
-  readonly patch?: Record<string, unknown>
+  readonly patch?: Record<string, unknown> | undefined
 }
 
 /** A parent reference resolved by the sync engine (see `parent` above). */
@@ -474,9 +500,13 @@ const mergeFields = (
 ): Record<string, unknown> => {
   const next: Record<string, unknown> = { ...input.current }
   // A fast-path patch is authoritative (the client wrote against the version we
-  // hold). On a conflict only a newer `clientUpdatedAt` wins the fields it
-  // touched; untouched fields keep the server value.
+  // hold). On a conflict a field nobody else changed since the client's base
+  // applies; a field both sides changed goes to the newer edit (LWW).
+  // Untouched fields keep the server value.
   if (!input.conflict || input.incomingNewer) Object.assign(next, input.patch)
+  else
+    for (const field of input.uncontested ?? [])
+      if (field in input.patch) next[field] = input.patch[field]
   if (input.conflict && definition.completion !== undefined) {
     const { field, value } = definition.completion
     if (input.current[field] === value || input.patch[field] === value)
@@ -564,6 +594,10 @@ const withSchema = <A>(
   }
 }
 
+/** The stored (canonical UTC) form of an instant field, when it is one. */
+const normalizeInstantText = (value: unknown): unknown =>
+  typeof value === 'string' ? normalizeInstant(value) : value
+
 // ── Purge hooks (ticket #85) ─────────────────────────────────────────────
 
 /**
@@ -623,31 +657,36 @@ const purgeTagReferences =
       { table: 'notes', entityType: 'note' },
       { table: 'list_items', entityType: 'listItem' },
     ]
+    // The ids are bound once as a JSON array: they appear three times in the
+    // UPDATE, and a 40-id chunk as `sql.in` lists would bind 121 parameters,
+    // over D1's 100-per-query limit.
+    const purgedIds = sql`SELECT purged.value FROM json_each(${JSON.stringify(input.ids)}) AS purged`
     return tables.flatMap(({ table, entityType }) => {
       const tableRef = sql.literal(table)
       const hasTag = sql`EXISTS (
-        SELECT 1 FROM json_each(${tableRef}.tag_ids)
-        WHERE ${sql.in('value', input.ids)}
+        SELECT 1 FROM json_each(${tableRef}.tag_ids) AS tag
+        WHERE tag.value IN (${purgedIds})
       )`
       const tagNotLive = sql`NOT EXISTS (
         SELECT 1 FROM tags
-        WHERE ${sql.in('id', input.ids)} AND deleted_at IS NULL
+        WHERE id IN (${purgedIds}) AND deleted_at IS NULL
       )`
       return [
         sql`
           INSERT INTO change_feed
-            (household_id, entity_type, entity_id, op, version, updated_at, owner_id, visibility)
+            (household_id, entity_type, entity_id, op, version, updated_at, owner_id, visibility,
+             prev_visibility)
           SELECT household_id, ${entityType}, id, 'upsert', version + 1, ${input.now},
-                 owner_id, visibility
+                 owner_id, visibility, visibility
           FROM ${tableRef}
           WHERE deleted_at IS NULL AND ${hasTag} AND ${tagNotLive}
         `,
         sql`
           UPDATE ${tableRef}
           SET tag_ids = COALESCE((
-                SELECT json_group_array(value)
-                FROM json_each(${tableRef}.tag_ids)
-                WHERE NOT (${sql.in('value', input.ids)})
+                SELECT json_group_array(tag.value)
+                FROM json_each(${tableRef}.tag_ids) AS tag
+                WHERE tag.value NOT IN (${purgedIds})
               ), '[]'),
               version = version + 1,
               updated_at = ${input.now}
@@ -674,9 +713,10 @@ const purgeProjectReferences =
     return [
       sql`
         INSERT INTO change_feed
-          (household_id, entity_type, entity_id, op, version, updated_at, owner_id, visibility)
+          (household_id, entity_type, entity_id, op, version, updated_at, owner_id, visibility,
+             prev_visibility)
         SELECT household_id, 'task', id, 'upsert', version + 1, ${input.now},
-               owner_id, visibility
+               owner_id, visibility, visibility
         FROM tasks
         WHERE deleted_at IS NULL AND ${sql.in('project_id', input.ids)} AND ${projectNotLive}
       `,
@@ -789,6 +829,7 @@ const taskDefinition = (sql: SqlClient.SqlClient): SyncEntityDefinition => ({
   select: selectList(TASK_TABLE, { syncManaged: true }),
   writable: TASK_WRITABLE,
   completion: TASK_COMPLETION,
+  invariant: data => validateTask(data as never),
   purge: purgeItemTagJoins(sql, 'task', 'tasks'),
   ...taskCodec,
   defaults: (patch, context) => ({
@@ -798,9 +839,11 @@ const taskDefinition = (sql: SqlClient.SqlClient): SyncEntityDefinition => ({
     description: asText(patch.description),
     status: encodeText(patch.status) || 'todo',
     priority: encodeText(patch.priority) || 'medium',
-    dueAt: asText(patch.dueAt),
+    dueAt: normalizeInstantText(asText(patch.dueAt)),
     dueDate: asText(patch.dueDate),
-    timeZone: encodeText(patch.timeZone) || 'UTC',
+    // Same default as the RPC create: the owner's preference zone, so a
+    // dated task without a zone is not silently bucketed in UTC.
+    timeZone: encodeText(patch.timeZone) || context.timeZone,
     projectId: asText(patch.projectId),
     tagIds: Array.isArray(patch.tagIds) ? patch.tagIds : [],
     color: asText(patch.color),
@@ -821,6 +864,7 @@ const taskDefinition = (sql: SqlClient.SqlClient): SyncEntityDefinition => ({
   }),
   merge: input => {
     const next = mergeFields({ completion: TASK_COMPLETION }, input)
+    next.dueAt = normalizeInstantText(next.dueAt)
     // Recurrence rule and mode are one unit: a rule without a mode defaults to
     // the fixed schedule, and clearing the rule clears the mode. This keeps a
     // partial client patch from leaving a half-configured series.
@@ -1121,7 +1165,8 @@ const listItemDefinition = (sql: SqlClient.SqlClient): SyncEntityDefinition => {
   // rows the engine must still accept do not satisfy the #33 model — a
   // delete-only tombstone has no `name`, and a pre-#39 orphan row has no
   // `listId` (the parent link below stays optional for both). The value
-  // guards live in the writable map and `defaults` instead.
+  // guards live in the writable map and `defaults` instead; the domain
+  // invariant (a non-blank name) is the `invariant` hook below.
   const validateIdentity = (
     data: Record<string, unknown>,
   ): Record<string, unknown> => data
@@ -1174,6 +1219,7 @@ const listItemDefinition = (sql: SqlClient.SqlClient): SyncEntityDefinition => {
     },
     hydrate: row => listItemNormalize(row),
     validate: validateIdentity,
+    invariant: data => validateListItem({ name: encodeText(data.name) }),
     merge: input => {
       const next = mergeFields({ completion: LIST_ITEM_COMPLETION }, input)
       // The completion audit column follows the done flag. On a ticked-wins
@@ -1334,18 +1380,21 @@ const eventTimingOfRow = (row: SyncRawRow): EventTiming => {
 /**
  * The timing of a client-authored patch.
  *
- * A patch that carries a well-formed timing keeps it; anything else falls
- * back to an all-day event on the client's own date. The fallback matters for
- * a **delete-only** push: the tombstone row is inserted without validation,
- * so it still has to be a structurally valid event.
+ * A patch that carries a timing keeps it (instants normalized). A patch
+ * without one falls back to an all-day event on the client's own date: a
+ * **delete-only** push inserts its tombstone row without validation, so it
+ * still has to be a structurally valid event. A *malformed* timing never gets
+ * here on an upsert — `timing` is a strict field, so the push rejects it
+ * instead of silently turning the event into an all-day one.
  */
 const eventTimingOfPatch = (
   value: unknown,
   fallbackDate: string,
 ): EventTiming =>
-  Option.getOrElse(asEventTiming(value), () =>
-    allDayEventTiming(LocalDate.make(fallbackDate.slice(0, 10))),
-  )
+  Option.match(asEventTiming(value), {
+    onNone: () => allDayEventTiming(LocalDate.make(fallbackDate.slice(0, 10))),
+    onSome: normalizeEventTiming,
+  })
 
 const eventCodec = withSchema<Event>(Event, row => ({
   id: String(row.id),
@@ -1375,9 +1424,10 @@ const EVENT_WRITABLE: ReadonlyMap<string, SyncFieldGuard> = new Map([
   ['color', isNullableString],
   ['people', isStringArray],
   // The timing is one unit: a patch replaces the whole union, so a row can
-  // never end up with an instant *and* an all-day date. The shape itself is
-  // validated by the Event schema below.
-  ['timing', isJson],
+  // never end up with an instant *and* an all-day date. The guard checks the
+  // union's shape (the field is strict: a malformed timing rejects the entry);
+  // `validateEvent` checks the instants and the date.
+  ['timing', Schema.is(EventTiming)],
   ['timeZone', isString],
   // The rule object is validated structurally by the Event schema below; the
   // guard only rejects non-JSON scalars.
@@ -1400,7 +1450,9 @@ const eventDefinition = (sql: SqlClient.SqlClient): SyncEntityDefinition => ({
   table: EVENT_TABLE.table,
   select: selectList(EVENT_TABLE, { syncManaged: true }),
   writable: EVENT_WRITABLE,
+  strict: ['timing'],
   ...eventCodec,
+  invariant: data => validateEvent(data as never),
   defaults: (patch, context) => ({
     id: context.entityId,
     type: 'event',
@@ -1433,7 +1485,23 @@ const eventDefinition = (sql: SqlClient.SqlClient): SyncEntityDefinition => ({
    * value. An event-specific merge that re-applied the patch's timing or rule
    * would let a stale offline device move an event to another day, which is
    * exactly the data loss the LWW rule exists to prevent.
+   *
+   * On top of it: instants are stored canonical, and when the merged row's
+   * occurrence keys moved (anchor date, zone or rule grid — ADR-0004) the
+   * exceptions are cleared unless the patch set them itself, the same rule as
+   * `UpdateEvent` and the web's local write.
    */
+  merge: input => {
+    const next = mergeFields({}, input)
+    if (Schema.is(EventTiming)(next.timing))
+      next.timing = normalizeEventTiming(next.timing)
+    if (!('exceptions' in input.patch))
+      next.exceptions = exceptionsAfterSeriesEdit(
+        input.current as never,
+        next as never,
+      )
+    return next
+  },
   insert: state =>
     insertStatement(sql, EVENT_TABLE, {
       values: syncValues(state),
@@ -1723,16 +1791,6 @@ const reminderRepeatOfPatch = (value: unknown): unknown => {
   return Predicate.isObject(parsed) && Predicate.hasProperty(parsed, '_tag')
     ? parsed
     : onceReminderRepeat()
-}
-
-/**
- * The sweep compares `fire_at` as TEXT, so a synced instant has to be
- * canonical UTC — the same normalisation the service applies on its write path.
- */
-const normalizeInstantText = (value: unknown): unknown => {
-  if (typeof value !== 'string') return value
-  const parsed = Date.parse(value)
-  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : value
 }
 
 const reminderCodec = withSchema<Reminder>(Reminder, row => ({

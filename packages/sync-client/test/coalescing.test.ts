@@ -138,7 +138,7 @@ describe('local store write rules', () => {
 
   it('anchors a new outbox entry at the last server version', () => {
     const entry = newOutboxEntry(
-      mirror({ version: 7 }),
+      mirror({ version: 7, data: { checked: false } }),
       write({ patch: { checked: true } }),
       'mutation-9',
       '2026-10-20T09:00:01.000Z',
@@ -150,8 +150,24 @@ describe('local store write rules', () => {
       baseVersion: 7,
       op: 'upsert',
       patch: { checked: true },
+      base: { checked: false },
       clientUpdatedAt: '2026-10-20T09:00:01.000Z',
       sent: false,
     })
+  })
+
+  it('sends no base for a create', () => {
+    const entry = newOutboxEntry(undefined, write(), 'mutation-1', 'now')
+    expect(entry.base).toBeUndefined()
+  })
+
+  it('folds bases: the earliest per field, the mirror for a new field', () => {
+    const folded = coalesceOutboxEntry(
+      outbox({ patch: { title: 'دوم' }, base: { title: 'اول' } }),
+      write({ patch: { title: 'سوم', priority: 'high' } }),
+      '2026-10-20T09:00:01.000Z',
+      mirror({ data: { title: 'دوم', priority: 'medium' } }),
+    )
+    expect(folded?.base).toEqual({ title: 'اول', priority: 'medium' })
   })
 })

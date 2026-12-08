@@ -68,9 +68,9 @@ test('flow 5: a recurring event splits on a this-and-following edit', async ({
   await chip.click()
 
   // ── Edit the title, then choose "this and following" ───────────────────
-  const editor = alicePage.getByRole('dialog', { name: 'رویداد' })
+  const editor = alicePage.getByRole('dialog', { name: 'رویداد', exact: true })
   await expect(editor).toBeVisible()
-  await editor.getByLabel('عنوان رویداد').fill(newTitle)
+  await editor.getByLabel('عنوان', { exact: true }).fill(newTitle)
 
   const save = editor.getByRole('button', { name: 'ذخیره' })
   // Save stays disabled until the series has reached the local mirror.
@@ -109,7 +109,7 @@ test('flow 5: a recurring event splits on a this-and-following edit', async ({
   ).toBeVisible()
 
   // ── Month view: the split occurrence opens under its new title ─────────
-  await alicePage.getByRole('button', { name: 'ماه', exact: true }).click()
+  await alicePage.getByRole('radio', { name: 'ماه', exact: true }).click()
   await alicePage
     .locator('[data-calendar-month-day][data-today="true"]')
     .click()

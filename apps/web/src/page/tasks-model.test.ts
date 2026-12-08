@@ -18,8 +18,7 @@ import {
 
 /**
  * The `/tasks` client model: mirror-first board grouping, the filter/sort bar,
- * the seven-day completion window, and stable date/tag copy. Ported from
- * `apps/web/src/lib/tasks/model.test.ts`.
+ * the seven-day completion window, and stable date/tag copy.
  */
 
 const NOW = '2026-10-21T10:00:00.000Z'

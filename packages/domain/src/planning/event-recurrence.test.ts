@@ -12,6 +12,7 @@ import {
   isEventOccurrence,
   localDayBefore,
   overrideEventOccurrence,
+  occurrenceKeysMoved,
   patchEventSeries,
   splitEventSeries,
   trashEvent,
@@ -476,6 +477,61 @@ describe('occurrence identity and edits', () => {
     // The rule keeps running: the later occurrences still exist.
     expect(next.recurrence).toEqual(weeklyTen)
     expect(next.timing).toEqual(event.timing)
+  })
+
+  it('drops every exception when a whole-series edit moves the occurrence keys', () => {
+    // Exceptions are keyed by occurrence date (ADR-0004). Moving the series
+    // to Thursday would leave the Wednesday delete orphaned — or, for a daily
+    // rule, landing on another occurrence — so the edit clears the list; a
+    // later hour on the same day keeps it.
+    const event = series({
+      exceptions: [
+        {
+          id: uuidV7() as EventExceptionId,
+          instanceId: '2026-10-28',
+          action: 'delete',
+          overrides: null,
+          createdAt: NOW,
+        },
+      ],
+    })
+    const at = (start: string, end: string) =>
+      patchEventSeries(event, { timing: { _tag: 'timed', start, end } }, NOW)
+
+    expect(
+      at('2026-10-21T08:30:00.000Z', '2026-10-21T09:30:00.000Z').exceptions,
+    ).toEqual(event.exceptions)
+    expect(
+      at('2026-10-22T06:30:00.000Z', '2026-10-22T07:30:00.000Z').exceptions,
+    ).toEqual([])
+    expect(
+      patchEventSeries(event, { timeZone: 'Europe/Berlin' as never }, NOW)
+        .exceptions,
+    ).toEqual([])
+  })
+
+  it('tells which edits move the occurrence keys', () => {
+    const event = series()
+    expect(occurrenceKeysMoved(event, event)).toBe(false)
+    // `end` only bounds the series; the keys stay where they are.
+    expect(
+      occurrenceKeysMoved(event, {
+        ...event,
+        recurrence: { ...weeklyTen, end: { _tag: 'never' } },
+      }),
+    ).toBe(false)
+    expect(
+      occurrenceKeysMoved(event, {
+        ...event,
+        recurrence: { ...weeklyTen, byDay: [4] },
+      }),
+    ).toBe(true)
+    expect(occurrenceKeysMoved(event, { ...event, recurrence: null })).toBe(
+      true,
+    )
+    expect(
+      occurrenceKeysMoved(event, { ...event, timing: 'garbage' as never }),
+    ).toBe(true)
   })
 
   it('splits a series for this-and-following', () => {

@@ -1,6 +1,7 @@
-import { Layer, Tracer } from 'effect'
+import { Layer, String as Str, Tracer } from 'effect'
 import { HttpMiddleware, HttpRouter, HttpServerResponse } from 'effect/http'
 import { RpcServer, RpcSerialization } from 'effect/rpc'
+import { D1Client } from '@effect/sql-d1'
 import { ApiRpcs } from '@tali/rpc'
 import {
   EventRepoLive,
@@ -26,6 +27,7 @@ import {
   captureConfigOf,
 } from './capture-extractor.js'
 import { CaptureServiceLive } from './capture-service.js'
+import { RegistrationLimit } from './login-rate-limiter.js'
 import { CalendarRoutes } from './calendar-routes.js'
 import { CalendarServiceLive } from './calendar-service.js'
 import { EventServiceLive } from './event-service.js'
@@ -51,10 +53,15 @@ import { TodayRoutes } from './today-routes.js'
 import { TodayServiceLive } from './today-service.js'
 
 /** Mount `POST /rpc` over plain HTTP (ndjson). */
-const RpcLayer = RpcServer.layerHttp({
+export const RpcLayer = RpcServer.layerHttp({
   group: ApiRpcs,
   path: '/rpc',
   protocol: 'http',
+  // A handler defect travels in the request's own Exit, encoded with the
+  // group's redacted defect schema (`@tali/rpc`). The default "fatal defect"
+  // channel serializes with the stock `Schema.Defect()` and would ship the
+  // database message, cause and stack straight to the browser.
+  disableFatalDefects: true,
 }).pipe(Layer.provide(RpcHandlers), Layer.provide(RpcSerialization.layerNdjson))
 
 /**
@@ -115,6 +122,12 @@ export interface AppOptions {
    */
   readonly capture?: CaptureConfigValue
   /**
+   * Registrations per IP per hour. Omitted in production and tests, which
+   * keep the default; `alchemy dev` raises it because local requests share
+   * one IP bucket.
+   */
+  readonly registrationLimit?: number
+  /**
    * The tracing backend. Tests omit it, so no request span is created and the
    * in-memory default tracer is left untouched.
    */
@@ -134,10 +147,21 @@ const serverSpanName = (request: {
 }
 
 /**
+ * The one D1 `SqlClient` configuration for the fetch handler and the crons:
+ * camelCase in code, snake_case in the schema.
+ */
+export const d1Layer = (db: D1Database) =>
+  D1Client.layer({
+    db,
+    transformQueryNames: Str.camelToSnake,
+    transformResultNames: Str.snakeToCamel,
+  })
+
+/**
  * The full HTTP application layer: RPC + plain-HTTP sync + health.
  *
  * Requires `HttpRouter` (provided by `HttpRouter.toWebHandler`/`serve`) and
- * `SqlClient` (provided by `D1Client.layer({ db })`).
+ * `SqlClient` (provided by {@link d1Layer}).
  *
  * Dev routes are *conditionally registered* rather than guarded at runtime, so
  * a deployed Worker has no `/dev/reminders/sweep` route at all.
@@ -178,6 +202,11 @@ export const makeAppLayer = (options: AppOptions = {}) => {
     Layer.provide(Layer.succeed(PushConfig, options.vapid ?? null)),
     Layer.provide(
       Layer.succeed(CaptureConfig, options.capture ?? captureConfigOf({})),
+    ),
+    Layer.provide(
+      options.registrationLimit === undefined
+        ? Layer.empty
+        : Layer.succeed(RegistrationLimit, options.registrationLimit),
     ),
   )
 }

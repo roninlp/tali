@@ -31,7 +31,7 @@ experimental.
 
 | Concern | Implementation |
 | --- | --- |
-| Mount | `src/app/main.ts` — `BrowserHost.mount` with `BrowserRouter`, `FetchHttpClient`, `SessionStore`, `Sync`, `PushService`, `Toaster`, `CredentialDeriver`, and the dev-only `effect/devtools` tracer |
+| Mount | `src/app/main.ts` — `BrowserHost.mount` with `BrowserRouter`, `SessionStore`, `Sync`, `PushService`, `Toaster`, `CredentialDeriver`, and the dev-only `effect/devtools` tracer |
 | Root | `src/app/App.ts` — route, session, guard, theme, chrome, `today`, sync start/stop, head, one shared `PreferencesQuery` |
 | Code splitting | `src/app/App.ts` — one `Component.lazy` per route page, with a loading/failure fallback; the shell, guard, theme and preferences stay eager |
 | Routes | `src/app/routes.ts` — `Route.union` with the legacy URLs |
@@ -84,7 +84,8 @@ Query and Subscription spans.
 
 ## Tests
 
-303 tests across 41 files, all on `@effect/vitest`:
+The component and app suites run on `@effect/vitest`; the framework-free
+modules keep plain Vitest suites:
 
 - `src/app/App.play.test.ts` — guard, lazy page loads and sign-in flows on
   `TestHost`.
@@ -95,8 +96,9 @@ Query and Subscription spans.
   `src/mirror`, `src/habits-model`, `src/lists-model`, `src/page/*-model`,
   `src/page/tasks-view-cache`.
 
-Every suite fakes the services it touches; no test hits IndexedDB, argon2id, the
-network, or a service-worker registration.
+Every suite fakes the services it touches; no test hits argon2id, the network,
+or a service-worker registration. The mirror-write and `Sync` suites run
+against `fake-indexeddb`.
 
 ## Known gaps
 

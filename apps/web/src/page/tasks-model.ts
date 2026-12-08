@@ -19,10 +19,11 @@ import type {
   TaskBucketPlacement,
 } from '@tali/domain'
 
+import { dateTimeFormat } from '../lib/date-format'
 import type { ProjectRow, TagRow, TaskRow } from '../mirror'
 
 /**
- * The `/tasks` client model, ported from `apps/web/src/lib/tasks/model.ts`.
+ * The `/tasks` client model.
  *
  * Everything the board renders is derived from the IndexedDB mirror, and every
  * write goes through the store first: the mirror row and the outbox entry
@@ -573,7 +574,7 @@ export const formatCompletionTime = (
     digits,
   })
 
-  const time = new Intl.DateTimeFormat('en-GB', {
+  const time = dateTimeFormat('en-GB', {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
@@ -607,7 +608,7 @@ export const dueLabel = (
     return task.dueDate < bounds.today ? `عقب‌افتاده · ${label}` : label
   }
 
-  return new Intl.DateTimeFormat('fa-IR', {
+  return dateTimeFormat('fa-IR', {
     day: 'numeric',
     month: 'short',
     timeZone: bounds.timeZone,

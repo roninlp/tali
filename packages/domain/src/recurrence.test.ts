@@ -120,9 +120,9 @@ describe('daily', () => {
 })
 
 describe('weekly', () => {
-  it('uses the selected ISO weekdays within Monday-based interval blocks', () => {
-    // Anchor Tue 2026-10-20; Monday of its week is Oct 19, so the Monday in
-    // the anchor week is before the series starts and is skipped.
+  it('uses the selected ISO weekdays, skipping those before the anchor', () => {
+    // Anchor Tue 2026-10-20: every week, so the week grid does not matter;
+    // only the anchor bounds the first occurrence.
     expect(
       dates(rule({ frequency: 'weekly', byDay: [1, 6] }), '2026-10-20', 5),
     ).toEqual([
@@ -142,6 +142,48 @@ describe('weekly', () => {
         4,
       ),
     ).toEqual(['2026-10-20', '2026-11-03', '2026-11-17', '2026-12-01'])
+  })
+
+  it('keeps a multi-day "every other week" rule in one Saturday–Friday block', () => {
+    // Sat/Sun/Mon every two weeks from Saturday 2026-12-05: a Persian week
+    // runs Saturday–Friday, so the three days repeat together. (ISO Monday
+    // weeks used to split them: 12-05, 12-06, 12-14, 12-19, 12-20, 12-28.)
+    const biweekly = rule({
+      frequency: 'weekly',
+      interval: 2,
+      byDay: [6, 7, 1],
+    })
+    expect(dates(biweekly, '2026-12-05', 6)).toEqual([
+      '2026-12-05',
+      '2026-12-06',
+      '2026-12-07',
+      '2026-12-19',
+      '2026-12-20',
+      '2026-12-21',
+    ])
+    // Anchored mid-block (Monday), the block's earlier days are skipped and
+    // the grid still steps from the block's Saturday.
+    expect(dates(biweekly, '2026-12-07', 4)).toEqual([
+      '2026-12-07',
+      '2026-12-19',
+      '2026-12-20',
+      '2026-12-21',
+    ])
+    // Friday closes the block: in Thu/Fri/Sat every other week, a block's
+    // Saturday comes *before* its Thursday and Friday.
+    expect(
+      dates(
+        rule({ frequency: 'weekly', interval: 2, byDay: [4, 5, 6] }),
+        '2026-12-05',
+        5,
+      ),
+    ).toEqual([
+      '2026-12-05',
+      '2026-12-10',
+      '2026-12-11',
+      '2026-12-19',
+      '2026-12-24',
+    ])
   })
 
   it("defaults to the anchor's weekday", () => {
@@ -352,5 +394,23 @@ describe('impossible and sparse rules terminate', () => {
   it('returns null when a bounded series is exhausted', () => {
     const once = rule({ end: { _tag: 'count', count: 1 } })
     expect(nextOccurrence(once, '2026-10-20', '2026-10-20')).toBeNull()
+  })
+})
+
+describe('expansion cost', () => {
+  it('does not grow with the age of a series without a count', () => {
+    // A five-year-old daily series shown for one month used to walk every
+    // period since 2021 (~14 ms, over the Workers CPU budget). The jump makes
+    // it a month of periods; the bound is generous so the test never flakes.
+    const daily = rule({ frequency: 'daily' })
+    const window = { from: '2026-12-01', to: '2026-12-31' }
+    expect(occurrenceDates(daily, '2021-12-01', window)).toHaveLength(31)
+    let best = Infinity
+    for (let run = 0; run < 5; run += 1) {
+      const started = performance.now()
+      occurrenceDates(daily, '2021-12-01', window)
+      best = Math.min(best, performance.now() - started)
+    }
+    expect(best).toBeLessThan(5)
   })
 })

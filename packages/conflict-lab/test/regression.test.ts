@@ -29,13 +29,14 @@ const closeAll = (devices: ReadonlyArray<Device>): void => {
 }
 
 /**
- * An edit instant safely ahead of the server's commit clock, so a field-LWW
- * test never depends on wall-clock ordering or a fabricated past date.
+ * An edit instant on a device whose clock is right (give or take the offset).
+ * Edits are not post-dated: a field that only one device changed must survive
+ * whatever the clocks say, so no test may lean on a clock that runs ahead.
  */
-const after = (offsetMs: number): string =>
-  new Date(Date.now() + 60_000 + offsetMs).toISOString()
+const at = (offsetMs: number): string =>
+  new Date(Date.now() + offsetMs).toISOString()
 
-/** An edit instant safely behind the server's commit clock. */
+/** An edit instant on a device whose clock runs a minute slow. */
 const before = (offsetMs: number): string =>
   new Date(Date.now() - 60_000 + offsetMs).toISOString()
 
@@ -60,7 +61,7 @@ const seedShared = async (
   const entityId = uuidV7()
   await queueWrite(
     a,
-    { entityType, entityId, op: 'upsert', patch, now: after(0) },
+    { entityType, entityId, op: 'upsert', patch, now: at(0) },
     `seed-${entityId}`,
   )
   await settle([a, b])
@@ -83,7 +84,7 @@ describe('conflict regression table', () => {
           entityId: taskId,
           op: 'upsert',
           patch: { title: 'نام تازه' },
-          now: after(0),
+          now: at(0),
         },
         'cas-a-title',
       )
@@ -94,7 +95,7 @@ describe('conflict regression table', () => {
           entityId: taskId,
           op: 'upsert',
           patch: { priority: 'high' },
-          now: after(1_000),
+          now: at(1_000),
         },
         'cas-b-priority',
       )
@@ -225,7 +226,7 @@ describe('conflict regression table', () => {
           entityId: taskId,
           op: 'upsert',
           patch: { title: 'مشترک', visibility: 'shared' },
-          now: after(0),
+          now: at(0),
         },
         'visibility-flip-create',
       )
@@ -244,7 +245,7 @@ describe('conflict regression table', () => {
           entityId: taskId,
           op: 'upsert',
           patch: { visibility: 'private' },
-          now: after(1_000),
+          now: at(1_000),
         },
         'visibility-flip-update',
       )
@@ -274,7 +275,7 @@ describe('conflict regression table', () => {
           entityId: taskId,
           op: 'upsert',
           patch: { title: 'محلی' },
-          now: after(0),
+          now: at(0),
         },
         'offline-a',
       )
@@ -285,7 +286,7 @@ describe('conflict regression table', () => {
           entityId: taskId,
           op: 'upsert',
           patch: { title: 'دور' },
-          now: after(5_000),
+          now: at(5_000),
         },
         'remote-b',
       )
@@ -311,16 +312,16 @@ describe('conflict regression table', () => {
     try {
       const taskId = await seedShared(a, b, 'task', { title: 'کار' })
 
-      // B renames first with a newer edit instant, so the server row is newer
-      // than A's completion when A's stale push arrives.
+      // B renames and starts the task first, so the server row is newer than
+      // A's completion and the status really changed on both sides.
       await queueWrite(
         b,
         {
           entityType: 'task',
           entityId: taskId,
           op: 'upsert',
-          patch: { title: 'نام بهتر' },
-          now: after(5_000),
+          patch: { title: 'نام بهتر', status: 'doing' },
+          now: at(5_000),
         },
         'rename-b',
       )
@@ -375,7 +376,7 @@ describe('conflict regression table', () => {
           entityId: taskId,
           op: 'upsert',
           patch: { title: 'زنده بمان' },
-          now: after(0),
+          now: at(0),
         },
         'edit-a',
       )
@@ -415,7 +416,7 @@ describe('conflict regression table', () => {
           entityId: taskId,
           op: 'upsert',
           patch: { title: 'نام تازه' },
-          now: after(0),
+          now: at(0),
         },
         'edit-b',
       )
@@ -459,7 +460,7 @@ describe('conflict regression table', () => {
           entityId: noteId,
           op: 'upsert',
           patch: { title: 'عنوان الف' },
-          now: after(0),
+          now: at(0),
         },
         'lww-a',
       )
@@ -470,7 +471,7 @@ describe('conflict regression table', () => {
           entityId: noteId,
           op: 'upsert',
           patch: { plainText: 'متن ب' },
-          now: after(5_000),
+          now: at(5_000),
         },
         'lww-b',
       )
@@ -482,6 +483,49 @@ describe('conflict regression table', () => {
       const row = await a.store.get('note', noteId)
       expect(row?.data.title).toBe('عنوان الف')
       expect(row?.data.plainText).toBe('متن ب')
+      await assertConverged([a, b], account)
+    } finally {
+      closeAll([a, b])
+    }
+  })
+
+  it('an offline edit on a slow clock survives a later edit of another field', async () => {
+    const { account, a, b } = await twoDevices('slow-clock')
+    try {
+      const taskId = await seedShared(a, b, 'task', { title: 'نام نخست' })
+
+      // A renames offline; its clock runs a minute slow, so the edit looks
+      // older than anything the server commits afterwards.
+      await queueWrite(
+        a,
+        {
+          entityType: 'task',
+          entityId: taskId,
+          op: 'upsert',
+          patch: { title: 'نام آفلاین' },
+          now: before(0),
+        },
+        'slow-a-title',
+      )
+      // B changes only the priority and lands first.
+      await queueWrite(
+        b,
+        {
+          entityType: 'task',
+          entityId: taskId,
+          op: 'upsert',
+          patch: { priority: 'high' },
+        },
+        'slow-b-priority',
+      )
+      expect(await syncDevice(b)).toBe(true)
+      expect(await syncDevice(a)).toBe(true)
+      await settle([a, b])
+
+      // Nobody else touched the title, so A's rename is kept.
+      const row = await a.store.get('task', taskId)
+      expect(row?.data.title).toBe('نام آفلاین')
+      expect(row?.data.priority).toBe('high')
       await assertConverged([a, b], account)
     } finally {
       closeAll([a, b])
@@ -502,7 +546,7 @@ describe('conflict regression table', () => {
           entityId: taskId,
           op: 'upsert',
           patch: { title: 'تازه' },
-          now: after(5_000),
+          now: at(5_000),
         },
         'lww-newer-b',
       )
@@ -561,7 +605,7 @@ describe('conflict regression table', () => {
             frequency: { _tag: 'daily' },
             timeZone: 'Asia/Tehran',
           },
-          now: after(0),
+          now: at(0),
         },
         'habit-create',
       )
@@ -577,7 +621,7 @@ describe('conflict regression table', () => {
             status: 'done',
             timeZone: 'Asia/Tehran',
           },
-          now: after(1_000),
+          now: at(1_000),
         },
         'entry-create',
       )
@@ -609,7 +653,7 @@ describe('conflict regression table', () => {
             status: 'partial',
             timeZone: 'Asia/Tehran',
           },
-          now: after(0),
+          now: at(0),
         },
         'entry-tap',
       )

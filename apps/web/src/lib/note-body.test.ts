@@ -10,8 +10,7 @@ import {
 } from './note-body'
 
 /**
- * Ported from `apps/web/src/lib/notes/notes.test.ts`: the ProseMirror-shaped
- * plain-text envelope and the list projections.
+ * The ProseMirror-shaped plain-text envelope and the list projections.
  */
 
 describe('note body', () => {

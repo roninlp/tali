@@ -416,18 +416,31 @@ describe('subscription endpoint trust (SSRF)', () => {
   /** The four real push services a browser can hand us. */
   const PUBLIC = [
     'https://fcm.googleapis.com/wp/abc123',
+    'https://android.googleapis.com/gcm/send/abc123',
     'https://updates.push.services.mozilla.com/wpush/v2/abc123',
+    'https://autopush.stage.push.services.mozilla.com/wpush/v2/abc123',
     'https://web.push.apple.com/QGxhbGlzYmFja2VuZA',
     'https://wns2-par02p.notify.windows.com/w/?token=abc123',
+    'https://FCM.googleapis.com:443/wp/abc123',
   ]
 
   const UNSAFE = [
+    // a public HTTPS host that is not a push service (the Worker would POST
+    // anywhere on the internet)
+    'https://push.example.net/x',
+    'https://evil.example/x',
+    'https://googleapis.com/x',
+    'https://storage.googleapis.com/x',
+    'https://push.apple.com/x',
+    'https://notpush.apple.com/x',
+    'https://web.push.apple.com.evil.example/x',
+    'https://evil.example/fcm.googleapis.com',
     // plaintext
-    'http://push.example.net/x',
+    'http://fcm.googleapis.com/wp/x',
     // credentials
-    'https://user:pass@push.example.net/x',
+    'https://user:pass@fcm.googleapis.com/x',
     // non-default port
-    'https://push.example.net:8443/x',
+    'https://fcm.googleapis.com:8443/x',
     // loopback / private / link-local, incl. the forms URL normalizes
     'https://localhost/x',
     'https://127.0.0.1/x',
@@ -439,15 +452,15 @@ describe('subscription endpoint trust (SSRF)', () => {
     // not a fetchable URL at all
     'javascript:alert(1)',
     'not a url',
-    `https://push.example.net/${'a'.repeat(MAX_PUSH_ENDPOINT_LENGTH)}`,
+    `https://fcm.googleapis.com/${'a'.repeat(MAX_PUSH_ENDPOINT_LENGTH)}`,
   ]
 
-  it('accepts the public push-service origins', () => {
+  it('accepts only the known push-service hosts', () => {
     for (const endpoint of PUBLIC)
       expect([endpoint, isSafePushEndpoint(endpoint)]).toEqual([endpoint, true])
   })
 
-  it('rejects loopback, private, credentialed and non-https endpoints', () => {
+  it('rejects other hosts, loopback, private, credentialed and non-https endpoints', () => {
     for (const endpoint of UNSAFE)
       expect([endpoint, isSafePushEndpoint(endpoint)]).toEqual([
         endpoint,

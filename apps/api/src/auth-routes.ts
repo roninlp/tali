@@ -1,4 +1,4 @@
-import { Effect, Option } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import {
   ChangePasswordInput,
@@ -10,8 +10,16 @@ import {
   toUserProfile,
   Unauthorized,
 } from '@tali/domain'
+import { PushSubscriptionRepo } from '@tali/sql'
 import { AuthService } from './auth-service'
-import { fail, json, SESSION_COOKIE, unexpectedFailure } from './http-envelope'
+import {
+  fail,
+  json,
+  requestUrl,
+  SESSION_COOKIE,
+  unauthorizedFailure,
+  unexpectedFailure,
+} from './http-envelope'
 
 /**
  * Auth & household endpoints (Slice 1 / ticket #15, shell in #16).
@@ -28,6 +36,18 @@ import { fail, json, SESSION_COOKIE, unexpectedFailure } from './http-envelope'
 
 const SESSION_MAX_AGE = '30 days'
 
+/**
+ * Whether the request reached us over HTTPS. In Effect v4 `request.url` is
+ * path-only, so `startsWith('https://')` was always false and the session
+ * cookie never carried `Secure` in production. `requestUrl` rebuilds the
+ * absolute URL from the transport scheme (`originalUrl`/`protocol`), and the
+ * deployed web Worker forwards the browser's `https` URL over the service
+ * binding. Local dev is plain `http://localhost`, which keeps the cookie usable
+ * without TLS.
+ */
+const isSecure = (request: HttpServerRequest.HttpServerRequest): boolean =>
+  requestUrl(request).protocol === 'https:'
+
 /** The session cookie name, shared with route modules that authenticate too. */
 export { SESSION_COOKIE }
 
@@ -40,9 +60,32 @@ const clientIp = (request: HttpServerRequest.HttpServerRequest): string =>
   request.headers['cf-connecting-ip'] ??
   Option.getOrElse(request.remoteAddress, () => 'unknown')
 
+/** The `429` envelope every limited auth route answers with, plus `Retry-After`. */
+const rateLimited = (message: string) => (error: RateLimited) =>
+  fail(429, 'RateLimited', message, true, {
+    retryAfterSeconds: error.retryAfterSeconds,
+  }).pipe(
+    Effect.map(response =>
+      HttpServerResponse.setHeader(
+        response,
+        'retry-after',
+        `${error.retryAfterSeconds}`,
+      ),
+    ),
+  )
+
+/**
+ * The optional sign-out body: the device's Web Push endpoint, so the user's
+ * reminders stop reaching a browser the next person may sign in to.
+ */
+const LogoutInput = Schema.Struct({
+  pushEndpoint: Schema.optional(Schema.String),
+})
+
 export const AuthRoutes = HttpRouter.use(router =>
   Effect.gen(function* () {
     const auth = yield* AuthService
+    const pushSubscriptions = yield* PushSubscriptionRepo
 
     const setSession = (
       response: HttpServerResponse.HttpServerResponse,
@@ -54,7 +97,7 @@ export const AuthRoutes = HttpRouter.use(router =>
         sameSite: 'lax',
         path: '/',
         maxAge: SESSION_MAX_AGE,
-        secure: request.url.startsWith('https://'),
+        secure: isSecure(request),
       })
 
     /**
@@ -80,7 +123,7 @@ export const AuthRoutes = HttpRouter.use(router =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
         const input = yield* HttpServerRequest.schemaBodyJson(RegisterInput)
-        const { user, token } = yield* auth.register(input)
+        const { user, token } = yield* auth.register(input, clientIp(request))
         // A fresh account cannot belong to a household yet.
         const response = yield* json(201, {
           user: toUserProfile(user),
@@ -92,6 +135,7 @@ export const AuthRoutes = HttpRouter.use(router =>
           {
             EmailAlreadyRegistered: () =>
               fail(409, 'EmailAlreadyRegistered', 'Email already registered'),
+            RateLimited: rateLimited('Too many registrations'),
           },
           unexpectedFailure('Malformed request body'),
         ),
@@ -123,18 +167,7 @@ export const AuthRoutes = HttpRouter.use(router =>
                 'InvalidCredentials',
                 'Email or login key is incorrect',
               ),
-            RateLimited: (error: RateLimited) =>
-              fail(429, 'RateLimited', 'Too many login attempts', true, {
-                retryAfterSeconds: error.retryAfterSeconds,
-              }).pipe(
-                Effect.map(response =>
-                  HttpServerResponse.setHeader(
-                    response,
-                    'retry-after',
-                    `${error.retryAfterSeconds}`,
-                  ),
-                ),
-              ),
+            RateLimited: rateLimited('Too many login attempts'),
           },
           unexpectedFailure('Malformed request body'),
         ),
@@ -150,27 +183,21 @@ export const AuthRoutes = HttpRouter.use(router =>
           yield* authenticateWithRenewal(request)
         const input =
           yield* HttpServerRequest.schemaBodyJson(ChangePasswordInput)
-        yield* auth.changePassword(context.user.id, input, clientIp(request))
+        yield* auth.changePassword(
+          context.user.id,
+          token,
+          input,
+          clientIp(request),
+        )
         const response = yield* json(200, { ok: true })
         return renewed ? setSession(response, token, request) : response
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
             InvalidCredentials: () =>
               fail(401, 'InvalidCredentials', 'Current login key is incorrect'),
-            RateLimited: (error: RateLimited) =>
-              fail(429, 'RateLimited', 'Too many attempts', true, {
-                retryAfterSeconds: error.retryAfterSeconds,
-              }).pipe(
-                Effect.map(response =>
-                  HttpServerResponse.setHeader(
-                    response,
-                    'retry-after',
-                    `${error.retryAfterSeconds}`,
-                  ),
-                ),
-              ),
+            RateLimited: rateLimited('Too many attempts'),
           },
           unexpectedFailure('Malformed request body'),
         ),
@@ -184,11 +211,30 @@ export const AuthRoutes = HttpRouter.use(router =>
         const request = yield* HttpServerRequest.HttpServerRequest
         const token = request.cookies[SESSION_COOKIE]
         if (token !== undefined) {
+          // A body-less logout is still a logout; the device row is a bonus.
+          const input = yield* HttpServerRequest.schemaBodyJson(
+            LogoutInput,
+          ).pipe(Effect.option)
+          const pushEndpoint = Option.flatMap(input, body =>
+            Option.fromUndefinedOr(body.pushEndpoint),
+          )
+          if (Option.isSome(pushEndpoint)) {
+            yield* auth.me(token).pipe(
+              Effect.flatMap(context =>
+                pushSubscriptions.unregister(
+                  context.user.id,
+                  pushEndpoint.value,
+                ),
+              ),
+              Effect.ignore,
+            )
+          }
           yield* auth.logout(token)
         }
         const response = yield* json(200, { ok: true })
         return HttpServerResponse.expireCookieUnsafe(response, SESSION_COOKIE, {
           path: '/',
+          secure: isSecure(request),
         })
       }),
     )
@@ -210,7 +256,7 @@ export const AuthRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
           },
           unexpectedFailure('Malformed request body'),
         ),
@@ -232,7 +278,7 @@ export const AuthRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
             AlreadyInHousehold: () =>
               fail(
                 409,
@@ -260,7 +306,7 @@ export const AuthRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
             AlreadyInHousehold: () =>
               fail(
                 409,

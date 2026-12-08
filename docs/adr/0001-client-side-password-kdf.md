@@ -48,11 +48,14 @@ Run the password KDF **in the browser** and send a derived credential instead.
 - **Login** — unknown emails run a dummy verifier comparison, so timing and the
   `InvalidCredentials` envelope are the same as a wrong key.
 - **Rate limiting** — D1 fixed-window table: 5 failures per email+IP per 15
-  minutes, then `429 RateLimited` (with `retry-after`). This replaces the
-  throttle that a server-side KDF used to provide.
+  minutes, and 50 per email per UTC day from any IP, then `429 RateLimited`
+  (with `retry-after`; the same envelope whichever window tripped). This
+  replaces the throttle that a server-side KDF used to provide. Registration
+  shares the table: 5 per IP per hour.
 - **Change password** — the browser derives both the current and the new login
   key; the API verifies the current one, mints a fresh credential salt, and
-  replaces the verifier.
+  replaces the verifier. The same D1 batch revokes every other session of the
+  user; the caller's session stays signed in.
 
 No migration path: nothing was deployed, so `0003_credentials.sql` replaces the
 interim PBKDF2 columns and drops local test accounts.

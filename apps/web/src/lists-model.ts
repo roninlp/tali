@@ -15,8 +15,7 @@ import {
 } from './lib/mirror-field'
 
 /**
- * The `/lists` read model and its ordering rules, ported from
- * `apps/web/src/lib/lists/model.ts` (ticket #39; FR-LIST-01/02/03).
+ * The `/lists` read model and its ordering rules (ticket #39; FR-LIST-01/02/03).
  *
  * Everything the screens render is derived from the IndexedDB mirror: the
  * Model holds JSON-safe row projections, and these helpers shape the local

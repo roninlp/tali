@@ -52,8 +52,7 @@ import type { MirrorSnapshot, TaskRow } from '../mirror'
 import type { DisplayFields } from '../preferences-model'
 
 /**
- * The `/calendar` client model, ported from
- * `apps/web/src/lib/calendar/model.ts`.
+ * The `/calendar` client model.
  *
  * The screen renders the same domain read models the API serves: the server
  * payload when online, and a projection built from the IndexedDB mirror when

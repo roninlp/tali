@@ -20,6 +20,7 @@ import {
   CRON,
   CRON_EXPRESSIONS,
   DEFAULT_CAPTURE_BASE_URL,
+  DEFAULT_CAPTURE_DAILY_BUDGET,
   DEFAULT_CAPTURE_MODEL,
 } from '@tali/config'
 import * as Effect from 'effect/Effect'
@@ -177,6 +178,9 @@ const resolveCapture = () => {
   const baseUrl =
     process.env.CAPTURE_BASE_URL?.trim() || DEFAULT_CAPTURE_BASE_URL
   const model = process.env.CAPTURE_MODEL?.trim() || DEFAULT_CAPTURE_MODEL
+  const dailyBudget =
+    process.env.CAPTURE_DAILY_BUDGET?.trim() ||
+    String(DEFAULT_CAPTURE_DAILY_BUDGET)
 
   if (apiKey === '') {
     console.warn(
@@ -186,7 +190,7 @@ const resolveCapture = () => {
     )
   }
 
-  return { apiKey, baseUrl, model }
+  return { apiKey, baseUrl, model, dailyBudget }
 }
 
 /**
@@ -240,8 +244,8 @@ const resolveTracePropagation = (): 'accept' | 'authenticated' | undefined => {
 const otlpHeaders = (
   raw: string | undefined,
   variable: string,
-): Record<string, Redacted.Redacted<string>> | undefined => {
-  if (raw === undefined || raw.trim() === '') return undefined
+): { readonly headers?: Record<string, Redacted.Redacted<string>> } => {
+  if (raw === undefined || raw.trim() === '') return {}
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
@@ -262,12 +266,12 @@ const otlpHeaders = (
     }
     headers[key] = Redacted.make(value)
   }
-  return headers
+  return { headers }
 }
 
 interface ObservabilityOptions {
   readonly headSamplingRate: number
-  readonly propagationPolicy?: 'accept' | 'authenticated'
+  readonly propagationPolicy?: 'accept' | 'authenticated' | undefined
   readonly traceDestinations: ReadonlyArray<string>
   readonly logDestinations: ReadonlyArray<string>
 }
@@ -316,7 +320,7 @@ const defineApi = (
       DB: Database,
       // Nightly backup target and its window (ticket #85). The bucket is private;
       // the Worker writes through the binding, so no API token is involved.
-      ...(backupsEnabled
+      ...(Backups !== undefined
         ? {
             BACKUP_BUCKET: Backups,
             BACKUP_DATABASE_NAME: 'tali',
@@ -329,10 +333,15 @@ const defineApi = (
       VAPID_PRIVATE_KEY: Redacted.make(vapid.privateKey),
       CAPTURE_BASE_URL: capture.baseUrl,
       CAPTURE_MODEL: capture.model,
+      CAPTURE_DAILY_BUDGET: capture.dailyBudget,
       ...(capture.apiKey === ''
         ? {}
         : { OPENCODE_API_KEY: Redacted.make(capture.apiKey) }),
       DEV_ROUTES: isDev ? '1' : '0',
+      // Every local request (dev and the e2e gate flows) shares one IP bucket,
+      // so the production 5-per-hour registration limit would trip on a
+      // second smoke run. A deploy never sets this and keeps the default.
+      ...(isDev ? { REGISTRATION_MAX_PER_HOUR: '1000' } : {}),
     },
   })
 
@@ -348,7 +357,7 @@ export default Alchemy.Stack(
         ? undefined
         : yield* Cloudflare.Workers.ObservabilityDestination('TaliOtlpTraces', {
             url: tracesUrl,
-            headers: otlpHeaders(
+            ...otlpHeaders(
               process.env.TALI_OTLP_TRACES_HEADERS,
               'TALI_OTLP_TRACES_HEADERS',
             ),
@@ -362,7 +371,7 @@ export default Alchemy.Stack(
         ? undefined
         : yield* Cloudflare.Workers.ObservabilityDestination('TaliOtlpLogs', {
             url: logsUrl,
-            headers: otlpHeaders(
+            ...otlpHeaders(
               process.env.TALI_OTLP_LOGS_HEADERS,
               'TALI_OTLP_LOGS_HEADERS',
             ),

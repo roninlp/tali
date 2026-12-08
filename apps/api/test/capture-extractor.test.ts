@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test'
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { Effect, Layer, Ref } from 'effect'
 import {
   type CaptureDraft,
@@ -10,6 +10,7 @@ import {
   CAPTURE_MODEL_OPTIONS,
   CaptureConfig,
   DEFAULT_CAPTURE_BASE_URL,
+  DEFAULT_CAPTURE_DAILY_BUDGET,
   DEFAULT_CAPTURE_MODEL,
   Extractor,
   ExtractorLive,
@@ -113,6 +114,7 @@ describe('ExtractorLive', () => {
           apiKey: undefined,
           baseUrl: DEFAULT_CAPTURE_BASE_URL,
           model: DEFAULT_CAPTURE_MODEL,
+          dailyBudget: DEFAULT_CAPTURE_DAILY_BUDGET,
         }),
       ),
     )
@@ -129,6 +131,84 @@ describe('ExtractorLive', () => {
 
     expect(error).toBeInstanceOf(ModelUnavailable)
     expect((error as ModelUnavailable).message).toContain('OPENCODE_API_KEY')
+  })
+
+  describe('the one retry', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    /**
+     * Answer every gateway request with `status` and count the calls.
+     * `x-should-retry: false` turns off the SDK's own HTTP retries, so each
+     * call is one attempt of ours.
+     */
+    const gatewayAnswering = (status: number, body: unknown) => {
+      const calls = { count: 0 }
+      vi.stubGlobal('fetch', async () => {
+        calls.count += 1
+        return new Response(JSON.stringify(body), {
+          status,
+          headers: {
+            'content-type': 'application/json',
+            'x-should-retry': 'false',
+          },
+        })
+      })
+      return calls
+    }
+
+    const dissectLive = () =>
+      Effect.runPromise(
+        Effect.provide(
+          Effect.gen(function* () {
+            const extractor = yield* Extractor
+            return yield* Effect.flip(extractor.dissect(input))
+          }),
+          ExtractorLive.pipe(
+            Layer.provide(
+              Layer.succeed(CaptureConfig, {
+                apiKey: 'test-key',
+                baseUrl: 'https://gateway.test/v1',
+                model: DEFAULT_CAPTURE_MODEL,
+                dailyBudget: DEFAULT_CAPTURE_DAILY_BUDGET,
+              }),
+            ),
+          ),
+        ),
+      )
+
+    it('retries a transient gateway failure once', async () => {
+      const calls = gatewayAnswering(503, {
+        error: { message: 'upstream overloaded' },
+      })
+
+      const error = await dissectLive()
+
+      expect(error).toBeInstanceOf(ModelUnavailable)
+      expect(calls.count).toBe(2)
+    })
+
+    it('does not retry an auth failure', async () => {
+      const calls = gatewayAnswering(401, {
+        error: { message: 'invalid api key', code: 'invalid_api_key' },
+      })
+
+      const error = await dissectLive()
+
+      expect(error).toBeInstanceOf(ModelUnavailable)
+      expect(calls.count).toBe(1)
+    })
+
+    it('does not retry a bad request', async () => {
+      const calls = gatewayAnswering(400, {
+        error: { message: 'bad request' },
+      })
+
+      await dissectLive()
+
+      expect(calls.count).toBe(1)
+    })
   })
 })
 

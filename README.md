@@ -10,25 +10,39 @@ database, the api Worker, and the web assets.
 
 ```
 apps/
-  web/  Effect UI + Effect SPA (Vite on :3001)
+  web/          Effect UI + Effect SPA (Vite on :3001)
   api/          Effect HTTP/RPC server on Cloudflare Workers + D1
+  reminders/    Reminder-firing Worker hosting the domain model's Durable Objects
 packages/
-  domain/       @effect/schema entities, invariants, typed errors  (only shared dep)
-  sql/          @effect/sql-d1 repositories + D1 migrations
-  rpc/          Effect RPC contract (RpcGroup) consumed by web + api
-  config/       typed env (Effect Config)
+  domain/            @effect/schema entities, invariants, typed errors
+  sql/               @effect/sql-d1 repositories + D1 migrations
+  rpc/               Effect RPC contract (RpcGroup) consumed by web + api
+  config/            typed env (Effect Config)
+  push/              Web Push payload crypto, VAPID JWT signing, push gateway
+  reminder-domain/   Reminder aggregate, firing commands + push policies (ADR-0014)
+  telemetry/         Span redaction and the browser tracer wrapper
+  sync-client/       Framework-free local-first sync: IndexedDB mirror + outbox
+  conflict-lab/      Throwaway two-device convergence tests (ticket #83)
+  e2e/               Playwright gate flows and the accessibility pass
+  lint-config/       Shared Oxlint plugins and the typed Effect lint preset
+  tsconfig/          Shared TypeScript presets (base, web, worker)
 infra/          Alchemy stack — D1 + api Worker + web static assets
 ```
 
 ## Quick start
+
+The workspace needs pnpm 12.6.0 (see `packageManager` in `package.json`). A
+pnpm 10 install cannot self-switch to it and fails; install pnpm 12 first
+(`npm i -g pnpm@12.6.0`, or enable corepack).
 
 ```sh
 pnpm install
 pnpm dev              # boots the whole app
 ```
 
-`pnpm dev` runs `alchemy dev` through Vite Task and brings up the entire stack
-locally — no Cloudflare account, no credentials, no `wrangler`:
+`pnpm dev` runs `alchemy dev` (the `@tali/infra` package script) and brings up
+the entire stack locally — no Cloudflare account, no credentials, no
+`wrangler`:
 
 - **D1** — a local simulator; every migration in `packages/sql/migrations` is
   applied on boot (and on each reconcile).

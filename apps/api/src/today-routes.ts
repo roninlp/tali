@@ -6,8 +6,12 @@ import {
   TodayReadModel,
 } from '@tali/domain'
 import { AuthService } from './auth-service.js'
-import { conditionalJson, fail, noHouseholdFailure } from './http-envelope.js'
-import { PreferencesService } from './preferences-service.js'
+import {
+  conditionalJson,
+  fail,
+  noHouseholdFailure,
+  unauthorizedFailure,
+} from './http-envelope.js'
 import { principalResolver, requireHousehold } from './principal.js'
 import { TodayService, type TodayViewer } from './today-service.js'
 
@@ -32,9 +36,8 @@ import { TodayService, type TodayViewer } from './today-service.js'
 export const TodayRoutes = HttpRouter.use(router =>
   Effect.gen(function* () {
     const auth = yield* AuthService
-    const preferences = yield* PreferencesService
     const today = yield* TodayService
-    const principal = principalResolver(auth, preferences)
+    const principal = principalResolver(auth)
 
     yield* router.add(
       'GET',
@@ -60,7 +63,7 @@ export const TodayRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
             NoHousehold: noHouseholdFailure,
           },
           // Encoding a bad payload is a server bug, not client input: 500.

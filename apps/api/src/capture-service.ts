@@ -19,6 +19,7 @@ import {
   type DeleteCaptureInput,
   DraftIncomplete,
   type DissectCaptureInput,
+  ModelTimeout,
   type HouseholdId,
   type ListCapturesInput,
   type UserId,
@@ -33,7 +34,8 @@ import {
   CaptureRateLimiter,
   CaptureRateLimiterLive,
 } from './capture-rate-limiter.js'
-import { Extractor } from './capture-extractor.js'
+import { sha256Hex } from './bytes.js'
+import { CAPTURE_TIMEOUT_SECONDS, Extractor } from './capture-extractor.js'
 import { EventService, EventServiceLive } from './event-service.js'
 import { HabitService, HabitServiceLive } from './habit-service.js'
 import { NoteService, NoteServiceLive } from './note-service.js'
@@ -45,8 +47,8 @@ import { TaskService, TaskServiceLive } from './task-service.js'
  *
  * ## Dissect
  *
- * Normalize → dedupe → rate limit → insert a `pending` row → run the Extractor
- * → mark `parsed` or `failed`. A model failure is recorded on the row (the
+ * Normalize → dedupe → rate limit → insert a `pending` row (re-checking the
+ * dedupe atomically) → run the Extractor → mark `parsed` or `failed`. A model failure is recorded on the row (the
  * text is never lost) rather than thrown away; a too-long, empty or
  * rate-limited request is a typed failure before a row exists.
  *
@@ -59,6 +61,9 @@ import { TaskService, TaskServiceLive } from './task-service.js'
  * index that stopped; a retry replays the same keys, so `applied_mutations`
  * dedupes the earlier rows.
  */
+
+/** The model budget plus a margin for the D1 writes around it. */
+const STALE_PENDING_MS = (CAPTURE_TIMEOUT_SECONDS + 60) * 1000
 
 /** The viewer a Capture call runs as; owner-only, but it needs the household. */
 export interface CaptureViewer {
@@ -148,15 +153,22 @@ export class CaptureService extends Context.Service<CaptureService>()(
           const since = new Date(
             Date.parse(now) - CAPTURE_DEDUPE_WINDOW_MS,
           ).toISOString()
-          const existing = yield* captures
+          const findDuplicate = captures
             .findRecentByDedupe({ ownerId: viewer.userId, dedupeKey, since })
-            .pipe(Effect.orDie)
+            .pipe(
+              Effect.orDie,
+              Effect.tap(found =>
+                Option.isSome(found)
+                  ? Effect.annotateCurrentSpan({
+                      'capture.id': found.value.id,
+                      'capture.chars': text.length,
+                      'capture.outcome': 'deduplicated',
+                    })
+                  : Effect.void,
+              ),
+            )
+          const existing = yield* findDuplicate
           if (Option.isSome(existing)) {
-            yield* Effect.annotateCurrentSpan({
-              'capture.id': existing.value.id,
-              'capture.chars': text.length,
-              'capture.outcome': 'deduplicated',
-            })
             return existing.value
           }
 
@@ -178,7 +190,22 @@ export class CaptureService extends Context.Service<CaptureService>()(
             createdAt: now,
             committedAt: null,
           }
-          yield* captures.insert(pending, dedupeKey).pipe(Effect.orDie)
+          // The check above and this write are separate statements, so two
+          // identical submissions can both pass it. The insert re-checks the
+          // dedupe in the same statement: only one of them inserts, and the
+          // other returns that row instead of running the model again.
+          const inserted = yield* captures
+            .insertUnlessDuplicate(pending, dedupeKey, since)
+            .pipe(Effect.orDie)
+          if (Option.isNone(inserted)) {
+            const winner = yield* findDuplicate
+            if (Option.isSome(winner)) {
+              return winner.value
+            }
+            // The concurrent run has already failed in between; a failed run
+            // is retried, exactly as the dedupe above would let it.
+            yield* captures.insert(pending, dedupeKey).pipe(Effect.orDie)
+          }
           yield* Effect.annotateCurrentSpan({
             'capture.id': pending.id,
             'capture.chars': text.length,
@@ -239,16 +266,6 @@ export class CaptureService extends Context.Service<CaptureService>()(
           }))
         }).pipe(Effect.withSpan('capture.dissect'))
 
-      const sha256Hex = async (value: string): Promise<string> => {
-        const digest = await crypto.subtle.digest(
-          'SHA-256',
-          new TextEncoder().encode(value),
-        )
-        return Array.from(new Uint8Array(digest), byte =>
-          byte.toString(16).padStart(2, '0'),
-        ).join('')
-      }
-
       /**
        * `f(captureId, draftIndex, draftHash)` (ADR-0012 §5). A retry of the
        * same reviewed draft produces the same key, so the create service's
@@ -259,10 +276,11 @@ export class CaptureService extends Context.Service<CaptureService>()(
         draftIndex: number,
         draft: CaptureDraft,
       ): Effect.Effect<string> =>
-        Effect.promise(async () => {
-          const hash = await sha256Hex(JSON.stringify(draft))
-          return `capture:${captureId}:${draftIndex}:${hash.slice(0, 32)}`
-        })
+        sha256Hex(JSON.stringify(draft)).pipe(
+          Effect.map(
+            hash => `capture:${captureId}:${draftIndex}:${hash.slice(0, 32)}`,
+          ),
+        )
 
       const createdRow = (
         row: {
@@ -445,13 +463,33 @@ export class CaptureService extends Context.Service<CaptureService>()(
           Effect.withSpan('capture.commit'),
         )
 
+      /**
+       * A run settles its row before the model budget ends, unless the
+       * isolate died mid-call; then nothing ever will. Past the budget plus a
+       * margin, history reports such a row as the timeout it effectively was.
+       */
+      const settled = (capture: Capture, now: number): Capture =>
+        capture.status === 'pending' &&
+        now - Date.parse(capture.createdAt) > STALE_PENDING_MS
+          ? {
+              ...capture,
+              status: 'failed',
+              error: failureMessage(
+                new ModelTimeout({ seconds: CAPTURE_TIMEOUT_SECONDS }),
+              ),
+            }
+          : capture
+
       const list = (
         viewer: CaptureViewer,
         input: ListCapturesInput,
       ): Effect.Effect<ReadonlyArray<Capture>, CaptureServiceError> =>
         captures
           .listByOwner({ ownerId: viewer.userId, limit: input.limit ?? 20 })
-          .pipe(Effect.orDie)
+          .pipe(
+            Effect.map(rows => rows.map(row => settled(row, Date.now()))),
+            Effect.orDie,
+          )
 
       /**
        * Remove one owned history row. Another owner's row is indistinguishable

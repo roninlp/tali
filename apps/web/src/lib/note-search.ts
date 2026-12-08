@@ -5,7 +5,7 @@ import { buildVariantInsensitivePattern } from '@tali/domain'
 import type { NoteRow } from '../mirror'
 
 /**
- * The offline note search, ported from `apps/web/src/lib/notes/search.ts`.
+ * The offline note search.
  *
  * The server's FTS5 index is the primary search, but the app is local-first:
  * when the network is gone the mirror still holds every note, so the search

@@ -1,5 +1,6 @@
-import { Predicate, Schema } from 'effect'
+import { Option, Predicate, Schema } from 'effect'
 import {
+  ChangeFeedEntry,
   decodeErrorEnvelope,
   entityKey,
   type Habit,
@@ -10,7 +11,8 @@ import {
   SyncBootstrapResponse,
   SyncPullResponse,
   SyncPushResponse,
-  type SyncEntityRow,
+  SyncEntityRow,
+  SyncRemovedEntry,
   type SyncPushEntry,
   type SyncPushResult,
 } from '@tali/domain'
@@ -41,10 +43,24 @@ const PUSH_CHUNK = 200
 const REQUEST_TIMEOUT_MS = 15_000
 
 export interface SyncTransport {
-  readonly pull: (cursor: number, limit: number) => Promise<SyncPullResponse>
+  /**
+   * `epoch` is the server database epoch the cursor belongs to (absent until
+   * the client has seen one); a server whose epoch differs answers
+   * `resetRequired`.
+   */
+  readonly pull: (
+    cursor: number,
+    limit: number,
+    epoch?: string,
+  ) => Promise<SyncPullResponse>
+  /**
+   * `pageToken` is the previous page's `nextPageToken` (keyset paging); a
+   * server that predates it pages by `offset` and returns no token.
+   */
   readonly bootstrap: (
     offset: number,
     limit: number,
+    pageToken?: string,
   ) => Promise<SyncBootstrapResponse>
   readonly push: (
     entries: ReadonlyArray<SyncPushEntry>,
@@ -202,6 +218,29 @@ const request = async <A>(
   return Schema.decodeUnknownSync(schema)(body)
 }
 
+/**
+ * Pull and bootstrap pages decoded envelope-first: each row is decoded on its
+ * own, so one this build cannot read (an entity type a newer server added, a
+ * changed payload) is skipped instead of failing every pull. The cursor still
+ * advances past it, so it stays out of this device's mirror until the next
+ * re-bootstrap.
+ */
+const LenientPullResponse = Schema.Struct({
+  ...SyncPullResponse.fields,
+  entries: Schema.Array(Schema.Unknown),
+  items: Schema.Array(Schema.Unknown),
+  removed: Schema.Array(Schema.Unknown),
+})
+
+const LenientBootstrapResponse = Schema.Struct({
+  ...SyncBootstrapResponse.fields,
+  items: Schema.Array(Schema.Unknown),
+})
+
+const decodeFeedEntry = Schema.decodeUnknownOption(ChangeFeedEntry)
+const decodeRow = Schema.decodeUnknownOption(SyncEntityRow)
+const decodeRemoved = Schema.decodeUnknownOption(SyncRemovedEntry)
+
 export interface HttpSyncTransportOptions {
   readonly baseUrl: string
   /**
@@ -214,32 +253,117 @@ export interface HttpSyncTransportOptions {
 /** The plain-HTTP transport. Unit tests inject a fake with the same interface. */
 export const httpSyncTransport = (
   options: HttpSyncTransportOptions,
-): SyncTransport => ({
-  pull: (cursor, limit) =>
-    request(
-      options.baseUrl,
-      `/sync/pull?cursor=${cursor}&limit=${limit}`,
-      SyncPullResponse,
-    ),
-  bootstrap: (offset, limit) =>
-    request(
-      options.baseUrl,
-      `/sync/bootstrap?offset=${offset}&limit=${limit}`,
-      SyncBootstrapResponse,
-    ),
-  push: entries =>
-    request(options.baseUrl, '/sync/push', SyncPushResponse, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ entries }),
-    }),
-  ...(options.rpc === undefined
-    ? {}
-    : {
-        logHabitEntry: options.rpc.logHabitEntry,
-        restoreHabit: options.rpc.restoreHabit,
+): SyncTransport => {
+  let hasWarned = false
+  const readable = <A>(
+    decode: (input: unknown) => Option.Option<A>,
+    rows: ReadonlyArray<unknown>,
+  ): Array<A> => {
+    const kept = rows.flatMap(row => {
+      const decoded = decode(row)
+      return Option.isSome(decoded) ? [decoded.value] : []
+    })
+    if (kept.length < rows.length && !hasWarned) {
+      hasWarned = true
+      console.warn(
+        `[sync] skipped ${rows.length - kept.length} row(s) this version cannot read`,
+      )
+    }
+    return kept
+  }
+
+  return {
+    pull: async (cursor, limit, epoch) => {
+      const page = await request(
+        options.baseUrl,
+        `/sync/pull?cursor=${cursor}&limit=${limit}${
+          epoch === undefined ? '' : `&epoch=${encodeURIComponent(epoch)}`
+        }`,
+        LenientPullResponse,
+      )
+      return {
+        ...page,
+        entries: readable(decodeFeedEntry, page.entries),
+        items: readable(decodeRow, page.items),
+        removed: readable(decodeRemoved, page.removed),
+      }
+    },
+    bootstrap: async (offset, limit, pageToken) => {
+      const page = await request(
+        options.baseUrl,
+        `/sync/bootstrap?offset=${offset}&limit=${limit}${
+          pageToken === undefined
+            ? ''
+            : `&pageToken=${encodeURIComponent(pageToken)}`
+        }`,
+        LenientBootstrapResponse,
+      )
+      return { ...page, items: readable(decodeRow, page.items) }
+    },
+    push: entries =>
+      request(options.baseUrl, '/sync/push', SyncPushResponse, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ entries }),
       }),
-})
+    ...(options.rpc === undefined
+      ? {}
+      : {
+          logHabitEntry: options.rpc.logHabitEntry,
+          restoreHabit: options.rpc.restoreHabit,
+        }),
+  }
+}
+
+/**
+ * A whole push the server refused as malformed (400/422, not retryable):
+ * resending the same entries can never succeed, so the engine quarantines
+ * them instead of retrying forever.
+ */
+const isRefusedBatch = (cause: unknown): cause is SyncRejected =>
+  cause instanceof SyncRejected &&
+  !cause.retryable &&
+  (cause.code === 'BadRequest' || cause.code === 'UnsupportedEntity')
+
+/**
+ * Ack the refused entries with a `syncError` marker, like a per-entry
+ * `rejected` result: the server's details name the offending entity (or
+ * entity type) when it knows; otherwise every entry in the batch is marked.
+ * The user's rows stay in the mirror and the retry action re-queues them.
+ */
+const quarantine = async (
+  store: LocalStore,
+  batch: ReadonlyArray<SyncPushEntry>,
+  cause: SyncRejected,
+): Promise<void> => {
+  const { entityId, entityType } = cause.details
+  const blamed = batch.filter(entry =>
+    typeof entityId === 'string'
+      ? entry.entityId === entityId
+      : typeof entityType === 'string'
+        ? entry.entityType === entityType
+        : true,
+  )
+  const refused = blamed.length === 0 ? batch : blamed
+  const at = new Date().toISOString()
+  console.warn(
+    `[sync] the server refused a push (${cause.code}); marked ${refused.length} change(s) as failed`,
+  )
+  await store.ack(
+    refused.map(entry => entry.clientMutationId),
+    [],
+    refused.map(entry => ({
+      entityType: entry.entityType,
+      entityId: entry.entityId,
+      // The per-entity 400 is the invalid-patch refusal; its copy asks the
+      // user to fix the data. Anything else keeps the server's code.
+      code: typeof entityId === 'string' ? 'InvalidPatch' : cause.code,
+      message: cause.message,
+      at,
+      clientMutationId: entry.clientMutationId,
+    })),
+  )
+}
 
 const asServerRows = (result: SyncPushResult): ReadonlyArray<SyncEntityRow> =>
   result._tag === 'rejected' || result.item === undefined ? [] : [result.item]
@@ -252,8 +376,12 @@ export interface SyncEngine {
 export const createSyncEngine = (transport: SyncTransport): SyncEngine => {
   const pullAll = async (store: LocalStore): Promise<void> => {
     let cursor = await store.cursor()
+    // The epoch this cursor belongs to. A device that has none yet (fresh, or
+    // upgraded from a build that predates it) adopts the server's from the
+    // first pull page instead of forcing a re-bootstrap.
+    let epoch = await store.epoch()
     for (;;) {
-      const page = await transport.pull(cursor, PULL_LIMIT)
+      const page = await transport.pull(cursor, PULL_LIMIT, epoch)
       if (page.resetRequired) {
         await bootstrapAll(store)
         return
@@ -262,34 +390,48 @@ export const createSyncEngine = (transport: SyncTransport): SyncEngine => {
       for (const row of page.removed) {
         await store.removeFromMirror(row.entityType, row.entityId)
       }
-      await store.setCursor(page.nextCursor)
+      await store.setCursor(page.nextCursor, page.epoch)
       cursor = page.nextCursor
+      epoch = page.epoch ?? epoch
       if (!page.hasMore) return
     }
   }
 
   /**
-   * A cursor older than the 90-day feed window cannot be served incrementally.
-   * The mirror is replaced from the visible live set; pending outbox rows are
-   * preserved (the server resolves their conflicts on push).
+   * A cursor the feed cannot serve incrementally (older than the 90-day
+   * window, ahead of the feed, or from another database epoch after a
+   * restore). The mirror is replaced from the visible live set; pending outbox
+   * rows are preserved (the server resolves their conflicts on push).
+   *
+   * The cursor is the first page's: the server reads it before any row, so a
+   * change committed while the pages are read has a higher `seq` and arrives
+   * with the next pull. It **replaces** the stored cursor, which a restored
+   * feed may have put below this device's old one.
    */
   const bootstrapAll = async (store: LocalStore): Promise<void> => {
     let offset = 0
+    let pageToken: string | undefined
     let cursor = 0
+    let epoch: string | undefined
     let first = true
     for (;;) {
-      const page = await transport.bootstrap(offset, PULL_LIMIT)
+      const page = await transport.bootstrap(offset, PULL_LIMIT, pageToken)
       if (first) {
         await store.clearMirror()
         cursor = page.cursor
+        epoch = page.epoch
         first = false
       }
       await store.mergeServer(page.items)
       if (!page.hasMore) break
-      if (page.nextOffset <= offset) break
+      if (page.nextPageToken !== undefined) {
+        // Keyset paging; offset still advances for a server that ignores it.
+        if (page.nextPageToken === pageToken) break
+        pageToken = page.nextPageToken
+      } else if (page.nextOffset <= offset) break
       offset = page.nextOffset
     }
-    await store.setCursor(cursor)
+    await store.resetCursor(cursor, epoch)
   }
 
   /**
@@ -306,7 +448,8 @@ export const createSyncEngine = (transport: SyncTransport): SyncEngine => {
   const pushAll = async (store: LocalStore): Promise<void> => {
     // The stored anchor is authoritative only for the first un-acked entry per
     // entity; later entries chain off the version returned by the previous
-    // request (`docs/sync-protocol-draft.md` §4.1/§4.3).
+    // request (`docs/sync-protocol-draft.md` §4.1/§4.3). `ack` also writes
+    // that version into the queued entries, for a link a later pass sends.
     const versionByEntity = new Map<string, number>()
 
     for (;;) {
@@ -333,6 +476,10 @@ export const createSyncEngine = (transport: SyncTransport): SyncEngine => {
       try {
         response = await transport.push(entries)
       } catch (cause) {
+        if (isRefusedBatch(cause)) {
+          await quarantine(store, marked, cause)
+          continue
+        }
         // A 403 means this entry can never be applied (the row went private,
         // or belongs to another household). Retrying would fail forever and
         // block every later entry, so drop that entity's queue and mirror row.
@@ -357,7 +504,8 @@ export const createSyncEngine = (transport: SyncTransport): SyncEngine => {
       const repairedRows: Array<SyncEntityRow> = []
       const repairedOriginalIds = new Set<string>()
       const failures: Array<SyncFailure & EntityRef> = []
-      const resolved: Array<EntityRef> = []
+      const resolved: Array<EntityRef & { readonly version: number }> = []
+      const purged: Array<EntityRef> = []
       let restoreRefusal: HabitRestoreRefused | undefined
 
       for (const result of response.results) {
@@ -494,11 +642,18 @@ export const createSyncEngine = (transport: SyncTransport): SyncEngine => {
           })
           continue
         }
+        // A tombstone with no row: the server hard-purged it (§6.1). The pull
+        // keeps a row with queued edits instead of removing it, so drop it
+        // here once the entry is acked, or it would linger as a live row.
+        if (result._tag === 'tombstone' && result.item === undefined) {
+          purged.push(result)
+        }
         // Any non-rejected result resolved this entity on the server, even when
         // the response omits the authoritative row (tests, already-applied).
         resolved.push({
           entityType: result.entityType,
           entityId: result.entityId,
+          version: result.version,
         })
         versionByEntity.set(
           entityKey(result.entityType, result.entityId),
@@ -520,6 +675,9 @@ export const createSyncEngine = (transport: SyncTransport): SyncEngine => {
       for (const entityId of repairedOriginalIds) {
         await store.removeFromMirror('habitEntry', entityId)
       }
+      for (const ref of purged) {
+        await store.removeFromMirror(ref.entityType, ref.entityId)
+      }
       // The undo was acked (so it cannot loop), but the user asked to restore a
       // habit the server permanently refused: report it now that the mirror is
       // consistent. `syncNow` turns this into a visible error.
@@ -531,8 +689,16 @@ export const createSyncEngine = (transport: SyncTransport): SyncEngine => {
 
   return {
     sync: async store => {
-      await pullAll(store)
+      // A pull that fails (a page this build cannot read, a 5xx) must not
+      // also strand the outbox: push anyway, then report the pull failure.
+      let pullFailure: { readonly cause: unknown } | undefined
+      try {
+        await pullAll(store)
+      } catch (cause) {
+        pullFailure = { cause }
+      }
       await pushAll(store)
+      if (pullFailure !== undefined) throw pullFailure.cause
     },
   }
 }

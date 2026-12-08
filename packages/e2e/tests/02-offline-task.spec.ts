@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test'
 import {
   API_URL,
   expect,
@@ -8,12 +9,31 @@ import {
 } from './support'
 
 /**
+ * Today's quick-add: the floating «ساختن چیز تازه» menu → «کار تازه», due
+ * «امروز», so the task belongs in the «کارهای امروز» list.
+ */
+const quickAddTask = async (page: Page, title: string) => {
+  await page.getByRole('button', { name: 'ساختن چیز تازه' }).click()
+  await page.getByRole('menuitem', { name: 'کار تازه' }).click()
+  const dialog = page.getByRole('dialog', { name: 'کار تازه' })
+  await dialog.getByLabel('عنوان کار').fill(title)
+  await dialog.getByRole('button', { name: 'موعد' }).click()
+  const picker = page.getByRole('dialog', { name: 'انتخاب تاریخ موعد' })
+  await picker.getByRole('button', { name: 'امروز', exact: true }).click()
+  await picker.getByRole('button', { name: 'تأیید' }).click()
+  await expect(picker).toBeHidden()
+  await dialog.getByRole('button', { name: 'ساختن', exact: true }).click()
+  await expect(dialog).toBeHidden()
+}
+
+/**
  * Gate flow 2 (#81/#84): offline quick-add → reload while offline → reconnect
  * → the rows converge on both devices.
  *
- * Offline seam: the SPA is served by Vite in dev and its service worker
- * deliberately caches no app shell (`apps/web/public/sw.js`), so a real
- * `context.setOffline(true)` reload cannot load the document at all. The flow
+ * Offline seam: the SPA is served by Vite in dev, and the service worker only
+ * keeps a built app shell (index.html plus the hashed `/assets/*` files, see
+ * `apps/web/public/sw.js`), not Vite's dev modules, so a real
+ * `context.setOffline(true)` reload cannot load the app in dev. The flow
  * instead makes the browser *believe* it is offline (`navigator.onLine` is
  * false, the app's own signal) and cuts the API origin: the document still
  * comes from Vite, while auth, `/today` and the sync engine all fail. That is
@@ -36,10 +56,7 @@ test('flow 2: offline quick-adds survive a reload and converge on both devices',
 
   // ── A adds a task online and waits for it to be acknowledged ───────────
   await alicePage.goto('/today')
-  const composer = alicePage.getByLabel('کار تازه برای امروز')
-  await expect(composer).toBeEnabled()
-  await composer.fill(syncedTitle)
-  await composer.press('Enter')
+  await quickAddTask(alicePage, syncedTitle)
   await expect(
     alicePage.getByRole('list', { name: 'کارهای امروز' }),
   ).toContainText(syncedTitle)
@@ -64,19 +81,16 @@ test('flow 2: offline quick-adds survive a reload and converge on both devices',
   await alice.route(`${API_URL}/**`, route => route.abort('connectionrefused'))
   await alicePage.reload()
 
-  await expect(alicePage.locator('[data-today-source]')).toHaveAttribute(
-    'data-offline',
-    'true',
-  )
-  await expect(alicePage.locator('[data-today-source]')).toContainText('آفلاین')
+  const source = alicePage.locator('main [role="status"][data-offline]')
+  await expect(source).toHaveAttribute('data-offline', 'true')
+  await expect(source).toContainText('آفلاین')
   // The acknowledged row survived because it was in IndexedDB, not memory.
   await expect(
     alicePage.getByRole('list', { name: 'کارهای امروز' }),
   ).toContainText(syncedTitle)
 
   // ── A second task is queued while offline, then survives another reload ─
-  await composer.fill(offlineTitle)
-  await composer.press('Enter')
+  await quickAddTask(alicePage, offlineTitle)
   await expect(
     alicePage.getByRole('list', { name: 'کارهای امروز' }),
   ).toContainText(offlineTitle)
