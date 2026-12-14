@@ -1,6 +1,5 @@
 /**
- * Persian copy for a durable sync failure marker, ported from
- * `apps/web/src/lib/sync-copy.ts`.
+ * Persian copy for a durable sync failure marker.
  *
  * `InvalidPatch`/`ValidationError` cannot succeed by resending, so the copy
  * points at the data. `UniqueViolation` can converge from the mirror's current

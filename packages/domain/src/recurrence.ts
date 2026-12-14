@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { Temporal } from 'temporal-polyfill/full'
-import { IsoWeekday } from './common.js'
+import { FIXED_WEEK_START, IsoWeekday } from './common.js'
 import { plainDateOf } from './local-date.js'
 import { LocalDate } from './planning/common.js'
 
@@ -25,9 +25,12 @@ import { LocalDate } from './planning/common.js'
  * - **Month and year fields are Jalali.** `byMonthDay` means "the Nth day of
  *   the Jalali month" and yearly rules use the anchor's **Jalali** month.
  *   `byDay` is an ISO weekday (1 = Monday … 7 = Sunday), the calendar-neutral
- *   numbering the domain already uses. Weeks are ISO weeks (Monday start),
- *   fixed rather than the user's display week-start preference: a recurrence
- *   rule must not change meaning when a display preference changes.
+ *   numbering the domain already uses. The "every N weeks" grid counts
+ *   Saturday–Friday weeks (`FIXED_WEEK_START`, the same week a habit streak
+ *   counts in, ADR-0007), fixed rather than the user's display week-start
+ *   preference: a recurrence rule must not change meaning when a display
+ *   preference changes. A biweekly Sat/Sun/Mon rule therefore repeats as one
+ *   block (Sat, Sun, Mon, then two weeks later), as a Persian week reads.
  * - `weekly` without `byDay` repeats on the anchor's weekday. `monthly`
  *   without `byMonthDay`/`nthWeekday` repeats on the anchor's day of month.
  *   `daily` has no by-fields; `yearly` uses the anchor's Jalali month with an
@@ -44,6 +47,9 @@ import { LocalDate } from './planning/common.js'
  * - Expansion is bounded (`MAX_PERIODS`): a rule that can never match (e.g. a
  *   yearly rule on the 31st of a 30-day Jalali month) returns no occurrences
  *   instead of looping forever.
+ * - Expansion cost does not grow with the series' age: a rule without a
+ *   `count` starts at the first period that can reach `from` (arithmetic, no
+ *   scan). A `count` rule still counts from the anchor.
  *
  * Dates are ISO `PlainDate`s (`YYYY-MM-DD`) in the returned arrays; Jalali is
  * a projection used for rule arithmetic, never a persisted field.
@@ -180,8 +186,13 @@ const toJalali = (date: Temporal.PlainDate): Temporal.PlainDate =>
 export const isoWeekday = (date: Temporal.PlainDate): number =>
   toIso(date).dayOfWeek
 
-const isoWeekStart = (date: Temporal.PlainDate): Temporal.PlainDate =>
-  toIso(date).subtract({ days: toIso(date).dayOfWeek - 1 })
+/** Day offset of an ISO weekday inside the fixed week (Saturday = 0). */
+const weekOffset = (isoDay: number): number =>
+  (isoDay - FIXED_WEEK_START + 7) % 7
+
+/** The fixed week's first day (Saturday) on or before `date`. */
+const weekStart = (date: Temporal.PlainDate): Temporal.PlainDate =>
+  toIso(date).subtract({ days: weekOffset(toIso(date).dayOfWeek) })
 
 const sortedUnique = (values: ReadonlyArray<number>): ReadonlyArray<number> =>
   [...new Set(values)].sort((a, b) => a - b)
@@ -205,9 +216,11 @@ const weeklyCandidates = (
   rule: RecurrenceRule,
   period: number,
 ): ReadonlyArray<Temporal.PlainDate> => {
-  const block = isoWeekStart(anchor).add({ days: period * rule.interval * 7 })
-  const days = sortedUnique(rule.byDay ?? [isoWeekday(anchor)])
-  return days.map(day => block.add({ days: day - 1 }))
+  const block = weekStart(anchor).add({ days: period * rule.interval * 7 })
+  const offsets = sortedUnique(
+    (rule.byDay ?? [isoWeekday(anchor)]).map(weekOffset),
+  )
+  return offsets.map(offset => block.add({ days: offset }))
 }
 
 /** Days selected inside one Jalali month (for monthly/yearly rules). */
@@ -283,18 +296,52 @@ const periodStart = (
   anchor: Temporal.PlainDate,
   period: number,
 ): Temporal.PlainDate => {
-  const jalali = toJalali(anchor)
   switch (rule.frequency) {
     case 'daily':
       return toIso(anchor).add({ days: period * rule.interval })
     case 'weekly':
-      return isoWeekStart(anchor).add({ days: period * rule.interval * 7 })
+      return weekStart(anchor).add({ days: period * rule.interval * 7 })
     case 'monthly':
-      return jalali.with({ day: 1 }).add({ months: period * rule.interval })
+      return toJalali(anchor)
+        .with({ day: 1 })
+        .add({ months: period * rule.interval })
     case 'yearly':
-      return jalali
+      return toJalali(anchor)
         .with({ month: 1, day: 1 })
         .add({ years: period * rule.interval })
+  }
+}
+
+/**
+ * The first period whose candidates can fall on or after `from` — pure
+ * arithmetic, so a five-year-old daily series does not walk five years of
+ * periods to show one month. Never later than the true first period (it may
+ * be earlier only for sparse yearly rules, which the loop then skips).
+ */
+const firstPeriodFrom = (
+  rule: RecurrenceRule,
+  anchor: Temporal.PlainDate,
+  from: Temporal.PlainDate,
+): number => {
+  switch (rule.frequency) {
+    case 'daily':
+      return Math.ceil(anchor.until(from).days / rule.interval)
+    case 'weekly':
+      // A period's last day is its week start + 6.
+      return Math.ceil(
+        (weekStart(anchor).until(from).days - 6) / (7 * rule.interval),
+      )
+    case 'monthly': {
+      const a = toJalali(anchor)
+      const f = toJalali(from)
+      return Math.ceil(
+        ((f.year - a.year) * 12 + f.month - a.month) / rule.interval,
+      )
+    }
+    case 'yearly':
+      return Math.ceil(
+        (toJalali(from).year - toJalali(anchor).year) / rule.interval,
+      )
   }
 }
 
@@ -356,7 +403,14 @@ export const expandOccurrences = (
   const countBound = rule.end._tag === 'count' ? rule.end.count : undefined
   let counted = 0
 
-  for (let period = 0; period < MAX_PERIODS; period += 1) {
+  // Periods before `from` only matter to a `count` budget; without one they
+  // are skipped arithmetically instead of generated and discarded.
+  const firstPeriod =
+    countBound === undefined && from !== undefined
+      ? Math.max(0, firstPeriodFrom(rule, anchor, from))
+      : 0
+
+  for (let period = firstPeriod; period < MAX_PERIODS; period += 1) {
     if (
       upper !== undefined &&
       Temporal.PlainDate.compare(periodStart(rule, anchor, period), upper) > 0

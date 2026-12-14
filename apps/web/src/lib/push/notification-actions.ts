@@ -3,8 +3,7 @@ import { Array, Data, Effect, Option, Schema } from 'effect'
 import { API_URL } from '../config'
 
 /**
- * The page half of the Done/Snooze wiring (tickets #20, #61), ported from
- * `apps/web/src/lib/push/notification-actions.ts`.
+ * The page half of the Done/Snooze wiring (tickets #20, #61).
  *
  * The service worker cannot own the signed-in session's UI state, so on a
  * notification action it appends a durable record to this device-local queue

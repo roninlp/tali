@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { Cause, Effect, Exit, Option } from 'effect'
+import { SqlError } from 'effect/sql'
 import type { HouseholdId, UserId } from '@tali/domain'
 import {
   readScoped,
@@ -254,7 +255,15 @@ describe('readScoped', () => {
       readScoped({
         viewer: owner,
         id: 'row-1',
-        find: () => Effect.fail(new Error('db down')),
+        find: () =>
+          Effect.fail(
+            new SqlError.SqlError({
+              reason: new SqlError.ConnectionError({
+                cause: null,
+                message: 'db down',
+              }),
+            }),
+          ),
         onViolation: violation => ({ _tag: 'Denied', violation }),
       }),
     )

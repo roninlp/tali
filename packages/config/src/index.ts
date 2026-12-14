@@ -18,6 +18,12 @@ export const DEFAULT_CAPTURE_BASE_URL =
 export const DEFAULT_CAPTURE_MODEL = 'deepseek-v4.1-flash'
 /** A non-generic UA; the gateway rejects the SDK default. */
 export const DEFAULT_CAPTURE_USER_AGENT = 'tali-capture/0.1'
+/**
+ * Dissect runs per UTC day across every user (ADR-0012 §9). The per-user
+ * hourly cap alone does not bound spend, because registration mints users;
+ * this one counter does. `CAPTURE_DAILY_BUDGET` overrides it.
+ */
+export const DEFAULT_CAPTURE_DAILY_BUDGET = 500
 
 /**
  * The Worker's cron expressions, shared by the Alchemy stack and the Worker's

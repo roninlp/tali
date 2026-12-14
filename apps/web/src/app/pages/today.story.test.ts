@@ -1,5 +1,6 @@
 import { Effect, Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
+import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Menu, MenuEvents, RadioGroup, RadioGroupEvents } from 'effect/ui/kit'
 import { Story } from 'effect/ui/testing'
@@ -19,10 +20,12 @@ import type { SyncSnapshot } from '../data/sync'
 import {
   CompleteTask,
   CreateTask,
+  RefreshTodayServer,
   TapHabit,
   TodayMessage,
   TodayPageNoDeps,
   UndoCompleteTask,
+  currentServerRead,
 } from './today'
 
 /**
@@ -46,6 +49,7 @@ const snapshot: SyncSnapshot = {
   pending: 0,
   failed: 0,
   pendingKeys: [],
+  ackedAt: 0,
   mirror: mirrorSnapshot({
     tasks: [
       mirrorTask({
@@ -70,6 +74,9 @@ const snapshot: SyncSnapshot = {
   maybeError: Option.none(),
 }
 
+/** A `/today` read that failed (or has not run): the mirror paints alone. */
+const noServerRead = { requestedAt: 0, maybeModel: Option.none() }
+
 const preferences = defaultPreferences(USER_ID, {
   timeZone: 'Asia/Tehran',
   weekStart: 'saturday',
@@ -79,7 +86,7 @@ const preferences = defaultPreferences(USER_ID, {
 const loadedStory = Effect.gen(function* () {
   const story = yield* Story.make(TodayPageNoDeps, { preferences })
 
-  story.loaded('mirror', snapshot).loaded('server', Option.none())
+  story.loaded('mirror', snapshot).loaded('server', noServerRead)
 
   return story
 })
@@ -205,7 +212,7 @@ it.effect(
       const scene = yield* HtmlScene.make(TodayPageNoDeps, { preferences })
 
       scene.loaded('mirror', snapshot)
-      scene.loaded('server', Option.none())
+      scene.loaded('server', noServerRead)
 
       scene
         .childEmit(
@@ -237,7 +244,7 @@ it.effect('renders the dashboard and opens the create menu', () =>
     const scene = yield* HtmlScene.make(TodayPageNoDeps, { preferences })
 
     scene.loaded('mirror', snapshot)
-    scene.loaded('server', Option.none())
+    scene.loaded('server', noServerRead)
 
     scene.expect(HtmlLocator.role('heading', { name: 'امروز' }))
     scene.expect(HtmlLocator.role('heading', { name: 'کارهای امروز' }))
@@ -416,3 +423,57 @@ it.effect(
       scene.expect(HtmlLocator.role('heading', { name: 'یادداشت‌های پین‌شده' }))
     }),
 )
+it.effect(
+  'refetches /today when writes were acked after it was requested',
+  () =>
+    Effect.gen(function* () {
+      const story = yield* Story.make(TodayPageNoDeps, { preferences })
+
+      story
+        .loaded('server', { requestedAt: 100, maybeModel: Option.none() })
+        .loaded('mirror', { ...snapshot, ackedAt: 50 })
+
+      assert.strictEqual(story.pending.length, 0, 'the read already has them')
+
+      // A pass (here, or in another tab) acked a write made on Tasks.
+      story
+        .loaded('mirror', { ...snapshot, ackedAt: 200 })
+        .expectExact(RefreshTodayServer.make())
+        .resolve(RefreshTodayServer, Component.noop)
+    }),
+)
+
+it('paints the mirror over a /today read older than the last ack', () => {
+  const completed = { ...snapshot, ackedAt: 200 }
+
+  const read = (requestedAt: number) =>
+    AsyncResult.success({
+      requestedAt,
+      maybeModel: Option.some({
+        today: '2026-10-30',
+        tomorrow: '2026-10-31',
+        timeZone: 'Asia/Tehran',
+        tasks: [{ id: 'task-1', title: 'خرید نان', status: 'todo' }],
+        notes: [],
+        counts: {
+          tasks: 1,
+          overdue: 0,
+          events: 0,
+          reminders: 0,
+          habits: 0,
+          notes: 0,
+        },
+        empty: {
+          tasks: false,
+          events: true,
+          reminders: true,
+          habits: true,
+          notes: true,
+        },
+      }),
+    })
+
+  // Requested before the completion was acked: it still shows the task open.
+  assert.isTrue(Option.isNone(currentServerRead(read(100), completed)))
+  assert.isTrue(Option.isSome(currentServerRead(read(300), completed)))
+})

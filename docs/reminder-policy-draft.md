@@ -1,6 +1,7 @@
 # Tali — Reminder Scheduling Policy (Draft)
 
-> **Status:** PROTOTYPE — a proposed policy for the owner + developer to react to. Not a final contract.
+> **Status:** Living spec — the code cites it as the reference for reminder scheduling (tiers, quiet hours, snooze, the missed inbox). Parts still read as the original draft (its decision points and recommendations); where it and the code disagree, the code is authoritative and the gap is a doc bug. Status reviewed 2026-12-07.
+> **Effect version:** 4.2 (pnpm catalog).
 > **Ticket:** [#13](https://github.com/roninlp/tali/issues/13) (HITL grilling)
 > **Source authority:** `docs/product-requirements-v2.html` §8 (FR-REM-01/02/03 + edge cases) and §2.4 (principles 4 «احترام به تمرکز» and 7 «قابل اعتماد بودن»), `docs/must-have-feature-map.html` FR-REM-01/02/03 + Slice 3 + §10 acceptance, `docs/domain-model-draft.md` §3.6 (`Reminder`, `ReminderDispatch`, `ReminderLink`).
 

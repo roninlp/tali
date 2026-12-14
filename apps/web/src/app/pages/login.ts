@@ -76,7 +76,8 @@ export const LoginEvents = UiSchema.TaggedEnum({
 export type LoginEvents = typeof LoginEvents.Type
 
 export class SignIn extends Command.Service<SignIn>()('auth/SignIn', {
-  args: { email: Schema.String, password: Schema.String },
+  // `Redacted`, so the Command's span (and the dev tracer) never carries it.
+  args: { email: Schema.String, password: Schema.Redacted(Schema.String) },
   success: LoginMessage,
 }) {
   static readonly layer = this.toLayer(
@@ -95,7 +96,7 @@ export class SignIn extends Command.Service<SignIn>()('auth/SignIn', {
           }
 
           const maybeLoginKey = yield* Effect.option(
-            credentials.derive(password, maybeEmail.value),
+            credentials.derive(Redacted.value(password), maybeEmail.value),
           )
 
           if (Option.isNone(maybeLoginKey)) {
@@ -167,7 +168,7 @@ const LoginForm = Html.component({
       }).run(
         SignIn.make({
           email: form.values.email.trim(),
-          password: Redacted.value(form.values.password),
+          password: form.values.password,
         }),
       )
     },

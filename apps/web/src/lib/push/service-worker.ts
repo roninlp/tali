@@ -4,8 +4,7 @@ import { urlBase64ToUint8Array } from './config'
 import type { PushSubscriptionJson } from './subscription'
 
 /**
- * Small, framework-free helpers around the service worker, ported from
- * `apps/web/src/lib/push/service-worker.ts`.
+ * Small, framework-free helpers around the service worker.
  *
  * Registration is best-effort: browsers without service-worker/push support
  * (or a blocked registration) must leave the rest of the app usable.

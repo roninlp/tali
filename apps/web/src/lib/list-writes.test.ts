@@ -25,6 +25,7 @@ import {
   setListItemCheckedInMirror,
   uncheckListItemInMirror,
   updateListInMirror,
+  updateListItemInMirror,
   writeListSettingIfLatest,
 } from './list-writes'
 
@@ -252,6 +253,37 @@ describe('list mirror writes', () => {
       '2026-10-20T09:11:00.000Z',
     )
     expect((await store.pending()).length).toBe(pendingBefore)
+
+    store.close()
+  })
+
+  test('refuses a blank rename, like create and the server', async () => {
+    const store = await open()
+
+    const listId = await createListInMirror(
+      store,
+      { title: 'خرید' },
+      uuidV7(1_700_000_000_340),
+      '2026-10-20T09:00:00.000Z',
+    )
+
+    const itemId = await createListItemInMirror(
+      store,
+      listId,
+      { name: 'نان', order: 1 },
+      uuidV7(1_700_000_000_341),
+      '2026-10-20T09:00:00.000Z',
+    )
+
+    await expect(
+      updateListItemInMirror(
+        store,
+        itemId,
+        { name: '   ' },
+        '2026-10-20T09:05:00.000Z',
+      ),
+    ).rejects.toThrow('an item needs a name')
+    expect((await store.get('listItem', itemId))?.data.name).toBe('نان')
 
     store.close()
   })

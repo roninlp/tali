@@ -7,7 +7,12 @@ import {
 } from '@tali/domain'
 import { PushSubscriptionRepo } from '@tali/sql'
 import { AuthService } from './auth-service.js'
-import { fail, json, unexpectedFailure } from './http-envelope.js'
+import {
+  fail,
+  json,
+  unauthorizedFailure,
+  unexpectedFailure,
+} from './http-envelope.js'
 import { sessionResolver } from './principal.js'
 import { PushConfig } from '@tali/push'
 
@@ -72,8 +77,10 @@ export const PushRoutes = HttpRouter.use(router =>
         }
         const now = new Date().toISOString()
 
+        // One batch: store the device and drop the user's oldest ones past
+        // `MAX_PUSH_SUBSCRIPTIONS_PER_USER`.
         yield* subscriptions
-          .upsert(
+          .register(
             PushSubscription.insert.make({
               userId: context.user.id,
               endpoint: input.endpoint,
@@ -91,7 +98,7 @@ export const PushRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
           },
           unexpectedFailure('Malformed push subscription'),
         ),

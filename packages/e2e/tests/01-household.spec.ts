@@ -40,7 +40,7 @@ test('flow 1: two accounts meet in one household', async ({
 
     // ── A creates the household and gets the invite code ─────────────────
     await alicePage.getByLabel('نام خانه').fill(`خانهٔ گیت ${tag}`)
-    await alicePage.getByRole('button', { name: 'ساختن خانه' }).click()
+    await alicePage.getByRole('button', { name: 'ساخت خانه' }).click()
     await expect(
       alicePage.getByRole('heading', { name: 'خانه ساخته شد' }),
     ).toBeVisible()
@@ -67,7 +67,7 @@ test('flow 1: two accounts meet in one household', async ({
 
     await expect(bobPage).toHaveURL(/\/household$/)
     await bobPage.getByLabel('کد دعوت').fill(inviteCode)
-    await bobPage.getByRole('button', { name: 'پیوستن' }).click()
+    await bobPage.getByRole('button', { name: 'پیوستن به خانه' }).click()
 
     await expect(bobPage).toHaveURL(/\/today$/)
     await expect(

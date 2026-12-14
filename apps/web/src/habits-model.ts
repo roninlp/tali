@@ -34,7 +34,7 @@ import {
 } from './lib/mirror-field'
 
 /**
- * Habit read models, ported from `apps/web/src/lib/habits/model.ts`.
+ * Habit read models.
  *
  * The mirror is the only read source: habits and their entries render online
  * and offline from the same rows. The streak is always recomputed with the

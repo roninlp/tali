@@ -19,3 +19,12 @@ const MESSAGES: Record<AuthFailureCode, string> = {
 
 export const authErrorMessage = (code: AuthFailureCode): string =>
   MESSAGES[code]
+
+/**
+ * Registration shares the codes, but its `RateLimited` is the per-network
+ * sign-up limit, not failed sign-in attempts.
+ */
+export const registerErrorMessage = (code: AuthFailureCode): string =>
+  code === 'RateLimited'
+    ? 'از این شبکه حساب‌های زیادی ساخته شده است. کمی بعد دوباره تلاش کنید.'
+    : authErrorMessage(code)

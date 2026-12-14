@@ -67,7 +67,7 @@ const describe = (snapshot: SyncSnapshot): SyncDescription => {
 const PILL_CLASS =
   'badge badge-sm h-7 gap-1.5 border-base-300 bg-base-100 px-2.5 text-[0.72rem] whitespace-nowrap text-base-content/70'
 
-const SyncPill = Html.component({
+export const SyncPill = Html.component({
   name: 'SyncPill',
   model: Schema.Struct({}),
   message: Schema.Never,
@@ -103,8 +103,9 @@ const SyncPill = Html.component({
       onSuccess: ({ value }) => {
         const { tone, label } = describe(value)
 
+        // Only the label is the live region, so a screen reader hears a state
+        // change ("offline", "3 waiting"), not every pass toggling the "…".
         return h.span
-          .attr('role', 'status')
           .attr('data-sync-tone', tone)
           .attr('title', Option.getOrUndefined(value.maybeError))
           .class(PILL_CLASS)
@@ -112,8 +113,10 @@ const SyncPill = Html.component({
             h.span
               .attr('aria-hidden', 'true')
               .class(`size-1.5 rounded-full ${DOT_CLASS[tone]}`),
-            label,
-            value.isSyncing ? '…' : undefined,
+            h.span.attr('role', 'status').children(label),
+            value.isSyncing
+              ? h.span.attr('aria-hidden', 'true').children('…')
+              : undefined,
           )
       },
     }),

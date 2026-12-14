@@ -148,11 +148,15 @@ const writeToken = async (
   )
 }
 
-/** An edit instant relative to the lab's real clock. */
-const future = (offsetMs: number): string =>
-  new Date(Date.now() + 60_000 + offsetMs).toISOString()
-const past = (offsetMs: number): string =>
-  new Date(Date.now() - 60_000 + offsetMs).toISOString()
+/** An edit instant on a device clock that runs a minute slow. */
+const slow = (): string => new Date(Date.now() - 60_000).toISOString()
+
+/**
+ * How far a device clock may drift from the real one, both ways. Every write
+ * uses its device's clock, so the oracles below must hold for a slow device
+ * as much as for a fast one.
+ */
+const clockSkew = fc.integer({ min: -120_000, max: 120_000 })
 
 interface Probe {
   readonly id: string
@@ -162,8 +166,9 @@ interface Probe {
 
 /**
  * Two devices write **disjoint fields** from the same base version, then sync
- * concurrently. Field-level LWW must keep both writes; a resolver that
- * clobbers the row with one patch loses one of them.
+ * concurrently: A's title edit on a slow clock, B's priority edit on B's
+ * skewed one. The three-way merge must keep both writes whatever the clocks
+ * say; a resolver that settles the row by one patch's timestamp loses one.
  */
 const runDisjointProbe = async (
   devices: readonly [Device, Device],
@@ -179,7 +184,6 @@ const runDisjointProbe = async (
       entityId: id,
       op: 'upsert',
       patch: { title: 'probe', priority: 'medium' },
-      now: future(0),
     },
     `${run}-probe${step}-create`,
   )
@@ -193,7 +197,8 @@ const runDisjointProbe = async (
       entityId: id,
       op: 'upsert',
       patch: { title: expectedTitle },
-      now: future(10_000),
+      // An offline edit on a slow clock: older than any commit it races.
+      now: slow(),
     },
     `${run}-probe${step}-title`,
   )
@@ -204,7 +209,6 @@ const runDisjointProbe = async (
       entityId: id,
       op: 'upsert',
       patch: { priority: 'high' },
-      now: future(11_000),
     },
     `${run}-probe${step}-priority`,
   )
@@ -231,15 +235,15 @@ const runLwwProbe = async (
       entityId: id,
       op: 'upsert',
       patch: { title: 'base' },
-      now: future(0),
     },
     `${run}-lww${step}-create`,
   )
   await syncDevice(devices[0])
   await syncDevice(devices[1])
 
-  // The newer edit is written and pushed first; the older edit arrives last
-  // with a stale anchor and an older `clientUpdatedAt`.
+  // The newer edit is written and pushed first; the older edit (a device
+  // clock running slow) arrives last with a stale anchor. Both changed the
+  // title, so this is a real same-field race.
   await queueWrite(
     devices[0],
     {
@@ -247,7 +251,6 @@ const runLwwProbe = async (
       entityId: id,
       op: 'upsert',
       patch: { title: newer },
-      now: future(10_000),
     },
     `${run}-lww${step}-newer`,
   )
@@ -260,7 +263,7 @@ const runLwwProbe = async (
       entityId: id,
       op: 'upsert',
       patch: { title: `lww-older-${step}` },
-      now: past(0),
+      now: slow(),
     },
     `${run}-lww${step}-older`,
   )
@@ -376,12 +379,14 @@ describe('two-device convergence', () => {
           minLength: 1,
           maxLength: MAX_STEPS,
         }),
-        async tokens => {
+        clockSkew,
+        clockSkew,
+        async (tokens, skewA, skewB) => {
           const account = await registerAccount('sim')
           await createHousehold(account)
           const devices: readonly [Device, Device] = [
-            await openDevice(account, 'A'),
-            await openDevice(account, 'B'),
+            await openDevice(account, 'A', skewA),
+            await openDevice(account, 'B', skewB),
           ]
           try {
             const probes = await runProgram(devices, makeSlots(), tokens)

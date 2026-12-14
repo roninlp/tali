@@ -1,6 +1,7 @@
-import { Data, Effect } from 'effect'
+import { Data, Effect, Option } from 'effect'
 import type { HttpServerRequest } from 'effect/http'
 import {
+  defaultPreferences,
   type HouseholdId,
   type PreferenceDefaults,
   type SessionContext,
@@ -9,7 +10,6 @@ import {
 } from '@tali/domain'
 import { AuthService } from './auth-service.js'
 import { SESSION_COOKIE } from './http-envelope.js'
-import { PreferencesService } from './preferences-service.js'
 
 /**
  * One session → one principal, for every authenticated edge.
@@ -66,35 +66,35 @@ export const profileDefaults = (
 })
 
 /**
- * The stored preferences, or the Persian-first defaults seeded from the
- * profile when the user has never opened settings.
+ * Raw token → principal (the RPC edge reads the `cookie` header itself). The
+ * session and its stored preferences come from `AuthService` in one read; a
+ * user who has never opened settings gets the Persian-first defaults seeded
+ * from the profile.
  */
-export const preferencesOf = (
-  context: SessionContext,
-): Effect.Effect<UserPreferences, never, PreferencesService> =>
+export const principalFromToken = (
+  token: string,
+): Effect.Effect<Principal, Unauthorized, AuthService> =>
   Effect.gen(function* () {
-    const preferences = yield* PreferencesService
-    return yield* preferences.get(context.user.id, profileDefaults(context))
+    const auth = yield* AuthService
+    const { context, preferences } = yield* auth.principal(token)
+    return {
+      context,
+      preferences: Option.getOrElse(preferences, () =>
+        defaultPreferences(context.user.id, profileDefaults(context)),
+      ),
+    }
   })
 
 /** Cookie value → principal. */
 export const principalOf = (
   request: HttpServerRequest.HttpServerRequest,
-): Effect.Effect<Principal, Unauthorized, AuthService | PreferencesService> =>
+): Effect.Effect<Principal, Unauthorized, AuthService> =>
   Effect.gen(function* () {
-    const context = yield* sessionOf(request)
-    const preferences = yield* preferencesOf(context)
-    return { context, preferences }
-  })
-
-/** Raw token → principal (the RPC edge reads the `cookie` header itself). */
-export const principalFromToken = (
-  token: string,
-): Effect.Effect<Principal, Unauthorized, AuthService | PreferencesService> =>
-  Effect.gen(function* () {
-    const context = yield* sessionFromToken(token)
-    const preferences = yield* preferencesOf(context)
-    return { context, preferences }
+    const token = request.cookies[SESSION_COOKIE]
+    if (token === undefined) {
+      return yield* new Unauthorized()
+    }
+    return yield* principalFromToken(token)
   })
 
 /**
@@ -118,18 +118,17 @@ export const requireHousehold = (
     : Effect.succeed(context.householdId)
 
 /**
- * The implementations a plain-HTTP route captures at layer scope.
+ * The implementation a plain-HTTP route captures at layer scope.
  *
  * A route handler may declare service requirements of its own; `HttpRouter`
  * resolves them when the router's layer is built. The binding here is instead
- * about reuse: `sessionOf` and `principalOf` take `AuthService` (and
- * `PreferencesService`) in their requirement channel, while a route already
- * captures those services at layer scope when it registers its handlers. The
- * bound forms below close over that captured pair, so a handler calls them like
- * the plain function without threading the services through its own effect.
+ * about reuse: `sessionOf` and `principalOf` take `AuthService` in their
+ * requirement channel, while a route already captures it at layer scope when
+ * it registers its handlers. The bound forms below close over that captured
+ * service, so a handler calls them like the plain function without threading
+ * it through its own effect.
  */
 type AuthServiceShape = Effect.Success<typeof AuthService>
-type PreferencesServiceShape = Effect.Success<typeof PreferencesService>
 
 /** `sessionOf`, bound to the route's captured `AuthService`. */
 export const sessionResolver =
@@ -139,13 +138,10 @@ export const sessionResolver =
   ): Effect.Effect<SessionContext, Unauthorized> =>
     sessionOf(request).pipe(Effect.provideService(AuthService, auth))
 
-/** `principalOf`, bound to the services the route captured at layer scope. */
+/** `principalOf`, bound to the route's captured `AuthService`. */
 export const principalResolver =
-  (auth: AuthServiceShape, preferences: PreferencesServiceShape) =>
+  (auth: AuthServiceShape) =>
   (
     request: HttpServerRequest.HttpServerRequest,
   ): Effect.Effect<Principal, Unauthorized> =>
-    principalOf(request).pipe(
-      Effect.provideService(AuthService, auth),
-      Effect.provideService(PreferencesService, preferences),
-    )
+    principalOf(request).pipe(Effect.provideService(AuthService, auth))

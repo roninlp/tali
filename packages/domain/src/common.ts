@@ -90,6 +90,14 @@ export const IsoWeekday = Schema.Int.check(
 )
 export type IsoWeekday = Schema.Schema.Type<typeof IsoWeekday>
 
+/**
+ * The product's fixed week start — Saturday, as an ISO weekday — for every
+ * rule whose meaning must not follow the display Week Start preference: a
+ * habit's counting week (ADR-0007) and the "every N weeks" grid of a
+ * recurrence rule (ADR-0004). One constant, so the two weeks cannot disagree.
+ */
+export const FIXED_WEEK_START: IsoWeekday = 6
+
 /** Real IANA time-zone identifiers only (validated by the platform's `Intl`). */
 export const isIanaTimeZone = Schema.makeFilter<string>(value => {
   try {

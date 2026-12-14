@@ -212,6 +212,97 @@ describe('EventService', () => {
     expect(row.title).toBe('قرار تازه')
   })
 
+  it('drops the exceptions when an edit moves the occurrence keys, unless it sets them', async () => {
+    const h = makeHarness()
+    const exceptions = [
+      {
+        id: uuidV7() as EventExceptionId,
+        instanceId: '2026-10-28',
+        action: 'delete' as const,
+        overrides: null,
+        createdAt: NOW,
+      },
+    ]
+    const weekly = {
+      frequency: 'weekly' as const,
+      interval: 1,
+      end: { _tag: 'never' as const },
+    }
+    const series = async (clientMutationId: string): Promise<EventId> => {
+      const id = uuidV7() as EventId
+      await h.svc(svc =>
+        svc.create(
+          viewer(),
+          {
+            clientMutationId,
+            id,
+            title: 'کلاس',
+            timing: timed,
+            recurrence: weekly,
+            exceptions,
+          },
+          NOW,
+        ),
+      )
+      return id
+    }
+    const update = (id: EventId, clientMutationId: string, patch: object) =>
+      h.svc(svc =>
+        svc.update(
+          viewer(),
+          { id, clientMutationId, patch },
+          '2026-10-20T10:00:00.000Z',
+        ),
+      )
+
+    // Same days, later hour: every key still names the same occurrence.
+    const later = await series('m-later')
+    const moved = await update(later, 'm-later-edit', {
+      timing: {
+        _tag: 'timed',
+        start: '2026-10-21T12:00:00.000Z',
+        end: '2026-10-21T13:00:00.000Z',
+      },
+    })
+    expect(moved.exceptions).toEqual(exceptions)
+
+    // Wednesday → Thursday: the Wednesday delete would orphan (or hit
+    // another occurrence), so the list is cleared.
+    const shifted = await series('m-shift')
+    const onThursday = await update(shifted, 'm-shift-edit', {
+      timing: {
+        _tag: 'timed',
+        start: '2026-10-22T10:00:00.000Z',
+        end: '2026-10-22T11:00:00.000Z',
+      },
+    })
+    expect(onThursday.exceptions).toEqual([])
+    expect(JSON.parse(h.rowOf(shifted)!.exceptions as string)).toEqual([])
+
+    // A new zone or rule grid moves the keys too.
+    const zoned = await series('m-zone')
+    expect(
+      (await update(zoned, 'm-zone-edit', { timeZone: 'Europe/Berlin' }))
+        .exceptions,
+    ).toEqual([])
+    const regridded = await series('m-grid')
+    expect(
+      (
+        await update(regridded, 'm-grid-edit', {
+          recurrence: { ...weekly, byDay: [3, 5] },
+        })
+      ).exceptions,
+    ).toEqual([])
+
+    // An edit that sets the list itself keeps what it sets.
+    const explicit = await series('m-explicit')
+    const kept = await update(explicit, 'm-explicit-edit', {
+      timeZone: 'Europe/Berlin',
+      exceptions,
+    })
+    expect(kept.exceptions).toEqual(exceptions)
+  })
+
   it('keeps the stored values for the fields a patch omits', async () => {
     const h = makeHarness()
     const id = uuidV7() as EventId

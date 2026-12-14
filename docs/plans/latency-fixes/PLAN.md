@@ -1,6 +1,7 @@
 # Latency P0 — plan, implementation and review protocol
 
 Status: implemented 5/5, reviewed; awaiting a deploy measurement
+(still outstanding as of 2026-12-07: no deploy measurement has been recorded)
 Base: `6bda4f209` (main, 2026-10-29)
 Branch: `perf/latency-p0`
 Scope: in-place fixes to the current Cloudflare + D1 + Solid stack. **No**
@@ -313,7 +314,7 @@ Review-driven fixes that landed:
 
 Verification on the merged branch:
 
-- `pnpm test` — 11 turbo tasks green (api, web, conflict-lab, e2e typecheck, …).
+- `pnpm test` — 11 tasks green (then run by Turborepo; now `vp run -r`) (api, web, conflict-lab, e2e typecheck, …).
 - `pnpm typecheck` — 10/10 packages green.
 - `pnpm build` — green.
 

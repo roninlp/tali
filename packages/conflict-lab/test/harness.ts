@@ -62,17 +62,26 @@ export interface Account {
   readonly cookie: string
 }
 
+let registrations = 0
+
 export const registerAccount = async (label = 'lab'): Promise<Account> => {
   const email = `${label}-${crypto.randomUUID()}@example.com`
-  const response = await workerFetch(
-    '/auth/register',
-    jsonRequest('POST', undefined, {
-      email,
-      loginKey: LOGIN_KEY,
-      displayName: 'آزمایش',
-      timeZone: 'Asia/Tehran',
-    }),
-  )
+  // Registration is limited per client IP; each lab account arrives from its
+  // own address, as each person would in production.
+  registrations += 1
+  const request = jsonRequest('POST', undefined, {
+    email,
+    loginKey: LOGIN_KEY,
+    displayName: 'آزمایش',
+    timeZone: 'Asia/Tehran',
+  })
+  const response = await workerFetch('/auth/register', {
+    ...request,
+    headers: {
+      ...(request.headers as Record<string, string>),
+      'cf-connecting-ip': `10.${(registrations >> 16) & 255}.${(registrations >> 8) & 255}.${registrations & 255}`,
+    },
+  })
   if (response.status !== 201) {
     throw new Error(
       `register failed: ${response.status} ${await response.text()}`,
@@ -232,18 +241,24 @@ export const makeTransport = (
   }
 
   return {
-    pull: async (cursor, limit) => {
+    pull: async (cursor, limit, epoch) => {
       options.telemetry.pullRequests.push(cursor)
       const page = await call(
-        `/sync/pull?cursor=${cursor}&limit=${limit}`,
+        `/sync/pull?cursor=${cursor}&limit=${limit}${
+          epoch === undefined ? '' : `&epoch=${encodeURIComponent(epoch)}`
+        }`,
         SyncPullResponse,
       )
       options.telemetry.pullCursors.push(page.nextCursor)
       return page
     },
-    bootstrap: async (offset, limit) => {
+    bootstrap: async (offset, limit, pageToken) => {
       const page = await call(
-        `/sync/bootstrap?offset=${offset}&limit=${limit}`,
+        `/sync/bootstrap?offset=${offset}&limit=${limit}${
+          pageToken === undefined
+            ? ''
+            : `&pageToken=${encodeURIComponent(pageToken)}`
+        }`,
         SyncBootstrapResponse,
       )
       options.telemetry.pullCursors.push(page.cursor)
@@ -342,6 +357,8 @@ export interface Device {
   readonly cursor: { value: number }
   /** Mutation ids this device has queued. */
   readonly mutationIds: Set<string>
+  /** How far this device's clock runs ahead (negative: behind) of the real one. */
+  readonly clockSkewMs: number
 }
 
 let writes = 0
@@ -355,6 +372,7 @@ export const tick = (): string => {
 export const openDevice = async (
   account: Account,
   label: string,
+  clockSkewMs = 0,
 ): Promise<Device> => {
   const telemetry = newTelemetry()
   const options: TransportOptions = { telemetry }
@@ -371,6 +389,7 @@ export const openDevice = async (
     versions: new Map(),
     cursor: { value: 0 },
     mutationIds: new Set(),
+    clockSkewMs,
   }
   return device
 }
@@ -383,13 +402,17 @@ export const serverSnapshot = async (
 ): Promise<ReadonlyArray<SyncEntityRow>> => {
   const rows: Array<SyncEntityRow> = []
   let offset = 0
+  let pageToken: string | undefined
   for (;;) {
     const page = await makeTransport(account, {
       telemetry: newTelemetry(),
-    }).bootstrap(offset, 500)
+    }).bootstrap(offset, 500, pageToken)
     rows.push(...page.items)
     if (!page.hasMore) return rows
-    if (page.nextOffset <= offset) return rows
+    if (page.nextPageToken === undefined || page.nextPageToken === pageToken) {
+      return rows
+    }
+    pageToken = page.nextPageToken
     offset = page.nextOffset
   }
 }
@@ -817,7 +840,7 @@ export interface QueuedWrite {
   readonly entityId: string
   readonly op: 'upsert' | 'delete'
   readonly patch: Readonly<Record<string, unknown>>
-  /** Explicit LWW/edit instant, so a race test never depends on the clock. */
+  /** Explicit edit instant; defaults to the device's (skewed) clock. */
   readonly now?: string
 }
 
@@ -849,7 +872,7 @@ export const queueWrite = async (
   await device.store.writeLocal({
     ...rest,
     clientMutationId,
-    ...(now === undefined ? {} : { now }),
+    now: now ?? new Date(Date.now() + device.clockSkewMs).toISOString(),
   })
   // An unsent upsert folds into the newest unsent upsert for the same entity
   // and keeps *that* entry's `clientMutationId`, so only ids that reached the

@@ -5,7 +5,7 @@ import { NoteRow } from '../mirror'
 import { markMatches, searchNotesLocally } from './note-search'
 
 /**
- * Ported from `apps/web/src/lib/notes/search.test.ts`: the offline search.
+ * The offline search.
  *
  * The server's FTS5 index is the primary search; when the network is gone the
  * local mirror answers instead, with the same variant-insensitive matching.

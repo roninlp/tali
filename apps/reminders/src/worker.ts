@@ -63,9 +63,25 @@ export default class TaliRemindersWorker extends Cloudflare.Worker<TaliReminders
     const owners = yield* ReminderOwner
     const env = remindersEnvOf(yield* WorkerEnvironment)
 
+    /**
+     * Constant-time compare: a `!==` on the shared secret leaks its length and
+     * matching prefix to a timing oracle. `timingSafeEqual` requires equal
+     * lengths, so the (non-secret) length check comes first.
+     */
+    const tokensMatch = (presented: string, expected: string): boolean => {
+      const left = new TextEncoder().encode(presented)
+      const right = new TextEncoder().encode(expected)
+      return (
+        left.length === right.length &&
+        crypto.subtle.timingSafeEqual(left, right)
+      )
+    }
+
     /** The shared-secret guard: the binding is private, this is the bolt. */
     const authorized = (presented: string | undefined): boolean =>
-      (env.INTERNAL_TOKEN ?? '') !== '' && presented === env.INTERNAL_TOKEN
+      (env.INTERNAL_TOKEN ?? '') !== '' &&
+      presented !== undefined &&
+      tokensMatch(presented, env.INTERNAL_TOKEN ?? '')
 
     /** One answer command; the double tap is answered from the ledger. */
     const respond = (

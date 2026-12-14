@@ -38,13 +38,12 @@ const doc = (text: string): unknown => ({
 })
 
 const serviceLayer = ({ d1 }: HarnessEnv) =>
-  Layer.mergeAll(
-    RpcHandlers,
-    NoteServiceLive,
-    TaskServiceLive,
-    AuthServiceLive,
-    PreferencesServiceLive,
-  ).pipe(Layer.provide(d1))
+  Layer.mergeAll(RpcHandlers, PreferencesServiceLive).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(NoteServiceLive, TaskServiceLive, AuthServiceLive),
+    ),
+    Layer.provide(d1),
+  )
 
 const makeHarness = async () => {
   const harness = makeHarnessCore(serviceLayer)

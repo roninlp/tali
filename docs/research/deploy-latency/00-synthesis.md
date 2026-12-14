@@ -4,7 +4,7 @@ Date: 2026-10-29
 Scope: architecture review of the deployed app ("feels laggy, navigation is slow
 after cold starts"), Cloudflare viability, and data/sync alternatives.
 Inputs: four independent research runs (`iceman.md`, `beam.md`, `deepseek.md`,
-`mimo.md` in this directory) plus a local measurement pass on this checkout.
+`mimo.md` in [`raw/`](raw/)) plus a local measurement pass on this checkout.
 
 **Bottom line: do not re-platform yet.** The lag is mostly self-inflicted and
 survives any move: it is a fan-out of sequential D1 statements on every read
@@ -228,7 +228,8 @@ it, move the SQLite closer (DO) rather than changing paradigms.
 - Disagreement: API bundle size. `mimo` reported 6.2 MB; that includes the
   source map. The shipped script is 760 KB.
 
-Read the full reports: `iceman.md`, `beam.md`, `deepseek.md`, `mimo.md`.
+Read the full reports: [`raw/iceman.md`](raw/iceman.md), [`raw/beam.md`](raw/beam.md),
+[`raw/deepseek.md`](raw/deepseek.md), [`raw/mimo.md`](raw/mimo.md).
 
 ---
 

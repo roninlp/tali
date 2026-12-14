@@ -23,6 +23,19 @@ const writeName = (
     now,
   })
 
+const serverRow = (
+  entityId: string,
+  version: number,
+  name: string,
+): ServerRow => ({
+  entityType: 'listItem',
+  entityId,
+  version,
+  updatedAt: '2026-10-19T08:00:00.000Z',
+  deletedAt: null,
+  data: { name },
+})
+
 describe('local store', () => {
   it('writes the mirror row and the outbox entry together', async () => {
     const store = await open(freshUser())
@@ -101,6 +114,55 @@ describe('local store', () => {
       clientUpdatedAt: '2026-10-20T09:00:01.000Z',
       sent: false,
     })
+    store.close()
+  })
+
+  it('records the pre-edit value of each patched field as the base', async () => {
+    const store = await open(freshUser())
+    const id = uuidV7()
+
+    // A create has no row to be based on.
+    await writeName(store, id, 'اول')
+    expect((await store.pending())[0]!.base).toBeUndefined()
+    const [created] = await store.pending()
+    await store.markSent([created!.clientMutationId])
+    await store.ack([created!.clientMutationId], [serverRow(id, 1, 'اول')])
+
+    // An edit of a synced row records what the row said before it; a field
+    // the row lacks is based on `null`.
+    await writeName(store, id, 'دوم')
+    expect((await store.pending())[0]!.base).toEqual({ name: 'اول' })
+
+    // Folding keeps the earliest base of a field and adds newly touched ones.
+    await writeName(store, id, 'سوم')
+    await store.writeLocal({
+      entityType: 'listItem',
+      entityId: id,
+      op: 'upsert',
+      patch: { done: true },
+    })
+    const pending = await store.pending()
+    expect(pending).toHaveLength(1)
+    expect(pending[0]).toMatchObject({
+      patch: { name: 'سوم', done: true },
+      base: { name: 'اول', done: null },
+    })
+    store.close()
+  })
+
+  it('keeps an entry without a base base-less when a later edit folds in', async () => {
+    const store = await open(freshUser())
+    const id = uuidV7()
+    await writeName(store, id, 'اول')
+    await store.writeLocal({
+      entityType: 'listItem',
+      entityId: id,
+      op: 'upsert',
+      patch: { done: true },
+    })
+    const pending = await store.pending()
+    expect(pending).toHaveLength(1)
+    expect(pending[0]!.base).toBeUndefined()
     store.close()
   })
 
@@ -566,6 +628,97 @@ describe('local store', () => {
     expect(await store.list('listItem')).toHaveLength(0)
     // A visibility flip is not a local delete: nothing is queued to push.
     expect(await store.pending()).toHaveLength(0)
+    store.close()
+  })
+
+  it('keeps a row with queued edits when the server stops showing it', async () => {
+    const store = await open(freshUser())
+    const id = uuidV7()
+    await writeName(store, id, 'ساخته‌شده آفلاین')
+
+    await store.removeFromMirror('listItem', id)
+
+    // The push is still queued: if the server refuses it, the marker needs
+    // this row; if it lands, the server row replaces it.
+    expect(await store.get('listItem', id)).toMatchObject({
+      data: { name: 'ساخته‌شده آفلاین' },
+    })
+    expect(await store.pending()).toHaveLength(1)
+    store.close()
+  })
+
+  it('clears the mirror for a re-bootstrap but keeps rows with queued edits', async () => {
+    const store = await open(freshUser())
+    const synced = uuidV7()
+    const unsynced = uuidV7()
+    await store.mergeServer([serverRow(synced, 2, 'همگام')])
+    await writeName(store, unsynced, 'هنوز ارسال نشده')
+
+    await store.clearMirror()
+
+    expect(await store.get('listItem', synced)).toBeUndefined()
+    expect(await store.get('listItem', unsynced)).toMatchObject({
+      data: { name: 'هنوز ارسال نشده' },
+    })
+    expect(await store.pending()).toHaveLength(1)
+    store.close()
+  })
+
+  it('skips a stale server row older than the mirror, but adopts an equal or newer one', async () => {
+    const store = await open(freshUser())
+    const id = uuidV7()
+    await store.ack([], [serverRow(id, 5, 'تازه')])
+
+    expect(await store.mergeServer([serverRow(id, 4, 'کهنه')])).toBe(0)
+    expect(await store.get('listItem', id)).toMatchObject({
+      version: 5,
+      data: { name: 'تازه' },
+    })
+
+    expect(await store.mergeServer([serverRow(id, 5, 'همان نسخه')])).toBe(1)
+    expect(await store.mergeServer([serverRow(id, 6, 'جدیدتر')])).toBe(1)
+    expect(await store.get('listItem', id)).toMatchObject({
+      version: 6,
+      data: { name: 'جدیدتر' },
+    })
+    store.close()
+  })
+
+  it('re-anchors a queued edit on the version its predecessor was acked at', async () => {
+    const store = await open(freshUser())
+    const id = uuidV7()
+    const other = uuidV7()
+    await writeName(store, id, 'اول')
+    const [first] = await store.pending()
+    await store.markSent([first!.clientMutationId])
+    // Queued while the first edit was in flight: it cannot fold, and it still
+    // only knows the anchor the first one had.
+    await writeName(store, id, 'دوم')
+    await writeName(store, other, 'دیگری')
+
+    await store.ack([first!.clientMutationId], [serverRow(id, 7, 'اول')])
+
+    const queued = await store.pending()
+    expect(queued.map(entry => [entry.entityId, entry.baseVersion])).toEqual([
+      [id, 7],
+      [other, 0],
+    ])
+
+    // A result without an authoritative row re-anchors through its version.
+    await store.markSent([queued[0]!.clientMutationId])
+    await writeName(store, id, 'سوم')
+    await store.ack(
+      [queued[0]!.clientMutationId],
+      [],
+      [],
+      [{ entityType: 'listItem', entityId: id, version: 8 }],
+    )
+    expect(
+      (await store.pending()).map(entry => [entry.entityId, entry.baseVersion]),
+    ).toEqual([
+      [other, 0],
+      [id, 8],
+    ])
     store.close()
   })
 

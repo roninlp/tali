@@ -5,7 +5,11 @@
  * Scope of this file:
  *   - receive a push and show an actionable notification;
  *   - on Done/Snooze, append the answer to a durable device-local queue, then
- *     try to post it to `POST /reminders/dispatches/:id/respond` right away.
+ *     try to post it to `POST /reminders/dispatches/:id/respond` right away;
+ *   - keep the app shell starting offline: navigations are network-first with
+ *     the last good index.html as the fallback, and the hashed, immutable
+ *     `/assets/*` files are cache-first. Data never goes through this cache
+ *     (the API is not touched); offline data lives in the IndexedDB mirror.
  *
  * The queue is written **before** the network attempt, so an offline tap is
  * never lost; a failed flush is retried by the page on its next open
@@ -27,19 +31,94 @@ const PUSH_CONFIG_URL = '/__tali/push-config'
 const DEFAULT_URL = '/reminders'
 const DEFAULT_SNOOZE_MINUTES = 10
 
+// Bump the version when the caching rules change; `activate` drops the rest.
+const APP_CACHE_PREFIX = 'tali-app-'
+const APP_CACHE = `${APP_CACHE_PREFIX}v1`
+const SHELL_KEY = '/'
+const ASSETS_PREFIX = '/assets/'
+
 self.addEventListener('install', () => {
-  // A push worker should take over promptly; the app shell itself is not cached
-  // here (the local-first store owns offline data).
+  // A push worker should take over promptly.
   self.skipWaiting()
 })
 
 self.addEventListener('activate', event => {
-  event.waitUntil(self.clients.claim())
+  event.waitUntil(
+    (async () => {
+      const names = await caches.keys()
+      await Promise.all(
+        names
+          .filter(
+            name => name.startsWith(APP_CACHE_PREFIX) && name !== APP_CACHE,
+          )
+          .map(name => caches.delete(name)),
+      )
+      await self.clients.claim()
+    })(),
+  )
 })
 
-// Chrome's installability heuristic expects a fetch handler. This one is
-// deliberately network-only: offline data lives in IndexedDB, not the HTTP cache.
-self.addEventListener('fetch', () => {})
+// Only same-origin navigations and `/assets/*` are answered here. Everything
+// else (the API, cross-origin requests, Vite's dev modules) falls through to
+// the network untouched.
+self.addEventListener('fetch', event => {
+  const request = event.request
+  if (request.method !== 'GET') return
+  const url = new URL(request.url)
+  if (url.origin !== self.location.origin) return
+  if (request.mode === 'navigate') {
+    event.respondWith(navigate(request))
+  } else if (url.pathname.startsWith(ASSETS_PREFIX)) {
+    event.respondWith(asset(request))
+  }
+})
+
+/**
+ * Network-first, so an online reload always gets the current build (the
+ * deployed Worker's stale-asset recovery relies on it). Every route serves the
+ * same index.html, so one cached copy is the offline shell for all of them.
+ */
+async function navigate(request) {
+  let response
+  try {
+    response = await fetch(request)
+  } catch (error) {
+    const cached = await caches.match(SHELL_KEY, { cacheName: APP_CACHE })
+    if (cached) return cached
+    throw error
+  }
+  const type = response.headers.get('content-type') || ''
+  if (response.ok && type.includes('text/html')) {
+    await keep(SHELL_KEY, response.clone())
+  }
+  return response
+}
+
+/**
+ * Hashed build files never change under one URL, so the cache answers first.
+ * A `no-store` answer (the Worker's stale-asset recovery module) is passed
+ * through without being kept.
+ */
+async function asset(request) {
+  const cached = await caches.match(request, { cacheName: APP_CACHE })
+  if (cached) return cached
+  const response = await fetch(request)
+  const control = response.headers.get('cache-control') || ''
+  if (response.ok && !control.includes('no-store')) {
+    await keep(request, response.clone())
+  }
+  return response
+}
+
+/** The cache is an offline convenience: a failed write never fails a fetch. */
+async function keep(key, response) {
+  try {
+    const cache = await caches.open(APP_CACHE)
+    await cache.put(key, response)
+  } catch (error) {
+    console.warn('[tali] could not cache', key, error)
+  }
+}
 
 // The page shares the VAPID public key and the API origin so
 // `pushsubscriptionchange` can resubscribe and an action can be flushed even

@@ -12,7 +12,7 @@
     "lint:effect": "effect-tsgo patch --no-typescript --oxlint && vp lint --config packages/lint-config/oxlint/effect-typed.ts --deny-warnings apps/web/src",
     "test": "TZ=UTC vp run -r --cache test",
     "test:e2e": "pnpm --filter @tali/e2e test:e2e",
-    "dev": "vp run -r dev",
+    "dev": "pnpm --filter @tali/infra dev",
     "quality": "pnpm lint && pnpm format",
     "quality:fix": "pnpm lint:fix && pnpm format:fix",
     "stack:plan": "pnpm --filter @tali/infra run plan",

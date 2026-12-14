@@ -43,6 +43,8 @@ import {
   type TaskId,
   type UserId,
   type VisibilityRow,
+  isInstant,
+  normalizeInstant,
   resolveCreateVisibility,
   uuidV7,
 } from '@tali/domain'
@@ -127,7 +129,7 @@ export interface ReminderServiceApi {
   ) => Effect.Effect<Reminder, ReminderServiceError>
   readonly list: (
     viewer: ReminderViewer,
-    input?: { readonly includeDeleted?: boolean },
+    input?: { readonly includeDeleted?: boolean | undefined },
   ) => Effect.Effect<ReadonlyArray<Reminder>, ReminderServiceError>
   /** The owner's unanswered dispatches (`history` asks for the rolled-off view). */
   readonly inbox: (
@@ -189,19 +191,24 @@ const invalid = (
 ): Effect.Effect<never, ReminderValidationError> =>
   Effect.fail(new ReminderValidationError({ issues: [{ field, message }] }))
 
-const validInstant = (value: string): boolean =>
-  Number.isFinite(Date.parse(value))
-
-/** Store instants in canonical UTC so the scheduler's TEXT comparisons order. */
-const normalizeInstant = (value: string): string =>
-  new Date(value).toISOString()
+/**
+ * An optional client instant in its stored form (canonical UTC, so the
+ * scheduler's TEXT comparisons order), or a validation error.
+ */
+const storedInstant = (
+  field: string,
+  value: string,
+): Effect.Effect<string, ReminderValidationError> =>
+  isInstant(value)
+    ? Effect.succeed(normalizeInstant(value))
+    : invalid(field, 'must be an ISO-8601 instant')
 
 const inferTier = (kind: Reminder['kind']) => reminderTierFor(kind)
 
 /** The instant a linked item wants to be reminded about, or `null` if it has none. */
 const linkedInstantOf = (linked: Task | Event): string | null => {
   if (linked.type === 'task') {
-    if (linked.dueAt !== null && validInstant(linked.dueAt))
+    if (linked.dueAt !== null && isInstant(linked.dueAt))
       return normalizeInstant(linked.dueAt)
     if (linked.dueDate !== null)
       return allDayReminderInstant(linked.dueDate, linked.timeZone)
@@ -405,7 +412,7 @@ export class ReminderService extends Context.Service<ReminderService>()(
                 : 'the repeat pattern has no next occurrence',
             )
           }
-          return normalizeInstant(fireAt)
+          return yield* storedInstant('fireAt', fireAt)
         })
 
       const create = (
@@ -440,7 +447,7 @@ export class ReminderService extends Context.Service<ReminderService>()(
           const silencedUntil =
             input.silencedUntil === null || input.silencedUntil === undefined
               ? null
-              : normalizeInstant(input.silencedUntil)
+              : yield* storedInstant('silencedUntil', input.silencedUntil)
           const effectiveFireAt =
             silencedUntil === null
               ? fireAt
@@ -526,7 +533,7 @@ export class ReminderService extends Context.Service<ReminderService>()(
               ? current.silencedUntil
               : patch.silencedUntil === null
                 ? null
-                : normalizeInstant(patch.silencedUntil)
+                : yield* storedInstant('silencedUntil', patch.silencedUntil)
 
           const linkChanged =
             patch.link !== undefined &&
@@ -590,6 +597,7 @@ export class ReminderService extends Context.Service<ReminderService>()(
           if (Option.isSome(replayed)) return replayed.value
 
           return yield* casUpdate({
+            baseVersion: input.baseVersion,
             read: readReminder(viewer, input.id, false),
             plan: current =>
               Effect.gen(function* () {
@@ -662,7 +670,7 @@ export class ReminderService extends Context.Service<ReminderService>()(
 
       const list = (
         viewer: ReminderViewer,
-        input?: { readonly includeDeleted?: boolean },
+        input?: { readonly includeDeleted?: boolean | undefined },
       ): Effect.Effect<ReadonlyArray<Reminder>, ReminderServiceError> =>
         reminders
           .listVisible({
@@ -876,7 +884,7 @@ export class ReminderService extends Context.Service<ReminderService>()(
           let planned = 0
 
           for (const fire of input.fires) {
-            if (!validInstant(fire.scheduledFor)) continue
+            if (!isInstant(fire.scheduledFor)) continue
             const plan = reminderDeliverAt(
               fire,
               fire.ownerTimeZone,

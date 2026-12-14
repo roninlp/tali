@@ -17,6 +17,7 @@ import {
   allDayEventTiming,
   defaultVisibilityFor,
   eventAnchorDate,
+  exceptionsAfterSeriesEdit,
   isEventOccurrence,
   localDateTimeInstant,
   localDayBefore,
@@ -42,6 +43,7 @@ import {
   recurrenceWithDomainValues,
   timingWithDomainValues,
 } from './calendar-data'
+import { dateTimeFormat } from './date-format'
 import { JsonField } from './json-field'
 import {
   asOptionalString,
@@ -72,8 +74,7 @@ const asPeopleItems = Schema.decodeUnknownOption(
 )
 
 /**
- * The calendar's event lane, ported from `apps/web/src/lib/events/model.ts`
- * and `apps/web/src/lib/events/scope.ts`.
+ * The calendar's event lane.
  *
  * The mirror row is projected into the structural shape the shared
  * `eventOccurrences` builder consumes, so the offline grid cannot disagree
@@ -383,17 +384,24 @@ const patchSeriesLocal = (
     ...overrides,
   }
 
+  const timing = merged.timing ?? event.timing
+  const timeZone = merged.timeZone ?? event.timeZone
+
   return withEventFields(event, {
     title: merged.title ?? event.title,
     description:
       merged.description !== undefined ? merged.description : event.description,
     location: merged.location !== undefined ? merged.location : event.location,
     color: merged.color !== undefined ? merged.color : event.color,
-    timing: merged.timing ?? event.timing,
-    timeZone: merged.timeZone ?? event.timeZone,
-    exceptions: event.exceptions.filter(
-      exception => exception.instanceId !== anchor,
-    ),
+    timing,
+    timeZone,
+    // Same rule as the domain's `patchEventSeries`: moved occurrence keys
+    // drop every exception (ADR-0004), so the mirror matches the server.
+    exceptions: exceptionsAfterSeriesEdit(event, {
+      timing,
+      timeZone,
+      recurrence: event.recurrence,
+    }).filter(exception => exception.instanceId !== anchor),
     version: event.version + 1,
     updatedAt: now,
   })
@@ -766,7 +774,7 @@ export const wallTimeIn = (
   }
 
   try {
-    const formatter = new Intl.DateTimeFormat('en-GB', {
+    const formatter = dateTimeFormat('en-GB', {
       timeZone,
       hour: '2-digit',
       minute: '2-digit',
@@ -799,7 +807,7 @@ export const wallDateIn = (
   }
 
   try {
-    return new Intl.DateTimeFormat('en-CA', {
+    return dateTimeFormat('en-CA', {
       timeZone,
       year: 'numeric',
       month: '2-digit',

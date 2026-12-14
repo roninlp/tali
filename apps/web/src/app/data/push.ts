@@ -1,10 +1,12 @@
 import {
   Array,
+  Clock,
   Context,
   Effect,
   Layer,
   Option,
   Queue,
+  Ref,
   Schema,
   Semaphore,
   Stream,
@@ -39,6 +41,7 @@ import {
   PushSubscriptionJson,
   toRegistrationInput,
 } from '../../lib/push/subscription'
+import { readCachedSession } from '../../lib/session-cache'
 
 /**
  * The client half of Web Push as an app-owned service.
@@ -150,6 +153,41 @@ const lastActionOf = (
     }))
   })
 
+/** A tab coming back re-checks the device at most this often. */
+export const FOCUS_REFRESH_INTERVAL_MS = 60 * 60 * 1000
+
+/**
+ * What a tab does when it becomes visible. Signed out there is nothing to
+ * register or answer (both calls would be rejected), so it does nothing; signed
+ * in it drains queued Done/Snooze taps every time and re-checks the device's
+ * subscription at most once per `FOCUS_REFRESH_INTERVAL_MS`.
+ */
+export const makeFocusRefresh = (options: {
+  readonly isSignedIn: Effect.Effect<boolean>
+  readonly refresh: Effect.Effect<void>
+  readonly drainQueue: Effect.Effect<void>
+}): Effect.Effect<Effect.Effect<void>> =>
+  Effect.map(Ref.make(Option.none<number>()), lastRefresh =>
+    Effect.gen(function* () {
+      if (!(yield* options.isSignedIn)) return
+
+      const now = yield* Clock.currentTimeMillis
+      const previous = yield* Ref.get(lastRefresh)
+
+      const isDue = Option.match(previous, {
+        onNone: () => true,
+        onSome: at => now - at >= FOCUS_REFRESH_INTERVAL_MS,
+      })
+
+      if (isDue) {
+        yield* Ref.set(lastRefresh, Option.some(now))
+        yield* options.refresh
+      }
+
+      yield* options.drainQueue
+    }),
+  )
+
 export class PushService extends Context.Service<
   PushService,
   {
@@ -161,8 +199,8 @@ export class PushService extends Context.Service<
     readonly refresh: Effect.Effect<void>
     /** Ask for permission and subscribe this device. */
     readonly enable: Effect.Effect<void>
-    /** Drop this device's subscription. */
-    readonly disable: Effect.Effect<void>
+    /** Drop this device's subscription; the endpoint it had, if any. */
+    readonly disable: Effect.Effect<Option.Option<string>>
     /** Post any queued Done/Snooze tap, then remember the last one. */
     readonly drainQueue: Effect.Effect<void>
   }
@@ -172,6 +210,8 @@ export class PushService extends Context.Service<
     Effect.gen(function* () {
       const ref = yield* SubscriptionRef.make(initialPushSnapshot())
       const visibility = yield* Query.Visibility
+
+      const isSignedIn = Effect.sync(() => Option.isSome(readCachedSession()))
 
       const refresh: Effect.Effect<void> = Effect.gen(function* () {
         yield* setBusy(ref)
@@ -194,7 +234,8 @@ export class PushService extends Context.Service<
 
         let maybeError: Option.Option<string> = Option.none()
 
-        if (Option.isSome(maybeSubscription)) {
+        // Signed out, the server would only answer 401.
+        if (Option.isSome(maybeSubscription) && (yield* isSignedIn)) {
           const result = yield* registerPushSubscription(
             toRegistrationInput(maybeSubscription.value),
           )
@@ -307,23 +348,37 @@ export class PushService extends Context.Service<
         }))
       })
 
-      const disable: Effect.Effect<void> = Effect.gen(function* () {
-        yield* setBusy(ref)
+      const disable: Effect.Effect<Option.Option<string>> = Effect.gen(
+        function* () {
+          yield* setBusy(ref)
 
-        const succeeded = yield* Effect.tryPromise({
-          try: unsubscribeThisDevice,
-          catch: () => false,
-        }).pipe(Effect.orElseSucceed(() => false))
+          const endpoint = yield* Effect.tryPromise(findSubscription).pipe(
+            Effect.orElseSucceed(() => undefined),
+            Effect.map(subscription =>
+              Option.map(
+                Option.fromNullishOr(subscription),
+                json => json.endpoint,
+              ),
+            ),
+          )
 
-        yield* SubscriptionRef.update(ref, value => ({
-          ...value,
-          subscription: succeeded ? Option.none() : value.subscription,
-          isBusy: false,
-          maybeError: succeeded
-            ? Option.none()
-            : Option.some('لغو اشتراک ناموفق بود.'),
-        }))
-      })
+          const succeeded = yield* Effect.tryPromise({
+            try: unsubscribeThisDevice,
+            catch: () => false,
+          }).pipe(Effect.orElseSucceed(() => false))
+
+          yield* SubscriptionRef.update(ref, value => ({
+            ...value,
+            subscription: succeeded ? Option.none() : value.subscription,
+            isBusy: false,
+            maybeError: succeeded
+              ? Option.none()
+              : Option.some('لغو اشتراک ناموفق بود.'),
+          }))
+
+          return endpoint
+        },
+      )
 
       // Three triggers can drain at once (boot, visibility, a worker message).
       // Serialize them so two reads never post the same queued row twice.
@@ -380,6 +435,12 @@ export class PushService extends Context.Service<
         release => Effect.sync(release),
       )
 
+      const focusRefresh = yield* makeFocusRefresh({
+        isSignedIn,
+        refresh,
+        drainQueue,
+      })
+
       yield* Effect.forkScoped(
         Stream.runForEach(
           Stream.callback<boolean>(queue =>
@@ -390,12 +451,17 @@ export class PushService extends Context.Service<
               unsubscribe => Effect.sync(unsubscribe),
             ).pipe(Effect.flatMap(() => Effect.never)),
           ),
-          isVisible =>
-            isVisible ? Effect.andThen(refresh, drainQueue) : Effect.void,
+          isVisible => (isVisible ? focusRefresh : Effect.void),
         ),
       )
 
-      yield* Effect.forkScoped(Effect.andThen(refresh, drainQueue))
+      // Signed out, the boot still registers the worker (it also keeps the
+      // offline app shell) and reads the device state, but posts nothing.
+      yield* Effect.forkScoped(
+        Effect.flatMap(isSignedIn, signedIn =>
+          signedIn ? focusRefresh : refresh,
+        ),
+      )
 
       return PushService.of({
         snapshot: SubscriptionRef.get(ref),

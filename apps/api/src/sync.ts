@@ -7,10 +7,16 @@ import {
   json,
   noHouseholdFailure,
   requestUrl,
+  unauthorizedFailure,
   unexpectedFailure,
 } from './http-envelope.js'
-import { requireHousehold, sessionResolver } from './principal.js'
 import {
+  principalResolver,
+  requireHousehold,
+  sessionResolver,
+} from './principal.js'
+import {
+  decodeBootstrapPageToken,
   SyncContended,
   SyncEntityForbidden,
   SyncInvalidPatch,
@@ -47,6 +53,7 @@ export const SyncRoutes = HttpRouter.use(router =>
     const auth = yield* AuthService
     const sync = yield* SyncService
     const session = sessionResolver(auth)
+    const principal = principalResolver(auth)
 
     yield* router.add(
       'GET',
@@ -65,17 +72,21 @@ export const SyncRoutes = HttpRouter.use(router =>
             'cursor and limit must be non-negative integers',
           )
         }
+        // Optional: a client that predates the epoch sends none (and gets no
+        // epoch check), see `SyncPullResponse.epoch`.
+        const epoch = url.searchParams.get('epoch') || undefined
         const page = yield* sync.pull({
           userId: context.user.id,
           householdId,
           cursor,
           limit,
+          epoch,
         })
         return yield* json(200, page)
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
             NoHousehold: noHouseholdFailure,
           },
           unexpectedFailure(),
@@ -100,17 +111,27 @@ export const SyncRoutes = HttpRouter.use(router =>
             'offset and limit must be non-negative integers',
           )
         }
+        // The keyset token wins over the legacy `offset` (clients that
+        // predate the token keep paging by offset).
+        const pageToken = url.searchParams.get('pageToken') || undefined
+        if (
+          pageToken !== undefined &&
+          decodeBootstrapPageToken(pageToken) === undefined
+        ) {
+          return yield* fail(400, 'BadRequest', 'pageToken is malformed')
+        }
         const page = yield* sync.bootstrap({
           userId: context.user.id,
           householdId,
           offset,
+          pageToken,
           limit,
         })
         return yield* json(200, page)
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
             NoHousehold: noHouseholdFailure,
           },
           unexpectedFailure(),
@@ -123,19 +144,20 @@ export const SyncRoutes = HttpRouter.use(router =>
       '/sync/push',
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
-        const context = yield* session(request)
+        const { context, preferences } = yield* principal(request)
         const householdId = yield* requireHousehold(context)
         const body = yield* HttpServerRequest.schemaBodyJson(SyncPushRequest)
         const response = yield* sync.push({
           userId: context.user.id,
           householdId,
           entries: body.entries,
+          timeZone: preferences.timeZone,
         })
         return yield* json(200, response)
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
             NoHousehold: noHouseholdFailure,
             UnsupportedSyncEntity: (error: UnsupportedSyncEntity) =>
               fail(

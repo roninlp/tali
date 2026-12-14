@@ -1,14 +1,14 @@
-import { Layer, String as Str } from 'effect'
+import { Layer } from 'effect'
 import { HttpRouter } from 'effect/http'
-import { D1Client } from '@effect/sql-d1'
 import { CRON } from '@tali/config'
-import { makeAppLayer } from './http-layer.js'
+import { d1Layer, makeAppLayer } from './http-layer.js'
 import { makeCloudflareTracer } from './cloudflare-tracer.js'
 import { captureConfigOf } from './capture-extractor.js'
 import { runD1Backup } from './d1-backup.js'
 import { vapidConfigOf } from '@tali/push'
 import { runReminderSweep } from './reminder-sweep-runner.js'
 import { runTrashPurge } from './trash-purge-runner.js'
+import { registrationLimitOf } from './login-rate-limiter.js'
 
 /**
  * Cloudflare Worker entrypoint.
@@ -47,6 +47,10 @@ interface Env {
   CAPTURE_BASE_URL?: string
   /** The paid model id the Worker uses; defaults in code. */
   CAPTURE_MODEL?: string
+  /** Global Dissect runs per UTC day across all users; defaults in code. */
+  CAPTURE_DAILY_BUDGET?: string
+  /** Registrations per IP per hour; only `alchemy dev` sets it. */
+  REGISTRATION_MAX_PER_HOUR?: string
 }
 
 /**
@@ -88,6 +92,41 @@ const allowedOrigin = (request: Request, env: Env): string | undefined => {
         : []
   return allowed.includes(origin) ? origin : undefined
 }
+
+const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
+/**
+ * CSRF defence in depth beside `SameSite=Lax`, for every route (`/rpc` and
+ * `/sync` included): a write whose `Origin` names another host and is not on
+ * the CORS allowlist is refused. In production the web Worker forwards
+ * `/api/*` with the browser's own URL, so a same-origin write passes on the
+ * host match; in dev the allowlist admits the Vite origin. A request without
+ * an `Origin` (server-to-server, curl, the cron) passes.
+ */
+const isCrossSiteWrite = (
+  request: Request,
+  allowed: string | undefined,
+): boolean => {
+  const origin = request.headers.get('Origin')
+  if (origin === null || allowed !== undefined) return false
+  if (!STATE_CHANGING_METHODS.has(request.method)) return false
+  // An opaque `null` origin does not parse, so it never matches.
+  return URL.parse(origin)?.host !== new URL(request.url).host
+}
+
+/** The shared error envelope (`http-envelope.ts`), outside the router. */
+const crossSiteRefusal = (): Response =>
+  Response.json(
+    {
+      error: {
+        code: 'Forbidden',
+        message: 'Cross-site request refused',
+        retryable: false,
+        details: {},
+      },
+    },
+    { status: 403, headers: { 'cache-control': 'no-store' } },
+  )
 
 const corsHeaders = (origin: string): Record<string, string> => ({
   'access-control-allow-origin': origin,
@@ -143,6 +182,8 @@ export default {
         : preflightResponse(origin)
     }
 
+    if (isCrossSiteWrite(request, origin)) return crossSiteRefusal()
+
     const app = makeAppLayer({
       vapid: vapidConfigOf(env),
       // `alchemy dev` sets this; a deployed Worker has no such binding, so the
@@ -151,16 +192,9 @@ export default {
       // A missing key leaves the feature inert with a typed error at call
       // time; it never prevents the Worker (or its layer) from building.
       capture: captureConfigOf(env),
+      registrationLimit: registrationLimitOf(env.REGISTRATION_MAX_PER_HOUR),
       tracer,
-    }).pipe(
-      Layer.provide(
-        D1Client.layer({
-          db: env.DB,
-          transformQueryNames: Str.camelToSnake,
-          transformResultNames: Str.snakeToCamel,
-        }),
-      ),
-    )
+    }).pipe(Layer.provide(d1Layer(env.DB)))
     const { handler, dispose } = HttpRouter.toWebHandler(app, {
       disableLogger: true,
     })

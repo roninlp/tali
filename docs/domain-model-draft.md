@@ -1,9 +1,9 @@
 # Tali — Domain Model & Shared Schema (Draft)
 
-> **Status:** PROTOTYPE — rough take for the owner + developer to react to. Not a final contract.
+> **Status:** Living spec — the code cites it as the reference for the aggregates, ids and invariants in `packages/domain`. Parts still read as the original draft (its decision points and recommendations); where it and the code disagree, the code is authoritative and the gap is a doc bug. Status reviewed 2026-12-07.
 > **Ticket:** [#7](https://github.com/roninlp/tali/issues/7) (HITL prototype)
 > **Source authority:** `docs/must-have-feature-map.html` §5/§7, `docs/product-requirements-v2.html` §22 (واژه‌نامه / data conventions), research findings in `docs/research/`.
-> **Effect version:** v4.0.5 (vendored at `repos/effect`). Schema/Model APIs live under `effect/Schema` and `effect/schema` (v4 naming), *not* the old `@effect/schema` 3.x import paths.
+> **Effect version:** 4.2 (pnpm catalog; vendored at `repos/effect`; the draft was written against v4.0.5). Schema/Model APIs live under `effect/Schema` and `effect/schema` (v4 naming), *not* the old `@effect/schema` 3.x import paths.
 
 ---
 

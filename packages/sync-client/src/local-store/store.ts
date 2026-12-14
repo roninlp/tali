@@ -9,6 +9,7 @@ import {
 import { countFailedRows, failedRows, liveRows, trashedRows } from './mirror'
 import type {
   DraftRecord,
+  EntityRef,
   LocalStore,
   LocalStoreListener,
   LocalWrite,
@@ -41,6 +42,7 @@ const META = 'meta'
 const DRAFTS = 'drafts'
 
 const CURSOR_KEY = 'lastCursor'
+const EPOCH_KEY = 'serverEpoch'
 
 const databaseName = (userId: string): string => `tali.mirror.v1.${userId}`
 
@@ -222,6 +224,7 @@ export const openLocalStore = async (
             queued.result[queued.result.length - 1],
             write,
             now,
+            current,
           )
           if (folded !== undefined) {
             outbox.put(folded)
@@ -338,8 +341,20 @@ export const openLocalStore = async (
         const queued = byEntity.getKey([row.entityType, row.entityId])
         queued.onsuccess = () => {
           if (queued.result !== undefined) return
-          mirror.put(row)
-          applied += 1
+          const existing = mirror.get([
+            row.entityType,
+            row.entityId,
+          ]) as IDBRequest<MirrorRecord | undefined>
+          existing.onsuccess = () => {
+            // A stale pull page must not roll back a row this device already
+            // holds at a newer version (an ack can land first). A re-bootstrap
+            // clears the mirror before it merges, so a restored server whose
+            // versions went down is not blocked by this.
+            const current = existing.result
+            if (current !== undefined && row.version < current.version) return
+            mirror.put(row)
+            applied += 1
+          }
         }
       }
 
@@ -365,6 +380,43 @@ export const openLocalStore = async (
         const key = byMutation.getKey(id)
         key.onsuccess = () => {
           if (key.result !== undefined) outbox.delete(key.result)
+        }
+      }
+      // Re-anchor the entity's still-queued edits on the version the server
+      // just assigned (§4.3). The in-memory chain in one push pass is lost
+      // when the next link is sent by a later pass (a reload, a failed pass),
+      // and a stale anchor would send it down the conflict path against this
+      // device's own earlier write.
+      const acked = new Set(clientMutationIds)
+      const anchors = new Map<
+        string,
+        EntityRef & { readonly version: number }
+      >()
+      for (const row of rows) anchors.set(entityKey(row), row)
+      for (const ref of resolved) {
+        if (ref.version !== undefined)
+          anchors.set(entityKey(ref), {
+            entityType: ref.entityType,
+            entityId: ref.entityId,
+            version: ref.version,
+          })
+      }
+      const byEntity = outbox.index('byEntity')
+      for (const anchor of anchors.values()) {
+        const queued = byEntity.getAll([
+          anchor.entityType,
+          anchor.entityId,
+        ]) as IDBRequest<Array<OutboxRecord>>
+        queued.onsuccess = () => {
+          for (const entry of queued.result) {
+            if (
+              entry.sent === true ||
+              acked.has(entry.clientMutationId) ||
+              entry.baseVersion === anchor.version
+            )
+              continue
+            outbox.put({ ...entry, baseVersion: anchor.version })
+          }
         }
       }
       const mirror = tx.objectStore(MIRROR)
@@ -438,16 +490,44 @@ export const openLocalStore = async (
 
     async removeFromMirror(entityType, entityId) {
       ensureOpen()
-      const tx = db.transaction(MIRROR, 'readwrite')
-      tx.objectStore(MIRROR).delete([entityType, entityId])
+      const tx = db.transaction([MIRROR, OUTBOX], 'readwrite')
+      const mirror = tx.objectStore(MIRROR)
+      // A row with queued edits stays: its push either lands (and the server
+      // row replaces it) or is refused, and the refusal needs this row to
+      // carry the failure marker instead of vanishing with the user's work.
+      const queued = tx
+        .objectStore(OUTBOX)
+        .index('byEntity')
+        .getKey([entityType, entityId])
+      queued.onsuccess = () => {
+        if (queued.result === undefined) mirror.delete([entityType, entityId])
+      }
       await txDone(tx)
       notify()
     },
 
     async clearMirror() {
       ensureOpen()
-      const tx = db.transaction(MIRROR, 'readwrite')
-      tx.objectStore(MIRROR).clear()
+      const tx = db.transaction([MIRROR, OUTBOX], 'readwrite')
+      const mirror = tx.objectStore(MIRROR)
+      // Same rule as `removeFromMirror`: rows with queued edits survive a
+      // re-bootstrap. `mergeServer` leaves them alone until their push is
+      // acked, which adopts the server row or marks the refusal.
+      const queued = tx.objectStore(OUTBOX).getAll() as IDBRequest<
+        Array<OutboxRecord>
+      >
+      queued.onsuccess = () => {
+        const keep = new Set(queued.result.map(entry => entityKey(entry)))
+        const rows = mirror.openCursor()
+        rows.onsuccess = () => {
+          const position = rows.result
+          if (position === null) return
+          if (!keep.has(entityKey(position.value as MirrorRecord))) {
+            position.delete()
+          }
+          position.continue()
+        }
+      }
       await txDone(tx)
       notify()
     },
@@ -461,10 +541,32 @@ export const openLocalStore = async (
       return typeof row?.value === 'number' ? row.value : 0
     },
 
-    async setCursor(seq) {
+    async setCursor(seq, epoch) {
       ensureOpen()
       const tx = db.transaction(META, 'readwrite')
       advanceCursor(tx.objectStore(META), seq)
+      if (epoch !== undefined) {
+        tx.objectStore(META).put({ key: EPOCH_KEY, value: epoch })
+      }
+      await txDone(tx)
+    },
+
+    async epoch() {
+      ensureOpen()
+      const tx = db.transaction(META, 'readonly')
+      const row = (await requestResult(tx.objectStore(META).get(EPOCH_KEY))) as
+        | { key: string; value: unknown }
+        | undefined
+      return typeof row?.value === 'string' ? row.value : undefined
+    },
+
+    async resetCursor(seq, epoch) {
+      ensureOpen()
+      const tx = db.transaction(META, 'readwrite')
+      const meta = tx.objectStore(META)
+      meta.put({ key: CURSOR_KEY, value: seq })
+      if (epoch === undefined) meta.delete(EPOCH_KEY)
+      else meta.put({ key: EPOCH_KEY, value: epoch })
       await txDone(tx)
     },
 

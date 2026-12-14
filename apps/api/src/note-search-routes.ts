@@ -7,7 +7,13 @@ import {
   type NoteSearchViewer,
 } from './note-search-service.js'
 import { sessionResolver, requireHousehold } from './principal.js'
-import { fail, json, noHouseholdFailure, requestUrl } from './http-envelope.js'
+import {
+  fail,
+  json,
+  noHouseholdFailure,
+  requestUrl,
+  unauthorizedFailure,
+} from './http-envelope.js'
 
 /**
  * `GET /search/notes?q=…` — Persian full-text note search (ticket #41;
@@ -66,7 +72,7 @@ export const NoteSearchRoutes = HttpRouter.use(router =>
       }).pipe(
         Effect.catchTags(
           {
-            Unauthorized: () => fail(401, 'Unauthorized', 'No active session'),
+            Unauthorized: unauthorizedFailure,
             NoHousehold: noHouseholdFailure,
           },
           // Encoding a bad payload is a server bug, not client input: 500.

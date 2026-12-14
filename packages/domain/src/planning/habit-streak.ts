@@ -1,3 +1,4 @@
+import { FIXED_WEEK_START } from '../common.js'
 import { addLocalDays, plainDateOf } from '../local-date.js'
 import type { LocalDate } from './common.js'
 import type { HabitEntryStatus, HabitFrequency } from './habit.js'
@@ -112,7 +113,7 @@ export interface StreakResult {
 export const streakUnitOf = (frequency: HabitFrequency): StreakUnit =>
   frequency._tag === 'weekly' ? 'week' : 'day'
 
-const SATURDAY = 6
+const SATURDAY = FIXED_WEEK_START
 
 const dayOfWeek = (date: LocalDate): number => plainDateOf(date).dayOfWeek
 

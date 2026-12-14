@@ -173,10 +173,13 @@ tree is a large artifact nobody can validate.
 
 ### 9. Bounded and observable
 
-4000-character input, 12 drafts, 60-second timeout, one retry, 20 captures per
-user per hour using the fixed-window limiter pattern already used for login
-attempts, and a 60-second identical-text dedupe that returns the existing capture
-instead of paying for a second run.
+4000-character input, 12 drafts, 60-second timeout, one retry (for a dropped
+connection, a timeout, a 408/409/429 or a 5xx only), 20 captures per user per
+hour using the fixed-window limiter pattern already used for login attempts, a
+global budget of Dissect runs per UTC day across all users (500 by default,
+`CAPTURE_DAILY_BUDGET`), and a 60-second identical-text dedupe that returns the
+existing capture — including one still running — instead of paying for a
+second run.
 
 ### 10. Silence is not a result
 

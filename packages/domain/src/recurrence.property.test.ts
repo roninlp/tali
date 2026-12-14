@@ -86,7 +86,8 @@ describe('recurrence expansion (property laws)', () => {
           if (rule.end._tag === 'until')
             expect(date <= rule.end.date).toBe(true)
           // Candidates within a period are sorted and periods increase.
-          if (index > 0) expect(date > occurrences[index - 1]).toBe(true)
+          const previous = occurrences[index - 1]
+          if (previous !== undefined) expect(date > previous).toBe(true)
         }
       }),
       { seed: SEED, numRuns: 75 },
@@ -209,6 +210,123 @@ describe('recurrence expansion (property laws)', () => {
         ])
       }),
       { seed: SEED, numRuns: 50 },
+    )
+  })
+
+  it('jumps to `from` without changing a single occurrence (old full scan as oracle)', () => {
+    // A rule without a `count` starts at the first period that can reach
+    // `from`. A huge `count` forces the full scan from period 0 (a count must
+    // be counted from the anchor) while never ending the series, so it is the
+    // pre-jump algorithm, kept as the oracle.
+    const arbFarWindow = fc
+      .record({
+        rule: arbRule,
+        anchor: fc.integer({ min: 0, max: 300 }),
+        gap: fc.integer({ min: 0, max: 3000 }),
+        span: fc.integer({ min: 0, max: 120 }),
+      })
+      .map(({ rule, anchor, gap, span }) => ({
+        rule:
+          rule.end._tag === 'count'
+            ? ({ ...rule, end: { _tag: 'never' } } as RecurrenceRuleType)
+            : rule,
+        start: isoDate(anchor),
+        from: isoDate(anchor + gap),
+        to: isoDate(anchor + gap + span),
+      }))
+    fc.assert(
+      fc.property(arbFarWindow, ({ rule, start, from, to }) => {
+        const upper =
+          rule.end._tag === 'until' && rule.end.date < to ? rule.end.date : to
+        const fullScan = occurrenceDates(
+          { ...rule, end: { _tag: 'count', count: Number.MAX_SAFE_INTEGER } },
+          start,
+          { from, to: upper },
+        )
+        expect(occurrenceDates(rule, start, { from, to })).toEqual(fullScan)
+      }),
+      { seed: SEED, numRuns: 150 },
+    )
+  })
+})
+
+describe('weekly interval grid (Saturday weeks)', () => {
+  const day = (date: string) => Temporal.PlainDate.from(date)
+  /** Brute-force weekly oracle for a given week start (ISO weekday). */
+  const bruteWeekly = (
+    rule: RecurrenceRuleType,
+    start: string,
+    to: string,
+    weekStart: number,
+  ): ReadonlyArray<string> => {
+    const anchor = day(start)
+    const days = rule.byDay ?? [anchor.dayOfWeek]
+    const blockOf = (date: Temporal.PlainDate) =>
+      date.subtract({ days: (date.dayOfWeek - weekStart + 7) % 7 })
+    const firstBlock = blockOf(anchor)
+    const until =
+      rule.end._tag === 'until' && rule.end.date < to ? rule.end.date : to
+    const count = rule.end._tag === 'count' ? rule.end.count : Infinity
+    const out: Array<string> = []
+    for (
+      let date = anchor;
+      Temporal.PlainDate.compare(date, day(until)) <= 0 && out.length < count;
+      date = date.add({ days: 1 })
+    ) {
+      const weeks = firstBlock.until(blockOf(date)).days / 7
+      if (days.includes(date.dayOfWeek) && weeks % rule.interval === 0)
+        out.push(date.toString())
+    }
+    return out
+  }
+
+  const arbWeekly = fc
+    .record({
+      rule: arbRule.filter(rule => rule.frequency === 'weekly'),
+      anchor: fc.integer({ min: 0, max: 400 }),
+      span: fc.integer({ min: 0, max: 200 }),
+    })
+    .map(({ rule, anchor, span }) => ({
+      rule,
+      start: isoDate(anchor),
+      to: isoDate(anchor + span),
+    }))
+
+  it('groups the weeks Saturday–Friday', () => {
+    fc.assert(
+      fc.property(arbWeekly, ({ rule, start, to }) => {
+        expect(occurrenceDates(rule, start, { to })).toEqual(
+          bruteWeekly(rule, start, to, 6),
+        )
+      }),
+      { seed: SEED, numRuns: 150 },
+    )
+  })
+
+  it('leaves weekly-every-week and anchor-weekday-only rules exactly as the Monday grid had them', () => {
+    // The week start only decides which days of a multi-day rule share an
+    // "every N weeks" block. Every week (interval 1), or one day that is the
+    // anchor's own weekday, cannot tell the two grids apart.
+    const unaffected = arbWeekly.map(({ rule, start, to }) => {
+      const anchorDay = day(start).dayOfWeek
+      return {
+        rule: (rule.interval === 1
+          ? rule
+          : compact({
+              ...rule,
+              byDay: rule.byDay === undefined ? undefined : [anchorDay],
+            })) as RecurrenceRuleType,
+        start,
+        to,
+      }
+    })
+    fc.assert(
+      fc.property(unaffected, ({ rule, start, to }) => {
+        expect(occurrenceDates(rule, start, { to })).toEqual(
+          bruteWeekly(rule, start, to, 1),
+        )
+      }),
+      { seed: SEED, numRuns: 150 },
     )
   })
 })

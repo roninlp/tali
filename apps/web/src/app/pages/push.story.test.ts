@@ -102,6 +102,8 @@ const fakePushLayer = Layer.succeed(PushService, {
   }),
   disable: Effect.sync(() => {
     fake.disabled = true
+
+    return Option.none()
   }),
   drainQueue: Effect.void,
 })

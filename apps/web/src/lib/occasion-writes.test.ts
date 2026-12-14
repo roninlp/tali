@@ -22,8 +22,7 @@ import {
 import { OccasionRow } from './occasion-writes'
 
 /**
- * The calendar's occasion panel seam, ported from
- * `apps/web/src/lib/occasions/model.test.ts`.
+ * The calendar's occasion panel seam.
  */
 
 const TZ = 'Asia/Tehran'

@@ -14,8 +14,7 @@ import {
 } from './fixtures'
 
 /**
- * The plain-HTTP ledger client, ported from
- * `apps/web/src/lib/reminders/api.test.ts`. These pin the contracts the inbox
+ * The plain-HTTP ledger client. These pin the contracts the inbox
  * and the service-worker drain rely on: the inbox URL/query shape, the respond
  * body (including the preset snooze minutes), and error classification.
  */

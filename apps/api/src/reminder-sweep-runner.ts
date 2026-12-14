@@ -1,5 +1,4 @@
-import { Effect, Layer, String as Str } from 'effect'
-import { D1Client } from '@effect/sql-d1'
+import { Effect, Layer } from 'effect'
 import {
   PushSubscriptionRepoLive,
   ReminderDispatchRepoLive,
@@ -11,6 +10,7 @@ import {
   PushGatewayLive,
   vapidConfigOf,
 } from '@tali/push'
+import { d1Layer } from './http-layer.js'
 import { OccasionServiceLive } from './occasion-service.js'
 import { ReminderServiceLive } from './reminder-service.js'
 import { ReminderSweep, ReminderSweepLive } from './reminder-sweep.js'
@@ -54,13 +54,7 @@ export const sweepLayer = (db: D1Database, vapid: VapidConfig | null) => {
       ),
     ),
     Layer.provide(Layer.succeed(PushConfig, vapid)),
-    Layer.provide(
-      D1Client.layer({
-        db,
-        transformQueryNames: Str.camelToSnake,
-        transformResultNames: Str.snakeToCamel,
-      }),
-    ),
+    Layer.provide(d1Layer(db)),
   )
 }
 

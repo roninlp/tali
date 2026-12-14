@@ -3,7 +3,7 @@ import { Effect, Option, Schema } from 'effect'
 import { type HttpResult, type JsonRequest, requestJson } from '../http'
 
 /**
- * The reminder ledger client, ported from `apps/web/src/lib/reminders/api.ts`.
+ * The reminder ledger client.
  *
  * Aggregate CRUD rides RPC, but the inbox and the Done/Snooze/Dismiss answer
  * ride **plain HTTP** because they are not aggregate mutations: the dispatch

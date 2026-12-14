@@ -22,8 +22,7 @@ import {
 } from './note-writes'
 
 /**
- * Ported from `apps/web/src/lib/notes/notes.test.ts` and `saver.test.ts`:
- * autosave dedupes identical saves (one server version per real edit), the
+ * Autosave dedupes identical saves (one server version per real edit), the
  * mirror commits before the network, and a draft survives a reload while a
  * newer draft typed during a save is kept.
  */

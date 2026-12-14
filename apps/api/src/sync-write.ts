@@ -99,16 +99,16 @@ interface CommitEntryFields {
   readonly state: SyncEntityState
   /** `null` inserts; otherwise the version this write is conditioned on. */
   readonly expectedVersion: number | null
-  readonly op?: 'upsert' | 'delete'
+  readonly op?: 'upsert' | 'delete' | undefined
   /**
    * A gated insert for a row that must not land unless another row in the same
    * batch did. Defaults to the registry's plain insert/update.
    */
   readonly insert?: (state: SyncEntityState) => Statement.Statement<unknown>
   /** Statements that ride the same batch after the index statements. */
-  readonly extra?: (
-    state: SyncEntityState,
-  ) => ReadonlyArray<Statement.Statement<unknown>>
+  readonly extra?:
+    | ((state: SyncEntityState) => ReadonlyArray<Statement.Statement<unknown>>)
+    | undefined
 }
 
 /**
@@ -157,10 +157,10 @@ export interface CommitOneInput {
   readonly expectedVersion: number | null
   readonly clientMutationId: string
   readonly now: string
-  readonly op?: 'upsert' | 'delete'
-  readonly extra?: (
-    state: SyncEntityState,
-  ) => ReadonlyArray<Statement.Statement<unknown>>
+  readonly op?: 'upsert' | 'delete' | undefined
+  readonly extra?:
+    | ((state: SyncEntityState) => ReadonlyArray<Statement.Statement<unknown>>)
+    | undefined
 }
 
 /** One replay guard query: what the caller knows, and how it re-reads. */
@@ -170,7 +170,7 @@ export interface ReplayGuardInput<A, E> {
   /** The aggregate the mutation must have written. */
   readonly entityType: SyncEntityType
   /** The row the mutation must have written, when the caller knows it. */
-  readonly expectedId?: string
+  readonly expectedId?: string | undefined
   /**
    * Re-read the committed row through the service's scoped read, so a replay
    * answers with current state under the caller's visibility rules — a
@@ -246,7 +246,10 @@ export const makeSyncKit = <E>(config: SyncKitConfig<E>) => {
   /** A mutation id may not be reused for a different row or aggregate. */
   const reusedMutationId = (
     row: { readonly entityType: SyncEntityType; readonly entityId: string },
-    expected: { readonly entityType: SyncEntityType; readonly id?: string },
+    expected: {
+      readonly entityType: SyncEntityType
+      readonly id?: string | undefined
+    },
   ): boolean =>
     row.entityType !== expected.entityType ||
     (expected.id !== undefined && row.entityId !== expected.id)

@@ -287,6 +287,7 @@ const HouseholdForm = Html.component({
                     .children('کد دعوت'),
                   h.code
                     .attr('dir', 'ltr')
+                    .attr('data-testid', 'household-invite-code')
                     .class('text-lg font-bold tracking-widest')
                     .children(household.inviteCode),
                 ),

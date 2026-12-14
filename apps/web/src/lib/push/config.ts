@@ -3,8 +3,7 @@ import { Effect, Option, Schema } from 'effect'
 import { API_URL } from '../config'
 
 /**
- * Web Push client configuration, ported from
- * `apps/web/src/lib/push/config.ts`.
+ * Web Push client configuration.
  *
  * The VAPID **public** key is public by design (RFC 8292 §3.2): it is the
  * `applicationServerKey` a browser passes to `pushManager.subscribe()`, which

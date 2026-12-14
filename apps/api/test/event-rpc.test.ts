@@ -32,12 +32,10 @@ const USER_C = uuidV7()
 const HOUSEHOLD = uuidV7()
 
 const serviceLayer = ({ d1 }: HarnessEnv) =>
-  Layer.mergeAll(
-    RpcHandlers,
-    EventServiceLive,
-    AuthServiceLive,
-    PreferencesServiceLive,
-  ).pipe(Layer.provide(d1))
+  Layer.mergeAll(RpcHandlers, PreferencesServiceLive).pipe(
+    Layer.provideMerge(Layer.mergeAll(EventServiceLive, AuthServiceLive)),
+    Layer.provide(d1),
+  )
 
 const makeHarness = async () => {
   const harness = makeHarnessCore(serviceLayer)

@@ -74,6 +74,50 @@ describe('casUpdate', () => {
     expect(writes).toBe(0)
   })
 
+  it('fails a write planned against a version other than the baseVersion', async () => {
+    let writes = 0
+    const write = () =>
+      Effect.sync(() => {
+        writes += 1
+        return true
+      })
+
+    const stale = await Effect.runPromiseExit(
+      casUpdate<Row, Conflict>({
+        baseVersion: 1,
+        read: Effect.succeed(row(2)),
+        plan: current => Effect.succeed(edit('f')(current)),
+        write,
+        conflict,
+      }),
+    )
+    expect(stale).toEqual(Exit.fail(new Conflict({ id: 'row' })))
+    expect(writes).toBe(0)
+
+    // A no-op still answers the current row; a current anchor writes.
+    const noop = await Effect.runPromise(
+      casUpdate<Row, Conflict>({
+        baseVersion: 1,
+        read: Effect.succeed(row(2)),
+        plan: () => Effect.succeed(null),
+        write,
+        conflict,
+      }),
+    )
+    expect(noop).toEqual(row(2))
+    const fresh = await Effect.runPromise(
+      casUpdate<Row, Conflict>({
+        baseVersion: 2,
+        read: Effect.succeed(row(2)),
+        plan: current => Effect.succeed(edit('g')(current)),
+        write,
+        conflict,
+      }),
+    )
+    expect(fresh.version).toBe(3)
+    expect(writes).toBe(1)
+  })
+
   it('retries a lost CAS against the freshly read row', async () => {
     let stored = row(1)
     let reads = 0

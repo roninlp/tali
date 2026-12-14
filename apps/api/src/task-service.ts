@@ -36,7 +36,10 @@ import {
   TaskUpdateInput,
   TaskValidationError,
   type UserId,
+  isRealLocalDate,
   localDateStartInstant,
+  normalizeInstant,
+  validateTask,
   resolveCreateVisibility,
   successorTask,
   uuidV7,
@@ -57,7 +60,7 @@ import { readScoped } from './row-scope.js'
 import { casUpdate } from './cas.js'
 import { makeSyncKit, type CommitEntry } from './sync-write.js'
 import { loadAssignableTags } from './tag-guard.js'
-import { unchangedExcept } from './patch-compare.js'
+import { definedFields, unchangedExcept } from './patch-compare.js'
 /**
  * `TaskService` — create, patch, organise, bucket, complete/undo (ticket #36;
  * FR-TASK-01/02/05/06).
@@ -233,22 +236,6 @@ const isDone = (task: Task): boolean => task.status === 'done'
 const completionCutoff = (now: string): string =>
   new Date(Date.parse(now) - COMPLETED_TASK_RETENTION_MS).toISOString()
 
-const validInstant = (value: string): boolean =>
-  Number.isFinite(Date.parse(value))
-
-/** Store instants in canonical UTC so `due_at` TEXT range queries are ordered. */
-const normalizeInstant = (value: string): string =>
-  new Date(value).toISOString()
-
-const validLocalDate = (value: string): boolean => {
-  try {
-    localDateStartInstant(value, 'UTC')
-    return true
-  } catch {
-    return false
-  }
-}
-
 const sameTags = (a: ReadonlyArray<TagId>, b: ReadonlyArray<TagId>): boolean =>
   a.length === b.length && a.every((tagId, index) => tagId === b[index])
 
@@ -311,10 +298,12 @@ export class TaskService extends Context.Service<TaskService>()('TaskService', {
        * parent reaching `done` at this version, so exactly one successor
        * exists and a replay writes nothing.
        */
-      readonly spawn?: {
-        readonly task: Task
-        readonly parentId: Task['id']
-      }
+      readonly spawn?:
+        | {
+            readonly task: Task
+            readonly parentId: Task['id']
+          }
+        | undefined
     }) => {
       const tagChanges = input.tagChanges
       const spawn = input.spawn
@@ -536,27 +525,16 @@ export class TaskService extends Context.Service<TaskService>()('TaskService', {
         Effect.mapError(issue => new TaskValidationError({ issues: [issue] })),
       )
 
-    const validateDue = (dueAt: string | null, dueDate: string | null) =>
-      Effect.gen(function* () {
-        if (dueAt !== null && dueDate !== null) {
-          return yield* invalid(
-            'dueAt',
-            'a task has either a due instant or an all-day due date',
-          )
-        }
-        if (dueAt !== null && !validInstant(dueAt)) {
-          return yield* invalid(
-            'dueAt',
-            'due instant must be an ISO-8601 UTC timestamp',
-          )
-        }
-        if (dueDate !== null && !validLocalDate(dueDate)) {
-          return yield* invalid(
-            'dueDate',
-            'due date must be a real calendar date',
-          )
-        }
-      })
+    /** The shared task invariants (`validateTask`, also run by the sync push). */
+    const validateDue = (
+      dueAt: string | null,
+      dueDate: string | null,
+    ): Effect.Effect<void, TaskValidationError> => {
+      const issue = validateTask({ dueAt, dueDate })
+      return issue === undefined
+        ? Effect.void
+        : invalid(issue.field, issue.message)
+    }
 
     /**
      * The next instance of a just-completed recurring task, or `null` when the
@@ -681,7 +659,7 @@ export class TaskService extends Context.Service<TaskService>()('TaskService', {
 
         return new Task({
           ...current,
-          ...patch,
+          ...definedFields(patch),
           status,
           startedAt,
           completedAt,
@@ -808,6 +786,7 @@ export class TaskService extends Context.Service<TaskService>()('TaskService', {
         if (Option.isSome(replayed)) return replayed.value
 
         return yield* casUpdate({
+          baseVersion: input.baseVersion,
           read: loadTask(viewer, input.id),
           plan: current =>
             Effect.gen(function* () {
@@ -854,7 +833,7 @@ export class TaskService extends Context.Service<TaskService>()('TaskService', {
           input.id,
         )
         if (Option.isSome(replayed)) return replayed.value
-        if (input.dueDate !== null && !validLocalDate(input.dueDate)) {
+        if (input.dueDate !== null && !isRealLocalDate(input.dueDate)) {
           return yield* invalid(
             'dueDate',
             'due date must be a real calendar date',

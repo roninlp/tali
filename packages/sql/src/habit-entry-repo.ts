@@ -137,7 +137,7 @@ export interface HabitEntryQuery {
   /** Exclusive local-date upper bound (`YYYY-MM-DD`). */
   readonly before: string
   /** Narrow to one habit (the detail/heatmap read). */
-  readonly habitId?: HabitId
+  readonly habitId?: HabitId | undefined
 }
 
 export class HabitEntryRepo extends Context.Service<HabitEntryRepo>()(

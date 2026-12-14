@@ -1,13 +1,9 @@
 import { Clock, Duration, Stream } from 'effect'
 
 /**
- * DOM event subscriptions as Streams.
- *
- * The clock, connectivity, and tab-visibility listeners are the same shape on
- * every screen, so a screen gets a named helper here instead of a private copy
- * per module. Connectivity and visibility come from the host's
- * `HtmlSubscription` entries inside a component; the helpers below are for the
- * app-level services that have no component to declare them.
+ * The shared clock Stream for screens that re-render on a timer. Connectivity
+ * and visibility come from the host's `HtmlSubscription` entries, not from
+ * here.
  */
 
 const DEFAULT_CLOCK_INTERVAL_MS = 60_000

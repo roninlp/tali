@@ -343,14 +343,16 @@ describe('event sync', () => {
     })
     expect(own.items.map(row => row.entityId)).toContain(id)
 
-    // The spouse does not: the row is reported as removed, never as data.
+    // The spouse does not: private from creation, it reaches them neither as
+    // data nor as a removal id (ADR-0011).
     const other = await pull(h, {
       userId: USER_A,
       householdId: HOUSEHOLD,
       cursor: 0,
     })
     expect(other.items.map(row => row.entityId)).not.toContain(id)
-    expect(other.removed).toEqual([{ entityType: 'event', entityId: id }])
+    expect(other.removed).toEqual([])
+    expect(JSON.stringify(other)).not.toContain(id)
     expect(JSON.stringify(other)).not.toContain('قرار خصوصی')
   })
 

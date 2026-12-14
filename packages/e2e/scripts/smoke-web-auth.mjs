@@ -1,6 +1,8 @@
 import {
   BASE,
+  HOUSEHOLD_HEADING,
   PASSWORD,
+  createHousehold,
   launchApp,
   log,
   preflight,
@@ -24,8 +26,8 @@ const secondEmail = `smoke+${stamp}+2@example.com`
 const { page, consoleErrors, pageErrors, close } = await launchApp()
 
 const signOut = async () => {
-  await page.locator('summary[aria-label="حساب کاربری"]').click()
-  await page.getByRole('button', { name: 'خروج' }).click()
+  await page.getByRole('button', { name: 'حساب کاربری' }).click()
+  await page.getByRole('menuitem', { name: 'خروج' }).click()
   await page.waitForURL(`${BASE}/login`, { timeout: 15_000 })
 }
 
@@ -34,13 +36,10 @@ try {
 
   await register('مالک', firstEmail)
   await page.waitForURL(`${BASE}/household`, { timeout: 20_000 })
-  await waitForHeading('خانه‌ی مشترک')
+  await waitForHeading(HOUSEHOLD_HEADING)
   log('register lands on /household')
 
-  await page.getByRole('button', { name: 'ساختن خانه' }).click()
-  const inviteCode = page.locator('[data-testid="household-invite-code"]')
-  await inviteCode.waitFor({ timeout: 15_000 })
-  const code = (await inviteCode.textContent())?.trim()
+  const code = await createHousehold(`خانه ${stamp}`)
   if (code === undefined || code === '') {
     throw new Error('The invite code was empty')
   }
@@ -97,11 +96,11 @@ try {
 
   await register('مالک دوم', secondEmail)
   await page.waitForURL(`${BASE}/household`, { timeout: 20_000 })
-  await waitForHeading('خانه‌ی مشترک')
+  await waitForHeading(HOUSEHOLD_HEADING)
   log('a second account without a household lands on /household')
 
   await page.reload()
-  await waitForHeading('خانه‌ی مشترک')
+  await waitForHeading(HOUSEHOLD_HEADING)
   if (new URL(page.url()).pathname !== '/household') {
     throw new Error(`Reload left onboarding at ${page.url()}`)
   }

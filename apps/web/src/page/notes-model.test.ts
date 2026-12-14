@@ -10,8 +10,7 @@ import {
 } from './notes-model'
 
 /**
- * Ported from `apps/web/src/lib/notes/notes.test.ts`: pinned-first ordering
- * and the any-of tag filter.
+ * Pinned-first ordering and the any-of tag filter.
  */
 
 const row = (overrides: Partial<NoteRow> & { readonly id: string }): NoteRow =>

@@ -19,13 +19,12 @@
       content="#191b21"
       media="(prefers-color-scheme: dark)"
     />
-    <!-- Apply the saved daisyUI theme before first paint: the app is
+    <!-- Apply the saved theme before first paint: the app is
          client-rendered, so without this the shell would flash the default
          light palette even when a dark theme is saved. -->
     <script src="/theme-boot.js"></script>
     <!-- Installable PWA shell: the manifest + service worker are what let a
-         Web Push subscription survive the page. On :3001 this is a separate
-         origin from the legacy app, so its registration is independent. -->
+         Web Push subscription survive the page. -->
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icons/icon-180.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />

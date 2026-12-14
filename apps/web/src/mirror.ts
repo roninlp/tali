@@ -351,16 +351,45 @@ interface MirrorRows {
   readonly trashed: ReadonlyArray<MirrorRecord>
 }
 
-/** Each type's rows, keyed by the domain's entity-type list. */
-type MirrorRowsByType = { readonly [T in SyncEntityType]: MirrorRows }
+/** The snapshot fields each entity type's rows build, exhaustive like the reads. */
+type SnapshotFieldPolicy = {
+  readonly [T in SyncEntityType]: (rows: MirrorRows) => Partial<MirrorSnapshot>
+}
+
+const SNAPSHOT_FIELDS: SnapshotFieldPolicy = {
+  task: rows => ({ tasks: taskRowsFromMirror(rows.live) }),
+  project: rows => ({ projects: projectRowsFromMirror(rows.live) }),
+  tag: rows => ({ tags: tagRowsFromMirror(rows.live) }),
+  note: rows => ({
+    notes: noteRowsFromMirror(rows.live),
+    trashedNotes: trashedNoteRowsFromMirror(rows.trashed),
+  }),
+  habit: rows => ({ habits: habitRowsFromMirror(rows.live) }),
+  habitEntry: rows => ({ habitEntries: habitEntryRowsFromMirror(rows.live) }),
+  list: rows => ({ lists: sortListRows(listRowsFromMirror(rows.live)) }),
+  listItem: rows => ({ listItems: listItemRowsFromMirror(rows.live) }),
+  event: rows => ({
+    events: eventRowsFromMirror(rows.live),
+    trashedEvents: eventRowsFromMirror(rows.trashed),
+  }),
+  occasion: rows => ({
+    occasions: occasionRowsFromMirror(rows.live),
+    trashedOccasions: occasionRowsFromMirror(rows.trashed),
+  }),
+  reminder: () => ({}),
+}
 
 /**
- * Read every entity type's rows in one parallel pass, driven by the domain's
- * `SYNC_ENTITY_TYPES` list and the per-type policy above.
+ * Re-read the given entity types only, as after a local write to them, and
+ * return the snapshot fields they own. The reads run in parallel and follow
+ * the per-type policy above.
  */
-const readMirrorRows = async (store: LocalStore): Promise<MirrorRowsByType> => {
-  const entries = await Promise.all(
-    SYNC_ENTITY_TYPES.map(async entityType => {
+export const readMirrorFields = async (
+  store: LocalStore,
+  entityTypes: ReadonlyArray<SyncEntityType>,
+): Promise<Partial<MirrorSnapshot>> => {
+  const parts = await Promise.all(
+    entityTypes.map(async entityType => {
       const { live, trashed } = SNAPSHOT_READS[entityType]
 
       const [liveRows, trashedRows] = await Promise.all([
@@ -368,38 +397,30 @@ const readMirrorRows = async (store: LocalStore): Promise<MirrorRowsByType> => {
         trashed ? store.listTrashed(entityType) : [],
       ])
 
-      return [entityType, { live: liveRows, trashed: trashedRows }] as const
+      return SNAPSHOT_FIELDS[entityType]({
+        live: liveRows,
+        trashed: trashedRows,
+      })
     }),
   )
 
-  // SAFETY: `SNAPSHOT_READS` is exhaustive over `SYNC_ENTITY_TYPES`, which is
-  // the same list the loop iterates, so every `SyncEntityType` key is present;
-  // `Object.fromEntries` just cannot express the key set in its return type.
-  return Object.fromEntries(entries) as MirrorRowsByType
+  const fields: Partial<MirrorSnapshot> = {}
+
+  for (const part of parts) {
+    Object.assign(fields, part)
+  }
+
+  return fields
 }
 
 /** The same snapshot shape a server refresh produces, read from the mirror. */
 export const readMirrorSnapshot = async (
   store: LocalStore,
-): Promise<MirrorSnapshot> => {
-  const rows = await readMirrorRows(store)
-
-  return MirrorSnapshot.make({
-    tasks: taskRowsFromMirror(rows.task.live),
-    projects: projectRowsFromMirror(rows.project.live),
-    tags: tagRowsFromMirror(rows.tag.live),
-    notes: noteRowsFromMirror(rows.note.live),
-    trashedNotes: trashedNoteRowsFromMirror(rows.note.trashed),
-    habits: habitRowsFromMirror(rows.habit.live),
-    habitEntries: habitEntryRowsFromMirror(rows.habitEntry.live),
-    lists: sortListRows(listRowsFromMirror(rows.list.live)),
-    listItems: listItemRowsFromMirror(rows.listItem.live),
-    events: eventRowsFromMirror(rows.event.live),
-    trashedEvents: eventRowsFromMirror(rows.event.trashed),
-    occasions: occasionRowsFromMirror(rows.occasion.live),
-    trashedOccasions: occasionRowsFromMirror(rows.occasion.trashed),
+): Promise<MirrorSnapshot> =>
+  MirrorSnapshot.make({
+    ...emptyMirrorSnapshot(),
+    ...(await readMirrorFields(store, SYNC_ENTITY_TYPES)),
   })
-}
 
 /**
  * The overlay key for one entity: the domain's `type\0id` identity, re-exported

@@ -270,6 +270,90 @@ describe('NotePage', () => {
     }),
   )
 
+  it.effect("adopts a family member's text when nothing is unsaved", () =>
+    Effect.gen(function* () {
+      const story = yield* openEditor()
+
+      story.loaded(
+        'mirror',
+        snapshotOf({ notes: [noteRow({ version: 2, text: 'متن همسر' })] }),
+      )
+
+      assert.strictEqual(story.model.text, 'متن همسر')
+      assert.strictEqual(story.model.savedText, 'متن همسر')
+      assert.strictEqual(story.model.baseVersion, 2)
+
+      // The next keystroke builds on their text, not the stale one.
+      story
+        .send(NotePageMessage.UpdatedNoteText({ text: 'متن همسر و من' }))
+        .expectExact(SaveDraft, SaveNote)
+      assert.deepStrictEqual(story.pending[1]?.command.args, {
+        noteId: NOTE_ID,
+        title: 'خرید دارو',
+        text: 'متن همسر و من',
+        immediate: false,
+      })
+      story
+        .resolve(
+          SaveNote,
+          NotePageMessage.CompletedSaveNote({
+            noteId: NOTE_ID,
+            title: 'خرید دارو',
+            text: 'متن همسر و من',
+          }),
+        )
+        .resolve(
+          SaveDraft,
+          NotePageMessage.CompletedSaveNoteDraft({ noteId: NOTE_ID }),
+        )
+    }),
+  )
+
+  it.effect('keeps unsaved typing over a concurrent edit and says so', () =>
+    Effect.gen(function* () {
+      const story = yield* openEditor()
+
+      story
+        .send(NotePageMessage.UpdatedNoteText({ text: 'متن من' }))
+        .expectExact(SaveDraft, SaveNote)
+        .keepPending(SaveDraft)
+        .keepPending(SaveNote)
+
+      story.loaded(
+        'mirror',
+        snapshotOf({ notes: [noteRow({ version: 2, text: 'متن همسر' })] }),
+      )
+
+      assert.strictEqual(story.model.text, 'متن من')
+      assert.strictEqual(story.model.baseVersion, 2)
+      assert.isTrue(Option.isSome(story.model.maybeActionError))
+      story
+        .resolve(
+          SaveNote,
+          NotePageMessage.CompletedSaveNote({
+            noteId: NOTE_ID,
+            title: 'خرید دارو',
+            text: 'متن من',
+          }),
+        )
+        .resolve(
+          SaveDraft,
+          NotePageMessage.CompletedSaveNoteDraft({ noteId: NOTE_ID }),
+        )
+    }),
+  )
+
+  it.effect('takes the version of its own write without a notice', () =>
+    Effect.gen(function* () {
+      const story = yield* openEditor()
+
+      story.loaded('mirror', snapshotOf({ notes: [noteRow({ version: 2 })] }))
+
+      assert.strictEqual(story.model.baseVersion, 2)
+      assert.isTrue(Option.isNone(story.model.maybeActionError))
+    }),
+  )
+
   it.effect('reapplies a crash draft and commits it at once', () =>
     Effect.gen(function* () {
       const story = yield* Story.make(NotePageNoDeps, { noteId: NOTE_ID })

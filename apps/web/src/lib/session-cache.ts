@@ -3,8 +3,7 @@ import { Option, Schema } from 'effect'
 import { Session } from '../session'
 
 /**
- * A local hint of the last known session, ported from
- * `apps/web/src/lib/session-cache.ts`.
+ * A local hint of the last known session.
  *
  * This is not a credential: the HTTP-only session cookie remains the only
  * thing the server accepts. The cache carries the public profile and household

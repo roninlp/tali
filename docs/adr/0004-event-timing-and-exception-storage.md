@@ -69,3 +69,30 @@ Two shape questions had to be answered before that plumbing could exist:
   of a second sync entity type and a join in every expansion.
 - The zone is stored for timed events too, so a later "show this event in the
   author's zone" affordance needs no migration.
+
+## Amendments (2026-12-07)
+
+- **A series edit that moves the occurrence keys drops the exceptions.**
+  Exceptions are keyed by the occurrence's local start date, so an edit that
+  changes the anchor date, the zone or the rule's grid (frequency, interval,
+  `byDay`, `byMonthDay`, `nthWeekday` — not `end`, which only bounds the series)
+  would leave every override orphaned and could make a delete hit a different
+  occurrence. `UpdateEvent`, the sync push's event merge, the whole-series
+  occurrence edit (`patchEventSeries`) and the web's local write therefore clear
+  `exceptions` in that case — unless the same write sets `exceptions` itself,
+  which then stands (the web always sends the list). A later hour or a new
+  duration on the same days keeps them. One rule, `exceptionsAfterSeriesEdit`
+  in the domain, serves all four paths; re-keying exceptions onto the moved
+  series is not attempted.
+- **"Every N weeks" counts Saturday–Friday weeks.** The recurrence engine used
+  ISO Monday weeks for `interval > 1`, so a biweekly Sat/Sun/Mon series from
+  Saturday 2026-12-05 produced 12-05, 12-06, 12-14, 12-19, … — the Monday fell
+  into the next Monday-week. Weeks are now the product's fixed Saturday–Friday
+  week (`FIXED_WEEK_START`, shared with the habit streak of ADR-0007), giving
+  12-05, 12-06, 12-07, 12-19, 12-20, 12-21. Every-week rules, and rules whose
+  only day is the anchor's weekday (the default), are unchanged. Stored
+  multi-day series with `interval > 1` — and single-day ones whose day is not
+  the anchor's weekday — may shift occurrences by a week on the days the two
+  week grids disagree; their date-keyed exceptions on such days no longer match
+  an occurrence and are ignored. No data migration: the rule's stored shape is
+  the same, only its reading changed.

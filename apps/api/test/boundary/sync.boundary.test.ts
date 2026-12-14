@@ -23,7 +23,10 @@ interface SyncBody {
   readonly hasMore: boolean
   readonly nextCursor?: number
   readonly nextOffset?: number
+  readonly nextPageToken?: string
   readonly cursor?: number
+  readonly epoch?: string
+  readonly resetRequired?: boolean
   readonly results: ReadonlyArray<{
     readonly _tag: string
     readonly entityId: string
@@ -215,6 +218,57 @@ describe('GET /sync/bootstrap', () => {
         item => item.entityId,
       ),
     ).toEqual([...ids].sort())
+  })
+
+  it('pages by the keyset token on D1 and hands back the epoch', async () => {
+    const { session } = await sessionWithHousehold()
+    const ids = [uuidV7(), uuidV7(), uuidV7()]
+    await push(
+      session.cookie,
+      ids.map((id, index) =>
+        pushTask(id, `کلید ${index}`, `boundary-keyset-${index}`),
+      ),
+    )
+
+    const seen: Array<string> = []
+    let token: string | undefined
+    let epoch: string | undefined
+    for (let page = 0; page < 10; page += 1) {
+      const response = await workerFetch(
+        `/sync/bootstrap?limit=1${
+          token === undefined ? '' : `&pageToken=${encodeURIComponent(token)}`
+        }`,
+        { headers: { cookie: session.cookie } },
+      )
+      expect(response.status).toBe(200)
+      const body = (await response.json()) as SyncBody
+      epoch ??= body.epoch
+      seen.push(...body.items.map(item => item.entityId))
+      if (!body.hasMore) break
+      token = body.nextPageToken
+      expect(token).toBeDefined()
+    }
+    expect(seen).toEqual([...ids].sort())
+    expect(epoch).toMatch(/^[0-9a-f]{32}$/)
+
+    // The same epoch keeps the pull incremental; another one resets it.
+    const pull = async (sent: string) => {
+      const response = await workerFetch(`/sync/pull?cursor=0&epoch=${sent}`, {
+        headers: { cookie: session.cookie },
+      })
+      expect(response.status).toBe(200)
+      return (await response.json()) as SyncBody
+    }
+    expect((await pull(epoch ?? '')).resetRequired).toBe(false)
+    expect((await pull('restored-elsewhere')).resetRequired).toBe(true)
+  })
+
+  it('refuses a malformed page token', async () => {
+    const { session } = await sessionWithHousehold()
+    const response = await workerFetch('/sync/bootstrap?pageToken=nope', {
+      headers: { cookie: session.cookie },
+    })
+    expect(response.status).toBe(400)
   })
 
   it('refuses a malformed offset the same way as pull', async () => {

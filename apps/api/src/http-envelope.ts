@@ -59,6 +59,11 @@ export const fail = (
 ): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
   json(status, { error: { code, message, retryable, details } })
 
+/** The typed `Unauthorized` verdict (no or expired session) as `401`. */
+export const unauthorizedFailure =
+  (): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+    fail(401, 'Unauthorized', 'No active session')
+
 /**
  * The typed `NoHousehold` verdict (`principal.ts`) as the one plain-HTTP
  * answer. A missing household is a state conflict, not an authorization

@@ -4,8 +4,7 @@ import { defaultVisibilityFor } from '@tali/domain'
 import type { LocalStore } from '@tali/sync-client'
 
 /**
- * Task writes shared by Today and the Tasks board, ported from
- * `apps/web/src/lib/tasks/model.ts`.
+ * Task writes shared by Today and the Tasks board.
  *
  * Every helper is the same #17 contract: one `writeLocal` commits the mirror
  * row and the outbox mutation in a single IndexedDB transaction, so the screen

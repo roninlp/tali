@@ -3,8 +3,7 @@ import { Array } from 'effect'
 import type { NoteRow } from '../mirror'
 
 /**
- * Pure projections for the notes screens, ported from
- * `apps/web/src/lib/notes/mirror.ts`.
+ * Pure projections for the notes screens.
  *
  * The mirror rows arrive as update/view inputs; these helpers decide section
  * order, the any-of tag filter and the trash order, so the Submodel and its

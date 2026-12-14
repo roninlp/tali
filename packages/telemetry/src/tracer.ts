@@ -7,7 +7,7 @@ import {
 /**
  * Wraps a `Tracer` so nothing unsafe reaches its exporter.
  *
- * The wrapper sits in front of `OtlpTracer` in the browser, where Foldkit
+ * The wrapper sits in front of `OtlpTracer` in the browser, where Effect UI
  * attaches each Command's `args` to its span. Attributes, span links, and
  * events are filtered; a failed span's cause is replaced by a fixed message so
  * an error object cannot carry user text into an `exception.message` event.

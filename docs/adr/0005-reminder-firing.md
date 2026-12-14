@@ -1,6 +1,6 @@
 # ADR-0005: One per-minute cron sweep claims each fire in the dispatch ledger
 
-- **Status:** Accepted (2026-10-21) — the mechanism is decided; the snooze-inside-quiet-hours default was confirmed by the owner in #79 (§5).
+- **Status:** Partially superseded by ADR-0014 (pending cutover): the per-minute sweep and D1 dispatch-ledger mechanism below still runs in production until the reminder domain model on Durable Objects takes over, and its policy rules stay authoritative. Accepted (2026-10-21) — the mechanism is decided; the snooze-inside-quiet-hours default was confirmed by the owner in #79 (§5).
 - **Deciders:** Tali owner + developer (wayfinder #67); delivery details marked _(default)_ are the architect's, amendable until #61 lands. The 07:00 push cap recorded in #67 is **not** adopted here — see §10.
 - **Related:** tickets #67 (firing mechanism), #60 (reminder aggregate), #61 (delivery), #13 (scheduling policy), #4 (Web Push research), #3 (Alchemy cron), #44 (`alchemy dev`), #20 (push shell), ADR-0002 (the owner's time zone), ADR-0004 (the reserved `ReminderLink`)
 

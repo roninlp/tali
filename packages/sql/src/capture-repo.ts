@@ -81,8 +81,9 @@ export class CaptureRepo extends Context.Service<CaptureRepo>()('CaptureRepo', {
 
     /**
      * The 60-second identical-text dedupe. A failed capture is excluded: a
-     * retry of a failed run must actually run again, while a parsed or
-     * committed one is returned as-is.
+     * retry of a failed run must actually run again, while a pending, parsed
+     * or committed one is returned as-is (a pending row is a run already in
+     * flight, so a double-submit must not pay for a second one).
      */
     const findRecentByDedupe = (input: {
       readonly ownerId: UserId
@@ -94,9 +95,8 @@ export class CaptureRepo extends Context.Service<CaptureRepo>()('CaptureRepo', {
           SELECT ${sql.literal(CAPTURE_COLUMNS)} FROM capture
           WHERE owner_id = ${input.ownerId}
             AND dedupe_key = ${input.dedupeKey}
-            -- A parsed/committed row is a result worth returning; a failed or
-            -- still-pending row is not (a retry must run again).
-            AND status IN ('parsed', 'committed')
+            -- A failed row is not worth returning: a retry must run again.
+            AND status IN ('pending', 'parsed', 'committed')
             AND created_at >= ${input.since}
           ORDER BY created_at DESC, id DESC
           LIMIT 1
@@ -117,6 +117,40 @@ export class CaptureRepo extends Context.Service<CaptureRepo>()('CaptureRepo', {
           RETURNING ${sql.literal(CAPTURE_COLUMNS)}
         `,
         rows => toCapture(rows[0]!),
+      )
+
+    /**
+     * Insert `capture` unless an identical text (same owner and dedupe key)
+     * was already submitted since `since` and has not failed — the dedupe
+     * predicate of `findRecentByDedupe`, checked in the same statement as the
+     * write. D1 runs one statement at a time, so of two concurrent identical
+     * submissions exactly one inserts; the other gets `None` and returns the
+     * winner's row instead of paying for a second model run.
+     */
+    const insertUnlessDuplicate = (
+      capture: Capture,
+      dedupeKey: string,
+      since: string,
+    ) =>
+      Effect.map(
+        sql<CaptureRow>`
+          INSERT INTO capture
+            (id, owner_id, text, status, drafts, created_ids, error, dedupe_key,
+             created_at, committed_at)
+          SELECT
+            ${capture.id}, ${capture.ownerId}, ${capture.text}, ${capture.status},
+            ${encodeJson(capture.drafts)}, ${encodeJson(capture.createdIds)},
+            ${capture.error}, ${dedupeKey}, ${capture.createdAt}, ${capture.committedAt}
+          WHERE NOT EXISTS (
+            SELECT 1 FROM capture
+            WHERE owner_id = ${capture.ownerId}
+              AND dedupe_key = ${dedupeKey}
+              AND status IN ('pending', 'parsed', 'committed')
+              AND created_at >= ${since}
+          )
+          RETURNING ${sql.literal(CAPTURE_COLUMNS)}
+        `,
+        rows => Option.map(Option.fromUndefinedOr(rows[0]), toCapture),
       )
 
     /**
@@ -205,6 +239,7 @@ export class CaptureRepo extends Context.Service<CaptureRepo>()('CaptureRepo', {
       listByOwner,
       findRecentByDedupe,
       insert,
+      insertUnlessDuplicate,
       remove,
       update,
       setStatus,

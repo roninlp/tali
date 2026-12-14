@@ -11,7 +11,7 @@ import type { HabitEntryStatus } from '@tali/domain'
 import type { LocalStore, MirrorRecord } from '@tali/sync-client'
 
 /**
- * The daily habit tap, ported from `apps/web/src/lib/habits/log.ts`.
+ * The daily habit tap.
  *
  * A tap is a **local-first upsert against the day**, not an insert against an
  * id: the mirror is searched for the row with the same `habitId` + `localDate`,

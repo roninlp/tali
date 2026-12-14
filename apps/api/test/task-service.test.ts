@@ -352,6 +352,38 @@ describe('TaskService round-trip', () => {
     expect(h.feedCount()).toBe(feedAfterCreate + 1)
   })
 
+  it('reads a patch field spelled as undefined as "keep it"', async () => {
+    const h = makeHarness()
+    const id = uuidV7() as TaskId
+    await h.svc(svc =>
+      svc.create(
+        viewer(),
+        {
+          clientMutationId: 'm-create',
+          id,
+          title: 'خرید نان',
+          color: 'red',
+          tagIds: [],
+        },
+        NOW,
+      ),
+    )
+
+    // An in-process caller may spell an omitted field as `undefined`.
+    const updated = await h.svc(svc =>
+      svc.update(
+        viewer(),
+        {
+          id,
+          clientMutationId: 'm-update',
+          patch: { title: 'خرید شیر', color: undefined },
+        },
+        NOW,
+      ),
+    )
+    expect(updated).toMatchObject({ title: 'خرید شیر', color: 'red' })
+  })
+
   it('undo restores a task completed directly from todo', async () => {
     const h = makeHarness()
     const id = uuidV7() as TaskId

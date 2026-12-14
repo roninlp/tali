@@ -4,7 +4,7 @@ import { AuthFailure, classifyApiFailure } from './auth-api'
 import { type HttpResult, requestJson } from './http'
 
 /**
- * The note-search client, ported from `apps/web/src/lib/notes/search-api.ts`.
+ * The note-search client.
  *
  * The search is a **read**: it rides plain HTTP with the session cookie, so
  * the query is the only input and the answer is a plain list of hits the

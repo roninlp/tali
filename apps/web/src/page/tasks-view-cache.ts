@@ -14,8 +14,7 @@ import {
 } from './tasks-model'
 
 /**
- * Persisted filter/sort state for `/tasks`, ported from
- * `apps/web/src/lib/tasks/view-cache.ts` (FR-TASK-02: filters and sorts are
+ * Persisted filter/sort state for `/tasks` (FR-TASK-02: filters and sorts are
  * preserved).
  *
  * Filters are a device preference, not server state, so they live in

@@ -5,8 +5,7 @@ import { type ApiResult, AuthFailure, classifyApiFailure } from './auth-api'
 import { requestJson } from './http'
 
 /**
- * The plain-HTTP preferences client, ported from
- * `apps/web/src/lib/preferences-api.ts`.
+ * The plain-HTTP preferences client.
  *
  * `/preferences` rides plain HTTP with the session cookie, like
  * auth/sync/push. Failures are values: the API's `ErrorEnvelope` is decoded to

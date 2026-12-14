@@ -153,15 +153,23 @@ into GitHub:
    gh secret set VAPID_SUBJECT --body "$(grep VAPID_SUBJECT .env | cut -d= -f2-)"
    ```
 
-4. Push to `main`. The deploy workflow pins `ALCHEMY_STAGE` to `demo`
-   (the stage the current deployment uses); set a repository variable
-   `ALCHEMY_STAGE` to target a different one. `TALI_BACKUPS` (default `on`) is
-   also a repository variable. Until the Cloudflare token and the VAPID key are
-   present, the workflow logs a warning and skips the deploy step instead of
-   failing the push.
+4. Push to `main`. The `CI` workflow runs typecheck/lint/build/test; the deploy
+   workflow triggers on that CI run completing (`workflow_run`) and only
+   deploys when the conclusion is `success`, so a red run leaves the previous
+   deployment live. Checkout pins the commit CI verified
+   (`workflow_run.head_sha`). A manual `workflow_dispatch` deploys the
+   currently checked-out commit without waiting for CI. The deploy workflow
+   pins `ALCHEMY_STAGE` to `demo` (the stage the current deployment uses); set a
+   repository variable `ALCHEMY_STAGE` to target a different one. `TALI_BACKUPS`
+   (default `on`) is also a repository variable. Until the Cloudflare token and
+   the VAPID key are present, the workflow logs a warning and skips the deploy
+   step instead of failing the push.
 
-The push-triggered `CI` workflow still runs typecheck/build/test; the deploy
-workflow is separate so a red test run never ships.
+When the deploy succeeds, an optional post-deploy step curls
+`$DEPLOY_URL/api/health` and fails the job on a non-2xx answer. `DEPLOY_URL` is
+a repository variable (the stage's public web origin); with it unset the step
+logs a notice and skips, because the stack's `webUrl` is not published as a
+workflow output.
 
 The deploy puts the SPA and the api Worker on **one origin**: `/api/*` is
 routed worker-first into `apps/web/worker.ts`, which strips the prefix
@@ -213,9 +221,7 @@ What a sampled request shows in the Workers Observability waterfall:
 
 User text, titles, bodies, quotes, questions, prompts, and draft payloads are
 never span names or attributes. The api drops every attribute outside the
-allowlisted namespaces and vetoes sensitive key tokens; the Tali web app wraps
-`OtlpTracer` in the same redactor because the app attaches `command.args` to
-Command spans. `TALI_TRACE_PROPAGATION=accept` merges the browser trace with the
+allowlisted namespaces and vetoes sensitive key tokens. `TALI_TRACE_PROPAGATION=accept` merges the browser trace with the
 api trace (it requires trace propagation on the Cloudflare account); otherwise
 the two share only the `traceparent` ids Effect propagates.
 
@@ -238,16 +244,8 @@ it must answer a `POST` with 2xx; use `TALI_OTLP_*_SKIP_PREFLIGHT=1` on create
 if the collector rejects empty probes. Removing the URL removes the
 destination on the next deploy.
 
-Browser export is separate and build-time, because the SPA is static:
-
-```sh
-export VITE_OTLP_TRACES_URL=https://otel.example.com/v1/traces
-export VITE_OTLP_TRACES_HEADERS='{"authorization":"Bearer <browser-scoped-key>"}'
-```
-
-The value ends up in the bundle, so use a browser-scoped ingest key, never a
-server token, and allow the collector's CORS preflight. Unset keeps the app
-Command spans in memory; the browser still propagates `traceparent`.
+The web app does not export spans; its Command spans stay in memory and the
+browser only propagates `traceparent`.
 
 ## Notes
 

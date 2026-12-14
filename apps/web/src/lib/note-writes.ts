@@ -15,8 +15,7 @@ import {
 } from './note-draft'
 
 /**
- * Note mirror writes, ported from `apps/web/src/lib/notes/mirror.ts` and
- * `saver.ts` (ticket #40; FR-NOTE-01/03).
+ * Note mirror writes and autosave (ticket #40; FR-NOTE-01/03).
  *
  * Every helper commits the mirror row and its outbox entry in one
  * `writeLocal` transaction before resolving, so the editor and list are
@@ -203,8 +202,7 @@ export const trashNoteInMirror = (
  */
 /**
  * An RPC-returned note in the mirror's server-row shape, so a successful
- * restore is adopted without waiting for the next pull. Ported from
- * `apps/web/src/lib/notes/mirror.ts`.
+ * restore is adopted without waiting for the next pull.
  */
 export const noteToServerRow = (note: Note): ServerRow => {
   const { version, updatedAt, deletedAt, ...data } = note

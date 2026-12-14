@@ -447,6 +447,7 @@ export class HabitService extends Context.Service<HabitService>()(
           if (Option.isSome(replayed)) return replayed.value
 
           return yield* casUpdate({
+            baseVersion: input.baseVersion,
             read: readHabit(viewer, input.id, false),
             plan: current =>
               Effect.gen(function* () {

@@ -28,8 +28,7 @@ import {
 } from './mirror-field'
 
 /**
- * The calendar's occasion lane and panel, ported from
- * `apps/web/src/lib/occasions/model.ts`.
+ * The calendar's occasion lane and panel.
  *
  * Everything derives from the IndexedDB mirror: the annual projection, the
  * advance-reminder date, the next occurrence and the one-tap preparation task

@@ -67,6 +67,7 @@ const onlineSnapshot = (
   pending: 0,
   failed: 0,
   pendingKeys: [],
+  ackedAt: 0,
   mirror: emptyMirrorSnapshot(),
   maybeError: Option.none(),
   ...overrides,

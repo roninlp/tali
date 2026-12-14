@@ -1,10 +1,10 @@
 import { Predicate } from 'effect'
 
 /**
- * Span attribute redaction shared by the api Worker and the Foldkit app.
+ * Span attribute redaction shared by the api Worker and the Effect UI app.
  *
- * Both runtimes attach attributes the application did not author: Foldkit puts
- * every Command's `args` on the Command span, and Effect's HTTP and SQL
+ * Both runtimes attach attributes the application did not author: Effect UI
+ * puts every Command's `args` on the Command span, and Effect's HTTP and SQL
  * instrumentation adds request and query details. Capture args carry the raw
  * user text and the reviewed drafts, so a denylist alone is not enough: a new
  * Command arg name would leak until someone remembered to add it.

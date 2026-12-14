@@ -1598,6 +1598,9 @@ export class LoadNote extends Command.Service<LoadNote>()('notes/LoadNote', {
   )
 }
 
+const CONCURRENT_EDIT_MESSAGE =
+  'این یادداشت هم‌زمان جای دیگری ویرایش شد؛ متن شما جایگزین آن تغییر می‌شود.'
+
 const NOTE_SAVE_DELAY = Duration.millis(700)
 
 const NOTE_DRAFT_DELAY = Duration.millis(120)
@@ -1968,22 +1971,42 @@ export const NotePageNoDeps = NotePageDef.make({
       return Option.match(maybeRow, {
         onNone: () => $.model,
         onSome: row => {
-          const isTrashed = row.deletedAt !== null
+          const synced = {
+            isTrashed: row.deletedAt !== null,
+            maybeSyncError: row.syncErrorCode,
+          }
 
-          if (
-            row.version !== $.model.baseVersion &&
-            row.text === $.model.savedText
-          ) {
+          if (row.version === $.model.baseVersion) {
+            return $.evolve(synced)
+          }
+
+          // This device's own write came back.
+          if (row.text === $.model.savedText || row.text === $.model.text) {
+            return $.evolve({ ...synced, baseVersion: row.version })
+          }
+
+          // Someone else changed the text. A save writes the editor's full
+          // text, so an editor with nothing unsaved takes theirs; otherwise
+          // the next keystroke would silently put the stale text back.
+          const isClean =
+            $.model.text === $.model.savedText &&
+            $.model.title === $.model.savedTitle
+
+          if (isClean) {
             return $.evolve({
-              isTrashed,
-              maybeSyncError: row.syncErrorCode,
+              ...synced,
               baseVersion: row.version,
+              text: row.text,
+              savedText: row.text,
             })
           }
 
+          // Unsaved typing here wins, as any concurrent edit does, but the
+          // user is told their save replaces someone else's change.
           return $.evolve({
-            isTrashed,
-            maybeSyncError: row.syncErrorCode,
+            ...synced,
+            baseVersion: row.version,
+            maybeActionError: Option.some(CONCURRENT_EDIT_MESSAGE),
           })
         },
       })
