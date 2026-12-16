@@ -3,9 +3,11 @@ import { assert, describe, it } from '@effect/vitest'
 import { mirrorTask } from '../mirror-fixtures'
 import {
   boundsFor,
+  overlayPendingToday,
   taskCountForDay,
   tasksForDay,
   taskDayOf,
+  type TodayView,
 } from './today-model'
 
 /**
@@ -98,5 +100,74 @@ describe('taskCountForDay', () => {
     assert.strictEqual(taskCountForDay(rows, bounds.today, ZONE), 2)
     assert.strictEqual(taskCountForDay(rows, bounds.tomorrow, ZONE), 1)
     assert.strictEqual(taskCountForDay(rows, '2026-10-28', ZONE), 1)
+  })
+})
+
+describe('overlayPendingToday', () => {
+  const view = (task: ReturnType<typeof mirrorTask>): TodayView => ({
+    today: '2026-10-30',
+    tomorrow: '2026-10-31',
+    timeZone: ZONE,
+    tasks: [task],
+    notes: [],
+    counts: { tasks: 1, overdue: 0, notes: 0 },
+  })
+
+  const serverTask = mirrorTask({
+    id: 'task-1',
+    dueDate: '2026-10-30',
+    updatedAt: '2026-10-29T08:00:00.000Z',
+  })
+
+  it('keeps a locally completed task out after its outbox entry drains', () => {
+    const completed = mirrorTask({
+      id: 'task-1',
+      dueDate: '2026-10-30',
+      status: 'done',
+      completedAt: '2026-10-30T09:00:00.000Z',
+      updatedAt: '2026-10-30T09:00:00.000Z',
+    })
+
+    // The `/today` read raced the push and still answers with the open row.
+    const merged = overlayPendingToday(
+      view(serverTask),
+      { tasks: [completed], notes: [] },
+      [],
+      [],
+      NOW,
+    )
+
+    assert.deepStrictEqual(
+      merged.tasks.map(task => task.id),
+      [],
+    )
+  })
+
+  it('lets a newer server edit reopen the task', () => {
+    const completed = mirrorTask({
+      id: 'task-1',
+      dueDate: '2026-10-30',
+      status: 'done',
+      completedAt: '2026-10-30T09:00:00.000Z',
+      updatedAt: '2026-10-30T09:00:00.000Z',
+    })
+
+    const reopened = {
+      ...serverTask,
+      updatedAt: '2026-10-30T10:00:00.000Z',
+    }
+
+    const merged = overlayPendingToday(
+      view(reopened),
+      { tasks: [completed], notes: [] },
+      [],
+      [],
+      NOW,
+    )
+
+    assert.deepStrictEqual(
+      merged.tasks.map(task => task.id),
+      ['task-1'],
+    )
   })
 })

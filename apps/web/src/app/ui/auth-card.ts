@@ -1,11 +1,12 @@
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { sparklesIcon } from './icons'
-
 /**
  * The auth-screen card shared by login, register, and household onboarding.
  * The standalone layout that centres it lives in the App root.
+ *
+ * The brand mark sits above the card, as on the phone-first reference shell,
+ * while the card itself carries the page title and the form.
  */
 export const AuthCard = <M, C extends View.Children<M>>(
   h: Html.H<M>,
@@ -15,35 +16,42 @@ export const AuthCard = <M, C extends View.Children<M>>(
     readonly children: C
   },
 ) =>
-  h.section
-    .class('panel w-full max-w-sm p-6 sm:p-8')
+  h.div
+    .class('grid w-full max-w-sm justify-items-center gap-6')
     .children(
       h.div
-        .class('grid gap-5')
+        .class('grid justify-items-center gap-2 text-center')
         .children(
-          h.header
-            .class('grid gap-2')
+          h.span
+            .class(
+              'grid size-12 place-items-center rounded-2xl bg-primary text-lg font-black text-primary-content shadow-sm',
+            )
+            .children('ت'),
+          h.span
+            .class('text-2xl font-semibold tracking-tight')
+            .children('تالی'),
+          h.p
+            .class('m-0 text-sm leading-7 text-base-content/70')
+            .children('کارها و روزهای خانه، یک‌جا و ساده.'),
+        ),
+      h.section
+        .class('panel w-full rounded-3xl p-5 shadow-soft sm:p-6')
+        .children(
+          h.div
+            .class('grid gap-4')
             .children(
-              h.span
-                .class('flex items-center gap-2 text-primary')
+              h.header
+                .class('grid gap-1.5')
                 .children(
-                  h.span
-                    .class(
-                      'grid size-9 place-items-center rounded-xl bg-primary text-primary-content shadow-sm',
-                    )
-                    .children(sparklesIcon(h, 'size-5')),
-                  h.span
-                    .class('text-sm font-bold tracking-tight')
-                    .children('تالی'),
+                  h.h1
+                    .class('m-0 text-xl font-semibold tracking-tight')
+                    .children(options.title),
+                  h.p
+                    .class('m-0 text-sm leading-7 text-base-content/70')
+                    .children(options.subtitle),
                 ),
-              h.h1
-                .class('text-2xl font-bold tracking-tight')
-                .children(options.title),
-              h.p
-                .class('text-sm leading-7 text-base-content/70')
-                .children(options.subtitle),
+              options.children,
             ),
-          options.children,
         ),
     )
 

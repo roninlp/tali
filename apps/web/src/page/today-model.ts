@@ -176,6 +176,29 @@ export const fromMirrorToday = (
 }
 
 /**
+ * Ids the mirror holds a version of at least as new as the read model's.
+ *
+ * A local write lands in the mirror immediately but reaches the server only
+ * when the outbox drains, so a `/today` read can answer with the row as it was
+ * before the push. Those rows are the overlay's business even with an empty
+ * outbox; rows the server has since edited are not.
+ */
+const newerMirrorTaskIds = (
+  base: ReadonlyArray<TaskRow>,
+  mirror: ReadonlyArray<TaskRow>,
+): ReadonlyArray<string> => {
+  const updatedAtById = new Map(base.map(task => [task.id, task.updatedAt]))
+
+  return Array.flatMap(mirror, task => {
+    const serverUpdatedAt = updatedAtById.get(task.id)
+
+    return serverUpdatedAt === undefined || task.updatedAt >= serverUpdatedAt
+      ? [task.id]
+      : []
+  })
+}
+
+/**
  * Overlay unsent local writes on the read model.
  *
  * A local completion/move/quick-add is visible in the mirror immediately but
@@ -196,14 +219,21 @@ export const overlayPendingToday = (
 ): TodayView => {
   const bounds = boundsFor(base.timeZone, now)
   const keys = [...pending, ...dirty]
-  const taskOverlayIds = pendingIdSetOf('task', keys)
   const noteOverlayIds = pendingIdSetOf('note', keys)
 
   const tasks = Array.filter(
     overlayRowsById({
       base: base.tasks,
       mirror: mirror.tasks,
-      overlayIds: taskOverlayIds,
+      // The mirror also wins for a row it holds a newer version of, even with
+      // an empty outbox: a `/today` read can answer with the row as it was
+      // before the push raced it, and without this a just-completed task
+      // reappears once its outbox entry drains. A server edit made after the
+      // local write is newer, so it still wins.
+      overlayIds: new Set([
+        ...pendingIdSetOf('task', keys),
+        ...newerMirrorTaskIds(base.tasks, mirror.tasks),
+      ]),
       merge: (_maybeBase, row) => row,
     }),
     task => task.status !== 'done' && isTodayTask(task, bounds),
@@ -305,6 +335,17 @@ export const weekDaysFor = (
 
 export const formatTodayHeading = (today: string, digits: Digits): string =>
   formatJalaliDate(toJalaliDate(today), { digits })
+
+/** «چهارشنبه ۱۰» — a due chip's label for a day that is not today/tomorrow. */
+export const shortDayLabel = (date: string, digits: Digits): string => {
+  const day = toJalaliDate(date)
+  const fields = toJalaliFields(day)
+
+  const weekday =
+    JALALI_WEEKDAYS[day.withCalendar('iso8601').dayOfWeek - 1] ?? ''
+
+  return `${weekday} ${localizeDigits(fields.day, digits)}`
+}
 
 export interface ZoneTime {
   readonly hour: number

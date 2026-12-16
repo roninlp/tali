@@ -51,9 +51,11 @@ import { pendingIdsOf } from '../../mirror'
 import { MirrorQuery, Sync, type SyncSnapshot } from '../data/sync'
 import { AppRoute } from '../routes'
 import { actionButton } from '../ui/button'
+import { classNames } from '../ui/class-names'
 import { ConfirmDialog } from '../ui/confirm'
 import { EmptyState, InlineAlert } from '../ui/feedback'
 import { textField } from '../ui/field'
+import { folderIcon, lockIcon, plusIcon } from '../ui/icons'
 import { PageHeader } from '../ui/page'
 
 /**
@@ -613,10 +615,11 @@ const ITEM_ACTIONS = [
   { value: 'delete', label: 'حذف' },
 ]
 
-const DIALOG_POPUP_CLASS = 'panel grid w-full max-w-lg gap-3 p-5'
+const DIALOG_POPUP_CLASS =
+  'app-dialog-popup app-dialog-sheet panel grid max-h-[calc(100dvh-1rem)] w-full max-w-lg gap-3 overflow-y-auto rounded-b-none rounded-t-3xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-lift sm:rounded-2xl sm:p-5'
 
 const DIALOG_VIEWPORT_CLASS =
-  'fixed inset-0 z-[80] grid place-items-center bg-black/40 p-4'
+  'fixed inset-0 z-[80] grid place-items-end p-0 sm:place-items-center sm:p-4'
 
 const SWATCH_CLASS =
   'size-9 flex-none cursor-pointer rounded-full p-0 ring-1 ring-base-300 ring-inset transition-shadow aria-checked:ring-2 aria-checked:ring-base-content'
@@ -814,48 +817,80 @@ const listCard = (
   hasSyncError: boolean,
 ) => {
   const list = entry.list
+  const total = entry.open + entry.done
+  const percent = total === 0 ? null : Math.round((entry.done / total) * 100)
+
+  const tileStyle =
+    list.color === null
+      ? undefined
+      : `background: color-mix(in oklch, ${list.color} 16%, var(--color-base-100)); color: color-mix(in oklch, ${list.color} 75%, var(--color-base-content))`
 
   return h.article
     .key(list.id)
-    .class('panel grid min-w-0 gap-2 p-4')
+    .class(
+      'grid min-w-0 gap-3 rounded-3xl border border-base-300/80 bg-base-100 p-4 shadow-soft transition-colors hover:bg-base-200/30',
+    )
     .children(
-      h.a
-        .attr('href', AppRoute.List.href({ params: { listId: list.id } }))
-        .class('grid min-w-0 cursor-pointer gap-1 rounded-xl')
-        .children(
-          h.h3
-            .class('m-0 flex min-w-0 items-center gap-2')
-            .children(
-              list.icon === null
-                ? undefined
-                : h.span.class('shrink-0').children(list.icon),
-              h.span
-                .class(
-                  'min-w-0 text-[1.02rem] leading-7 font-semibold break-words',
-                )
-                .children(list.title),
-            ),
-          h.p
-            .class(
-              'm-0 text-[0.8rem] leading-6 break-words text-base-content/70',
-            )
-            .children(
-              `${localizeDigits(entry.open)} باز · ${localizeDigits(
-                entry.done,
-              )} انجام‌شده${list.visibility === 'private' ? ' · خصوصی' : ''}`,
-            ),
-          entry.preview.length === 0
-            ? undefined
-            : h.ul
-                .class(
-                  'm-0 list-disc ps-[1.1em] text-[0.8rem] leading-6 text-base-content/70',
-                )
-                .children(
-                  entry.preview.map(name =>
-                    h.li.class('break-words').children(name),
-                  ),
+      h.div.class('flex min-w-0 items-start gap-3').children(
+        h.a
+          .attr('href', AppRoute.List.href({ params: { listId: list.id } }))
+          .class(
+            'flex min-w-0 flex-1 cursor-pointer items-start gap-3 no-underline',
+          )
+          .children(
+            h.span
+              .attr('aria-hidden', 'true')
+              .attr('style', tileStyle)
+              .class(
+                classNames(
+                  'grid size-11 flex-none place-items-center rounded-2xl text-[1.15rem]',
+                  list.color === null
+                    ? 'bg-base-200 text-base-content/60'
+                    : undefined,
                 ),
-        ),
+              )
+              .children(
+                list.icon === null ? folderIcon(h, 'size-5') : list.icon,
+              ),
+            h.span
+              .class('grid min-w-0 flex-1 gap-1')
+              .children(
+                h.h3
+                  .class('m-0 flex min-w-0 flex-wrap items-center gap-2')
+                  .children(
+                    h.span
+                      .class(
+                        'min-w-0 text-[1rem] leading-7 font-semibold break-words',
+                      )
+                      .children(list.title),
+                    list.visibility === 'private'
+                      ? h.span
+                          .class('badge badge-ghost badge-sm gap-1')
+                          .children(lockIcon(h, 'size-3'), 'خصوصی')
+                      : undefined,
+                  ),
+                h.p
+                  .class(
+                    'm-0 text-[0.78rem] leading-6 break-words text-base-content/60',
+                  )
+                  .children(
+                    `${localizeDigits(entry.open)} کار باز از ${localizeDigits(total)}`,
+                  ),
+                entry.preview.length === 0
+                  ? undefined
+                  : h.span
+                      .class(
+                        'm-0 line-clamp-2 text-[0.78rem] leading-6 text-base-content/60',
+                      )
+                      .children(entry.preview.join(' · ')),
+              ),
+          ),
+        h.span
+          .class(
+            'shrink-0 self-center text-xs tabular-nums text-base-content/60',
+          )
+          .children(percent === null ? 'خالی' : `${localizeDigits(percent)}٪`),
+      ),
       h.div.class('flex flex-wrap items-center justify-end gap-1.5').children(
         isPending ? pendingBadge(h) : undefined,
         hasSyncError ? errorBadge(h) : undefined,
@@ -866,7 +901,8 @@ const listCard = (
             itemIds,
           }),
           size: 'sm',
-          variant: 'error',
+          variant: 'ghost',
+          class: 'text-error',
           ariaLabel: `حذف فهرست ${list.title}`,
         }).children('حذف'),
       ),
@@ -885,6 +921,7 @@ const createListDialog = (h: Html.H<ListsMessage>, model: ListsModel) =>
     view: dialog =>
       h.div.children(
         dialog.portal(h.div)?.children(
+          dialog.backdrop(h.div.class('app-dialog-backdrop')),
           dialog.viewport(h.div.class(DIALOG_VIEWPORT_CLASS)).children(
             dialog.popup(h.div.class(DIALOG_POPUP_CLASS)).children(
               dialog
@@ -1003,13 +1040,15 @@ const listsIndexView = (
     PageHeader(h, {
       title: 'فهرست‌ها',
       subtitle:
-        'فهرست خرید، کارهای خانه یا هر چک‌لیست مشترک. هر تغییر اول روی همین دستگاه ذخیره می‌شود.',
+        summaries.length === 0
+          ? 'کارها را در فهرست‌ها دسته‌بندی کنید.'
+          : `${localizeDigits(summaries.length)} فهرست در خانه`,
       actions: DialogTrigger(h, {
         props: { open: model.isCreateOpen, popupId: 'lists-create' },
         onPress: ListsMessage.RequestedOpenCreate(),
       })
-        .class('btn btn-primary')
-        .children('فهرست تازه'),
+        .class('btn btn-primary gap-1.5')
+        .children(plusIcon(h, 'size-4'), 'فهرست تازه'),
     }),
     snapshot.isOnline
       ? undefined
@@ -1038,10 +1077,16 @@ const listsIndexView = (
             .children(`${localizeDigits(summaries.length)} فهرست`),
         ),
       summaries.length === 0
-        ? EmptyState(
-            h,
-            'هنوز فهرستی نساخته‌اید. یک عنوان بگذارید و «ساختن فهرست» را بزنید.',
-          )
+        ? EmptyState(h, {
+            title: 'هنوز فهرستی ندارید',
+            description: 'برای خرید، کارهای خانه یا پروژه‌ها یک فهرست بسازید.',
+            icon: folderIcon(h, 'size-6'),
+            action: actionButton(h, {
+              variant: 'outline',
+              size: 'sm',
+              onClick: ListsMessage.RequestedOpenCreate(),
+            }).children('ساختن نخستین فهرست'),
+          })
         : h.div.class('grid min-w-0 gap-3 sm:grid-cols-2').children(
             summaries.map(entry =>
               listCard(
@@ -1101,6 +1146,7 @@ const editListDialog = (
     view: dialog =>
       h.div.children(
         dialog.portal(h.div)?.children(
+          dialog.backdrop(h.div.class('app-dialog-backdrop')),
           dialog.viewport(h.div.class(DIALOG_VIEWPORT_CLASS)).children(
             dialog.popup(h.div.class(DIALOG_POPUP_CLASS)).children(
               dialog
@@ -1205,6 +1251,7 @@ const editItemDialog = (h: Html.H<ListDetailMessage>, model: ListDetailModel) =>
         view: dialog =>
           h.div.children(
             dialog.portal(h.div)?.children(
+              dialog.backdrop(h.div.class('app-dialog-backdrop')),
               dialog.viewport(h.div.class(DIALOG_VIEWPORT_CLASS)).children(
                 dialog.popup(h.div.class(DIALOG_POPUP_CLASS)).children(
                   dialog

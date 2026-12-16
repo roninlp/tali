@@ -63,11 +63,15 @@ import { ConfirmDialog } from '../ui/confirm'
 import { EmptyState, InlineAlert } from '../ui/feedback'
 import { formError, textAreaField, textField } from '../ui/field'
 import {
+  archiveIcon,
   checkIcon,
   chevronDownIcon,
   chevronRightIcon,
+  notesIcon,
+  pinIcon,
   plusIcon,
   searchIcon,
+  trashIcon,
 } from '../ui/icons'
 import { PageHeader } from '../ui/page'
 
@@ -757,20 +761,20 @@ const noteRow = <M>(
   h.li
     .key(note.id)
     .class(
-      'grid min-w-0 gap-1.5 rounded-xl px-2 py-3 transition-colors hover:bg-base-content/[0.03]',
+      'grid min-w-0 gap-2 rounded-2xl border border-base-300/80 bg-base-100 p-3 shadow-xs transition-colors hover:bg-base-200/30',
     )
     .children(
       h.div.class('flex flex-wrap items-baseline gap-2').children(
+        note.isPinned
+          ? pinIcon(h, 'size-4 shrink-0 self-center text-primary')
+          : undefined,
         h.a
           .attr('href', AppRoute.Note.href({ params: { noteId: note.id } }))
           .class(
-            'text-start text-[0.95rem] leading-7 font-semibold break-words text-base-content underline-offset-4 transition-colors hover:text-primary hover:underline',
+            'min-w-0 text-start text-[0.95rem] leading-7 font-semibold break-words text-base-content underline-offset-4 transition-colors hover:text-primary hover:underline',
           )
           .children(note.title),
         tagChips(h, tags, note.tagIds),
-        note.isPinned
-          ? h.span.class('badge badge-primary badge-sm').children('پین')
-          : undefined,
         isPending
           ? h.span
               .class('badge badge-ghost badge-sm')
@@ -785,30 +789,35 @@ const noteRow = <M>(
       note.excerpt === ''
         ? undefined
         : h.p
-            .class('m-0 text-sm leading-7 break-words text-base-content/70')
+            .class(
+              'm-0 line-clamp-2 text-sm leading-7 break-words text-base-content/60',
+            )
             .children(note.excerpt),
       h.div.class('flex flex-wrap items-center gap-1').children(
         Toggle(h, {
           props: { pressed: note.isPinned },
           onToggle: ({ pressed }) => handlers.onTogglePinned(pressed),
         })
-          .class('btn btn-sm btn-ghost aria-pressed:btn-primary')
+          .class('btn btn-xs btn-ghost aria-pressed:btn-primary')
           .attr('aria-label', 'پین')
-          .children(note.isPinned ? 'پین‌شده' : 'پین'),
+          .children(pinIcon(h, 'size-3.5'), note.isPinned ? 'پین‌شده' : 'پین'),
         Toggle(h, {
           props: { pressed: note.isArchived },
           onToggle: ({ pressed }) => handlers.onToggleArchived(pressed),
         })
-          .class('btn btn-sm btn-ghost aria-pressed:btn-primary')
+          .class('btn btn-xs btn-ghost aria-pressed:btn-primary')
           .attr('aria-label', 'آرشیو')
-          .children(note.isArchived ? 'بازگردانی' : 'آرشیو'),
+          .children(
+            archiveIcon(h, 'size-3.5'),
+            note.isArchived ? 'بازگردانی' : 'آرشیو',
+          ),
         actionButton(h, {
           onClick: handlers.onRequestTrash(),
           variant: 'ghost',
           size: 'xs',
           class: 'text-error',
           ariaLabel: 'انتقال به سطل زباله',
-        }).children('حذف'),
+        }).children(trashIcon(h, 'size-3.5'), 'حذف'),
       ),
     )
 
@@ -828,14 +837,27 @@ const noteSection = <M>(
 ) =>
   h.section
     .attr('aria-label', config.label)
-    .class('panel grid gap-3 p-4 sm:p-5')
+    .class('grid gap-2')
     .children(
-      h.h2.class('m-0 text-[0.95rem] font-semibold').children(config.title),
+      h.div
+        .class('flex items-center justify-between gap-2 px-1')
+        .children(
+          h.h2
+            .class('m-0 text-sm font-medium text-base-content/60')
+            .children(config.title),
+          h.span
+            .class('text-xs tabular-nums text-base-content/60')
+            .children(
+              config.notes.length === 0
+                ? undefined
+                : String(config.notes.length),
+            ),
+        ),
       config.notes.length === 0
         ? h.p
-            .class('m-0 text-sm leading-7 text-base-content/70')
+            .class('m-0 text-sm leading-7 text-base-content/60')
             .children(config.emptyCopy)
-        : h.ul.class('m-0 list-none divide-y divide-base-300 p-0').children(
+        : h.ul.class('m-0 grid list-none gap-2 p-0').children(
             Array.map(config.notes, note =>
               noteRow(h, note, config.tags, config.pending.has(note.id), {
                 onTogglePinned: isPinned =>
@@ -937,14 +959,20 @@ const createNoteDialog = <M>(
     },
     view: dialog =>
       dialog.portal(h.div)?.children(
-        dialog.backdrop(h.div.class('bg-base-content/30')),
+        dialog.backdrop(h.div.class('app-dialog-backdrop')),
         dialog
           .viewport(
-            h.div.class('fixed inset-0 z-[70] grid place-items-center p-4'),
+            h.div.class(
+              'fixed inset-0 z-[70] grid place-items-end p-0 sm:place-items-center sm:p-4',
+            ),
           )
           .children(
             dialog
-              .popup(h.div.class('float-card grid w-full max-w-lg gap-3'))
+              .popup(
+                h.div.class(
+                  'app-dialog-popup app-dialog-sheet float-card grid max-h-[calc(100dvh-1rem)] w-full max-w-lg gap-3 overflow-y-auto rounded-b-none rounded-t-3xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-lift sm:rounded-2xl sm:p-5',
+                ),
+              )
               .children(
                 dialog
                   .title(h.h2.class('m-0 text-base font-semibold'))
@@ -1276,10 +1304,17 @@ export const NotesPageNoDeps = NotesIndexDef.make({
                 }),
             query === ''
               ? value.mirror.notes.length === 0
-                ? EmptyState(
-                    h,
-                    'هنوز یادداشتی ندارید. از دکمه‌ی «یادداشت تازه» شروع کنید؛ همان لحظه باز می‌شود.',
-                  )
+                ? EmptyState(h, {
+                    title: 'یادداشتی نیست',
+                    description:
+                      'نخستین یادداشت را بنویسید؛ همان لحظه روی دستگاه ذخیره می‌شود.',
+                    icon: notesIcon(h, 'size-6'),
+                    action: actionButton(h, {
+                      variant: 'outline',
+                      size: 'sm',
+                      onClick: NotesMessage.RequestedCreateNote(),
+                    }).children(plusIcon(h, 'size-4'), 'یادداشت تازه'),
+                  })
                 : h.div.class('grid gap-4').children(
                     sections.pinned.length === 0
                       ? undefined
@@ -2881,10 +2916,12 @@ export const NotesTrashPageNoDeps = NotesTrashDef.make({
           const rows = sortTrashedNoteRows(value.mirror.trashedNotes)
 
           return rows.length === 0
-            ? h.section
-                .class('panel grid justify-items-center gap-2 px-6 py-12')
-                .children(EmptyState(h, 'سطل زباله خالی است.'))
-            : h.section.class('panel p-4 sm:p-5').children(
+            ? EmptyState(h, {
+                title: 'سطل زباله خالی است',
+                description: 'یادداشت‌های حذف‌شده اینجا می‌مانند.',
+                icon: trashIcon(h, 'size-6'),
+              })
+            : h.section.class('grid gap-2').children(
                 h.ul
                   .class('m-0 list-none divide-y divide-base-300 p-0')
                   .children(
@@ -2901,7 +2938,9 @@ export const NotesTrashPageNoDeps = NotesTrashDef.make({
 
                       return h.li
                         .key(note.id)
-                        .class('grid min-w-0 gap-1.5 py-3')
+                        .class(
+                          'grid min-w-0 gap-1.5 rounded-2xl border border-base-300/80 bg-base-100 p-3 shadow-xs',
+                        )
                         .children(
                           h.strong
                             .class(

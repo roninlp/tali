@@ -360,7 +360,7 @@ const shiftedMonthState = (model: JalaliPickerModel, delta: number) => ({
 // VIEW
 
 const PANEL_CLASS =
-  'float-card grid w-full max-w-[23.5rem] max-h-[calc(100dvh-2rem)] gap-3 overflow-y-auto rounded-b-none rounded-t-3xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:rounded-2xl'
+  'app-dialog-popup app-dialog-sheet float-card grid w-full max-w-[23.5rem] max-h-[calc(100dvh-2rem)] gap-3 overflow-y-auto rounded-b-none rounded-t-3xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:rounded-2xl'
 
 const NAV_BUTTON_CLASS = 'text-base-content/70'
 
@@ -675,10 +675,12 @@ export const JalaliPicker = JalaliPickerDef.make({
       view: dialog =>
         h.div.class('contents').children(
           dialog.portal(h.div)?.children(
-            dialog.backdrop(h.div.class('app-modal-backdrop')),
+            dialog.backdrop(h.div.class('app-dialog-backdrop')),
             dialog
               .viewport(
-                h.div.class('fixed inset-0 grid place-items-center p-4'),
+                h.div.class(
+                  'fixed inset-0 z-[70] grid place-items-end p-0 sm:place-items-center sm:p-4',
+                ),
               )
               .children(
                 dialog.popup(h.div.class(PANEL_CLASS)).children(

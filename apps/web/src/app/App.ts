@@ -47,6 +47,7 @@ import {
   storeMode,
   storeThemeChoice,
 } from './theme'
+import { createdToastTarget } from './ui/created-toast'
 import { moonIcon, sunIcon } from './ui/icons'
 import { NotFoundPage } from './ui/not-found'
 
@@ -199,6 +200,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ExpiredSession: {},
   RequestedSignOut: {},
   ToggledTheme: {},
+  ClickedToastOpen: { id: Schema.String },
 })
 
 export type AppMessage = typeof AppMessage.Type
@@ -378,6 +380,20 @@ export class Notify extends Command.Service<Notify>()('app/Notify', {
             : withPriority,
         )
       }
+    }),
+  )
+}
+
+/** Closes one toast by id, e.g. after its action navigated away. */
+export class DismissToast extends Command.Service<DismissToast>()(
+  'app/DismissToast',
+  { args: { id: Schema.String } },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const toaster = yield* Toaster
+
+      return ({ id }: { readonly id: string }) => toaster.close(id)
     }),
   )
 }
@@ -593,7 +609,7 @@ const signedInPage = (
       }),
     Today: () =>
       TodayPage(h, {
-        props: { preferences },
+        props: { preferences, displayName: session.user.displayName },
         fallback: result => pageFallback(h, result),
       }),
     Tasks: () =>
@@ -992,6 +1008,12 @@ const AppDefinition = Html.component({
         SaveTheme.make({ choice, mode }),
       )
     },
+
+    ClickedToastOpen: ($, { id }) =>
+      Option.match(createdToastTarget(id), {
+        onNone: () => $.model,
+        onSome: route => $.run(navigate(route)).run(DismissToast.make({ id })),
+      }),
   },
 
   subscriptions: ({ model, queries }) => [
@@ -1090,6 +1112,7 @@ const AppDefinition = Html.component({
         )
 
         return Toasts(h, {
+          onAction: id => AppMessage.ClickedToastOpen({ id }),
           children: Shell(h, {
             actions,
             content: page,
@@ -1121,6 +1144,7 @@ export const App = AppDefinition.pipe(
     SetSyncHousehold.layer,
     StopSync.layer,
     Notify.layer,
+    DismissToast.layer,
     PreferencesQuery.layer,
   ]),
 )

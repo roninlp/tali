@@ -13,7 +13,7 @@ import { AppRoute } from '../routes'
 import { AuthCard, AuthFooterLink } from '../ui/auth-card'
 import { actionButton } from '../ui/button'
 import { InlineAlert } from '../ui/feedback'
-import { textField } from '../ui/field'
+import { passwordField, textField } from '../ui/field'
 
 /**
  * The registration screen. It mirrors the Foldkit form's validation and
@@ -69,6 +69,7 @@ export const RegisterMessage = UiSchema.TaggedEnum({
   UpdatedDisplayName: { value: Schema.String },
   UpdatedEmail: { value: Schema.String },
   UpdatedPassword: { value: Schema.Redacted(Schema.String) },
+  ToggledPasswordVisibility: {},
   SubmittedForm: {},
   SucceededRegister: { session: Session },
   FailedRegister: { code: AuthFailureCode },
@@ -149,6 +150,7 @@ const RegisterForm = Html.component({
     form: RegisterValidation.State,
     maybeError: Schema.Option(Schema.String),
     submitting: Schema.Boolean,
+    isPasswordVisible: Schema.Boolean,
   }),
   message: RegisterMessage,
   events: RegisterEvents,
@@ -162,6 +164,7 @@ const RegisterForm = Html.component({
     }),
     maybeError: Option.none(),
     submitting: false,
+    isPasswordVisible: false,
   }),
 
   update: {
@@ -179,6 +182,9 @@ const RegisterForm = Html.component({
       $.evolve({
         form: RegisterValidation.change($.model.form, 'password', value),
       }),
+
+    ToggledPasswordVisibility: $ =>
+      $.evolve({ isPasswordVisible: !$.model.isPasswordVisible }),
 
     SubmittedForm: $ => {
       if ($.model.submitting) {
@@ -259,15 +265,17 @@ const RegisterForm = Html.component({
                 ...fieldProps(email),
                 onUpdate: value => RegisterMessage.UpdatedEmail({ value }),
               }),
-              textField(h, {
+              passwordField(h, {
                 key: 'register-password',
                 id: 'register-password',
                 label: 'گذرواژه',
-                type: 'password',
                 autoComplete: 'new-password',
                 hint: 'حداقل ۱۲ نویسه.',
                 value: Redacted.value(model.form.values.password),
                 ...fieldProps(password),
+                isVisible: model.isPasswordVisible,
+                onToggleVisibility: () =>
+                  RegisterMessage.ToggledPasswordVisibility(),
                 onUpdate: value =>
                   RegisterMessage.UpdatedPassword({
                     value: Redacted.make(value),

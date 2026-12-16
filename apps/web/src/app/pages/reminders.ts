@@ -37,7 +37,12 @@ import {
 import { Sync } from '../data/sync'
 import { actionButton } from '../ui/button'
 import { EmptyState, InlineAlert } from '../ui/feedback'
-import { checkIcon, chevronDownIcon } from '../ui/icons'
+import {
+  alarmIcon,
+  checkIcon,
+  chevronDownIcon,
+  remindersIcon,
+} from '../ui/icons'
 import { PageHeader } from '../ui/page'
 
 /**
@@ -448,20 +453,38 @@ const row = <M>(
 ) =>
   h.li
     .key(item.dispatch.id)
-    .class('panel grid gap-3 p-4')
+    .class(
+      'grid gap-3 rounded-3xl border border-base-300/80 bg-base-100 p-3.5 shadow-soft',
+    )
     .children(
       h.div
-        .class('grid gap-1')
+        .class('flex items-start gap-3')
         .children(
+          h.span
+            .attr('aria-hidden', 'true')
+            .class(
+              'grid size-10 flex-none place-items-center rounded-2xl bg-primary/10 text-primary',
+            )
+            .children(alarmIcon(h, 'size-5')),
           h.div
-            .class('flex flex-wrap items-start justify-between gap-2')
+            .class('grid min-w-0 flex-1 gap-1.5')
             .children(
-              h.h2.class('m-0 text-base font-semibold').children(item.title),
-              h.span
-                .class('text-xs text-base-content/60')
-                .children(formatReminderInstant(item.dispatch.scheduledFor)),
+              h.div
+                .class('flex flex-wrap items-start justify-between gap-2')
+                .children(
+                  h.h2
+                    .class('m-0 text-[0.95rem] font-semibold leading-7')
+                    .children(item.title),
+                  h.span
+                    .class(
+                      'text-[0.72rem] leading-6 text-base-content/60 tabular-nums',
+                    )
+                    .children(
+                      formatReminderInstant(item.dispatch.scheduledFor),
+                    ),
+                ),
+              metadata(h, item, visibility),
             ),
-          metadata(h, item, visibility),
         ),
       visibilityControl(h, visibility, isBusy, handlers.onToggleVisibility),
       h.p
@@ -634,12 +657,15 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
         onFailure: error => InlineAlert(h, String(error)),
         onSuccess: ({ value }) =>
           value.length === 0
-            ? EmptyState(
-                h,
-                model.isHistory
-                  ? 'هنوز یادآوری پاسخ‌داده‌شده‌ای ثبت نشده است.'
-                  : 'یادآوری بی‌پاسخی نیست.',
-              )
+            ? EmptyState(h, {
+                title: model.isHistory
+                  ? 'هنوز تاریخچه‌ای ندارید'
+                  : 'یادآوری بی‌پاسخی نیست',
+                description: model.isHistory
+                  ? 'پاسخ‌های ثبت‌شده به یادآوری‌ها اینجا می‌آیند.'
+                  : 'یادآوری‌هایی که مرورگر نبیند، اینجا برای پاسخ‌دادن می‌مانند.',
+                icon: remindersIcon(h, 'size-6'),
+              })
             : h.ul.class('grid list-none gap-3 p-0').children(
                 value.map(item =>
                   row(

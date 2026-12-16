@@ -198,8 +198,8 @@ const mobileTabBar = <M, RA, RC, RM, RF>(
                       h.span
                         .class(
                           classNames(
-                            'grid size-8 place-items-center rounded-xl',
-                            active ? 'bg-primary/10' : undefined,
+                            'flex h-7 w-12 items-center justify-center rounded-full transition-colors',
+                            active ? 'bg-primary/10 text-primary' : undefined,
                           ),
                         )
                         .children(item.icon(h, 'size-5')),

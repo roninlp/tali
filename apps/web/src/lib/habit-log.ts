@@ -129,3 +129,49 @@ export const tapHabitEntry = async (
       : { ...write, clientMutationId: input.clientMutationId },
   )
 }
+
+/**
+ * Clear one day's log: a soft delete of the `(habit, day)` row, inside the
+ * same ≤ 7-day window a tap obeys. A later tap revives the same entity id
+ * through `tapHabitEntry`'s tombstone lookup, so clearing never forks history.
+ * A day with no live row is a no-op, not an error.
+ */
+export const clearHabitEntryInMirror = async (
+  store: LocalStore,
+  input: {
+    readonly habitId: string
+    readonly localDate: string
+    readonly timeZone: string
+    readonly now: string
+  },
+): Promise<void> => {
+  const today = localDateIn(input.now, input.timeZone)
+
+  if (!isHabitLogDateInWindow(input.localDate, today)) {
+    const window = habitLogWindow(today)
+
+    throw new HabitEntryOutOfWindow({
+      localDate: input.localDate,
+      earliest: window.earliest,
+      latest: window.latest,
+    })
+  }
+
+  const current = await findHabitEntryRecord(
+    store,
+    input.habitId,
+    input.localDate,
+  )
+
+  if (current === undefined || current.deletedAt !== null) {
+    return
+  }
+
+  await store.writeLocal({
+    entityType: 'habitEntry',
+    entityId: current.entityId,
+    op: 'delete',
+    patch: {},
+    now: input.now,
+  })
+}

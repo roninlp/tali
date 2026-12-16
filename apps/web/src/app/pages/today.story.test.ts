@@ -2,7 +2,7 @@ import { Effect, Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { Menu, MenuEvents, RadioGroup, RadioGroupEvents } from 'effect/ui/kit'
+import { RadioGroup, RadioGroupEvents } from 'effect/ui/kit'
 import { Story } from 'effect/ui/testing'
 
 import { assert, it } from '@effect/vitest'
@@ -20,6 +20,7 @@ import type { SyncSnapshot } from '../data/sync'
 import {
   CompleteTask,
   CreateTask,
+  NotifyCreated,
   RefreshTodayServer,
   TapHabit,
   TodayMessage,
@@ -152,7 +153,6 @@ it.effect('creates a task from the floating create dialog', () =>
   Effect.gen(function* () {
     const story = yield* loadedStory
 
-    story.send(TodayMessage.RequestedOpenMenu())
     story.send(TodayMessage.PickedCreateKind({ kind: 'task' }))
     story.send(TodayMessage.UpdatedTaskTitle({ value: 'خرید نان' }))
 
@@ -168,13 +168,23 @@ it.effect('creates a task from the floating create dialog', () =>
 
     assert.strictEqual(story.model.isSaving, true)
 
-    story.resolve(
-      CreateTask,
-      TodayMessage.CompletedCreate({
-        kind: 'task',
-        label: 'خرید نان',
-      }),
-    )
+    story
+      .resolve(
+        CreateTask,
+        TodayMessage.CompletedCreate({
+          kind: 'task',
+          id: 'task-new',
+          label: 'خرید نان',
+        }),
+      )
+      .expectExact(
+        NotifyCreated.make({
+          kind: 'task',
+          entityId: 'task-new',
+          label: 'خرید نان',
+        }),
+      )
+      .resolve(NotifyCreated, Component.noop)
 
     assert.deepStrictEqual(story.model.maybeKind, Option.none())
     assert.strictEqual(story.model.isSaving, false)
@@ -215,11 +225,8 @@ it.effect(
       scene.loaded('server', noServerRead)
 
       scene
-        .childEmit(
-          Menu,
-          'today-create-menu',
-          MenuEvents.Picked({ value: 'habit' }),
-        )
+        .click(HtmlLocator.role('button', { name: 'عادت' }))
+        .click(HtmlLocator.role('button', { name: 'ساختن چیز تازه' }))
         .expect(HtmlLocator.role('heading', { name: 'عادت تازه' }))
       scene.expect(HtmlLocator.role('radiogroup', { name: 'فراوانی' }))
       scene.childEmit(
@@ -239,7 +246,7 @@ it.effect(
     }),
 )
 
-it.effect('renders the dashboard and opens the create menu', () =>
+it.effect('renders the dashboard and opens the create form from the FAB', () =>
   Effect.gen(function* () {
     const scene = yield* HtmlScene.make(TodayPageNoDeps, { preferences })
 
@@ -251,11 +258,7 @@ it.effect('renders the dashboard and opens the create menu', () =>
     scene.expect(HtmlLocator.role('heading', { name: 'عادت‌ها' }))
 
     scene
-      .childEmit(
-        Menu,
-        'today-create-menu',
-        MenuEvents.Picked({ value: 'task' }),
-      )
+      .click(HtmlLocator.role('button', { name: 'ساختن چیز تازه' }))
       .expect(HtmlLocator.role('heading', { name: 'کار تازه' }))
   }),
 )
@@ -278,10 +281,16 @@ it.effect('quick-adds a task dated the day on screen', () =>
       }),
     )
 
-    story.resolve(
-      CreateTask,
-      TodayMessage.CompletedCreate({ kind: 'task', label: 'خرید نان' }),
-    )
+    story
+      .resolve(
+        CreateTask,
+        TodayMessage.CompletedCreate({
+          kind: 'task',
+          id: 'task-new',
+          label: 'خرید نان',
+        }),
+      )
+      .resolve(NotifyCreated, Component.noop)
 
     assert.strictEqual(story.model.quickText, '')
   }),
@@ -324,6 +333,7 @@ it.effect('offers an undo after completing a task', () =>
         taskId: 'task-1',
         title: 'خرید نان',
         startedAt: Option.none(),
+        remaining: 8,
       }),
     )
 
@@ -413,7 +423,7 @@ it.effect(
       const scene = yield* HtmlScene.make(TodayPageNoDeps, { preferences })
 
       scene.loaded('mirror', snapshot)
-      scene.loaded('server', Option.none())
+      scene.loaded('server', noServerRead)
 
       scene.expect(HtmlLocator.role('navigation', { name: 'روزهای این هفته' }))
       scene.expect(HtmlLocator.role('textbox', { name: 'افزودن سریع' }))
@@ -423,6 +433,7 @@ it.effect(
       scene.expect(HtmlLocator.role('heading', { name: 'یادداشت‌های پین‌شده' }))
     }),
 )
+
 it.effect(
   'refetches /today when writes were acked after it was requested',
   () =>
@@ -477,3 +488,198 @@ it('paints the mirror over a /today read older than the last ack', () => {
   assert.isTrue(Option.isNone(currentServerRead(read(100), completed)))
   assert.isTrue(Option.isSome(currentServerRead(read(300), completed)))
 })
+
+// ── The UX follow-ups: cycle, clear, weeks, countdown ─────────────────────
+
+const entryOf = (
+  status: 'done' | 'partial' | 'missed',
+): SyncSnapshot['mirror']['habitEntries'][number] => ({
+  id: 'entry-1',
+  habitId: 'habit-1',
+  localDate: '2026-10-30',
+  status,
+  timeZone: 'Asia/Tehran',
+  updatedAt: '2026-10-30T09:00:00.000Z',
+  version: 1,
+})
+
+const storyWithEntry = (status: 'done' | 'partial' | 'missed') =>
+  Effect.gen(function* () {
+    const story = yield* Story.make(TodayPageNoDeps, { preferences })
+
+    story
+      .loaded('mirror', {
+        ...snapshot,
+        mirror: { ...snapshot.mirror, habitEntries: [entryOf(status)] },
+      })
+      .loaded('server', noServerRead)
+
+    story.send(TodayMessage.TickedClock({ now: TODAY }))
+
+    return story
+  })
+
+it.effect('cycles a logged habit tap to the next status', () =>
+  Effect.gen(function* () {
+    const story = yield* storyWithEntry('done')
+
+    story
+      .send(
+        TodayMessage.ClickedHabit({ habitId: 'habit-1', title: 'آب خوردن' }),
+      )
+      .expectExact(
+        TapHabit.make({
+          habitId: 'habit-1',
+          title: 'آب خوردن',
+          localDate: '2026-10-30',
+          timeZone: 'Asia/Tehran',
+          status: 'partial',
+        }),
+      )
+      .resolve(
+        TapHabit,
+        TodayMessage.CompletedTapHabit({
+          habitId: 'habit-1',
+          title: 'آب خوردن',
+          status: 'partial',
+        }),
+      )
+  }),
+)
+
+it.effect('clears the day when a missed habit is tapped again', () =>
+  Effect.gen(function* () {
+    const story = yield* storyWithEntry('missed')
+
+    story
+      .send(
+        TodayMessage.ClickedHabit({ habitId: 'habit-1', title: 'آب خوردن' }),
+      )
+      .expectExact(
+        TapHabit.make({
+          habitId: 'habit-1',
+          title: 'آب خوردن',
+          localDate: '2026-10-30',
+          timeZone: 'Asia/Tehran',
+          status: 'clear',
+        }),
+      )
+
+    story.resolve(
+      TapHabit,
+      TodayMessage.CompletedTapHabit({
+        habitId: 'habit-1',
+        title: 'آب خوردن',
+        status: 'clear',
+      }),
+    )
+
+    assert.strictEqual(story.model.announcement, 'آب خوردن: پاک شد')
+  }),
+)
+
+it.effect('clears a day from the habit status menu', () =>
+  Effect.gen(function* () {
+    const story = yield* storyWithEntry('done')
+
+    story
+      .send(
+        TodayMessage.PickedHabitStatus({
+          habitId: 'habit-1',
+          title: 'آب خوردن',
+          status: 'clear',
+        }),
+      )
+      .expectExact(
+        TapHabit.make({
+          habitId: 'habit-1',
+          title: 'آب خوردن',
+          localDate: '2026-10-30',
+          timeZone: 'Asia/Tehran',
+          status: 'clear',
+        }),
+      )
+      .resolve(
+        TapHabit,
+        TodayMessage.CompletedTapHabit({
+          habitId: 'habit-1',
+          title: 'آب خوردن',
+          status: 'clear',
+        }),
+      )
+  }),
+)
+
+it.effect('moves between weeks and returns to today', () =>
+  Effect.gen(function* () {
+    const story = yield* loadedStory
+
+    story.send(TodayMessage.TickedClock({ now: TODAY }))
+    story.send(TodayMessage.ClickedNextWeek())
+    assert.strictEqual(story.model.weekOffset, 1)
+    assert.deepStrictEqual(
+      story.model.maybeSelectedDay,
+      Option.some('2026-11-06'),
+    )
+
+    story
+      .send(TodayMessage.ClickedPrevWeek())
+      .send(TodayMessage.ClickedPrevWeek())
+    assert.strictEqual(story.model.weekOffset, -1)
+    assert.deepStrictEqual(
+      story.model.maybeSelectedDay,
+      Option.some('2026-10-23'),
+    )
+
+    story.send(TodayMessage.SelectedDay({ date: '2026-10-24' }))
+    story.send(TodayMessage.ClickedToday())
+
+    assert.strictEqual(story.model.weekOffset, 0)
+    assert.deepStrictEqual(story.model.maybeSelectedDay, Option.none())
+  }),
+)
+
+it.effect('counts the undo window down and dismisses it at zero', () =>
+  Effect.gen(function* () {
+    const story = yield* loadedStory
+
+    story.send(TodayMessage.TickedClock({ now: TODAY }))
+    story.send(
+      TodayMessage.ClickedCompleteTask({
+        taskId: 'task-1',
+        title: 'خرید نان',
+        startedAt: Option.none(),
+      }),
+    )
+    story.resolve(
+      CompleteTask,
+      TodayMessage.CompletedCompleteTask({
+        taskId: 'task-1',
+        title: 'خرید نان',
+        startedAt: Option.none(),
+      }),
+    )
+
+    story.send(TodayMessage.PausedUndo({ paused: true }))
+    assert.strictEqual(story.model.isUndoPaused, true)
+
+    story.send(TodayMessage.PausedUndo({ paused: false }))
+
+    for (let i = 0; i < 7; i++) {
+      story.send(TodayMessage.TickedUndo())
+    }
+
+    assert.deepStrictEqual(
+      story.model.maybeUndo,
+      Option.some({
+        taskId: 'task-1',
+        title: 'خرید نان',
+        startedAt: Option.none(),
+        remaining: 1,
+      }),
+    )
+
+    story.send(TodayMessage.TickedUndo())
+    assert.deepStrictEqual(story.model.maybeUndo, Option.none())
+  }),
+)

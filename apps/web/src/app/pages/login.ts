@@ -13,7 +13,7 @@ import { SessionStore } from '../session'
 import { AuthCard, AuthFooterLink } from '../ui/auth-card'
 import { actionButton } from '../ui/button'
 import { InlineAlert } from '../ui/feedback'
-import { textField } from '../ui/field'
+import { passwordField, textField } from '../ui/field'
 
 /**
  * The login screen, ported to an Effect UI component.
@@ -62,6 +62,7 @@ const fieldProps = (field: Validation.Field<unknown>) => {
 export const LoginMessage = UiSchema.TaggedEnum({
   UpdatedEmail: { value: Schema.String },
   UpdatedPassword: { value: Schema.Redacted(Schema.String) },
+  ToggledPasswordVisibility: {},
   SubmittedForm: {},
   SucceededSignIn: { session: Session },
   FailedSignIn: { message: Schema.String },
@@ -126,6 +127,7 @@ const LoginForm = Html.component({
     form: LoginValidation.State,
     maybeError: Schema.Option(Schema.String),
     submitting: Schema.Boolean,
+    isPasswordVisible: Schema.Boolean,
   }),
   message: LoginMessage,
   events: LoginEvents,
@@ -138,6 +140,7 @@ const LoginForm = Html.component({
     }),
     maybeError: Option.none(),
     submitting: false,
+    isPasswordVisible: false,
   }),
 
   update: {
@@ -148,6 +151,9 @@ const LoginForm = Html.component({
       $.evolve({
         form: LoginValidation.change($.model.form, 'password', value),
       }),
+
+    ToggledPasswordVisibility: $ =>
+      $.evolve({ isPasswordVisible: !$.model.isPasswordVisible }),
 
     SubmittedForm: $ => {
       if ($.model.submitting) {
@@ -209,14 +215,16 @@ const LoginForm = Html.component({
                 ...fieldProps(email),
                 onUpdate: value => LoginMessage.UpdatedEmail({ value }),
               }),
-              textField(h, {
+              passwordField(h, {
                 key: 'login-password',
                 id: 'login-password',
                 label: 'گذرواژه',
-                type: 'password',
                 autoComplete: 'current-password',
                 value: Redacted.value(model.form.values.password),
                 ...fieldProps(password),
+                isVisible: model.isPasswordVisible,
+                onToggleVisibility: () =>
+                  LoginMessage.ToggledPasswordVisibility(),
                 onUpdate: value =>
                   LoginMessage.UpdatedPassword({ value: Redacted.make(value) }),
               }),

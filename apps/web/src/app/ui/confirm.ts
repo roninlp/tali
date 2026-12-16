@@ -68,34 +68,36 @@ export const ConfirmDialog = ConfirmDialogDef.make({
       view: dialog =>
         h.div.class('contents').children(
           dialog.portal(h.div)?.children(
-            dialog.backdrop(h.div.class('app-modal-backdrop')),
+            dialog.backdrop(h.div.class('app-dialog-backdrop')),
             dialog
               .viewport(
                 h.div.class('fixed inset-0 grid place-items-center p-4'),
               )
               .children(
-                dialog.popup(h.div.class('float-card app-confirm')).children(
-                  dialog
-                    .title(h.h2.class('app-confirm-title'))
-                    .children(h.props.title),
-                  dialog
-                    .description(h.p.class('app-confirm-body'))
-                    .children(h.props.body),
-                  h.div.class('app-confirm-actions').children(
+                dialog
+                  .popup(h.div.class('float-card app-confirm app-dialog-popup'))
+                  .children(
                     dialog
-                      .initialFocus(
-                        dialog.close(
-                          actionButton(h, { variant: 'outline', size: 'sm' }),
-                        ),
-                      )
-                      .children(h.props.cancelLabel),
-                    actionButton(h, {
-                      variant: h.props.danger === true ? 'error' : 'primary',
-                      size: 'sm',
-                      onClick: ConfirmMessage.ClickedConfirm(),
-                    }).children(h.props.confirmLabel),
+                      .title(h.h2.class('app-confirm-title'))
+                      .children(h.props.title),
+                    dialog
+                      .description(h.p.class('app-confirm-body'))
+                      .children(h.props.body),
+                    h.div.class('app-confirm-actions').children(
+                      dialog
+                        .initialFocus(
+                          dialog.close(
+                            actionButton(h, { variant: 'outline', size: 'sm' }),
+                          ),
+                        )
+                        .children(h.props.cancelLabel),
+                      actionButton(h, {
+                        variant: h.props.danger === true ? 'error' : 'primary',
+                        size: 'sm',
+                        onClick: ConfirmMessage.ClickedConfirm(),
+                      }).children(h.props.confirmLabel),
+                    ),
                   ),
-                ),
               ),
           ),
         ),

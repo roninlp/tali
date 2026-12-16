@@ -185,3 +185,101 @@ export const sparklesIcon = <M>(h: Html.H<M>, className: string) =>
     path(h, 'M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3Z'),
     path(h, 'M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8L18 15Z'),
   ])
+
+export const clockIcon = <M>(h: Html.H<M>, className: string) =>
+  strokeIcon(h, className, [
+    h.circle.attr('cx', '12').attr('cy', '12').attr('r', '9'),
+    path(h, 'M12 7v5l3 2'),
+  ])
+
+export const eyeIcon = <M>(h: Html.H<M>, className: string) =>
+  strokeIcon(h, className, [
+    path(h, 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z'),
+    h.circle.attr('cx', '12').attr('cy', '12').attr('r', '3'),
+  ])
+
+export const eyeOffIcon = <M>(h: Html.H<M>, className: string) =>
+  strokeIcon(h, className, [
+    path(h, 'M3 3l18 18'),
+    path(
+      h,
+      'M10.6 5.2A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3 4M6.3 6.8A17.4 17.4 0 0 0 2 12s3.5 7 10 7a9.9 9.9 0 0 0 4-.8',
+    ),
+    path(h, 'M9.9 9.9a3 3 0 0 0 4.2 4.2'),
+  ])
+
+export const pinIcon = <M>(h: Html.H<M>, className: string) =>
+  strokeIcon(h, className, [
+    path(h, 'M12 17v5'),
+    path(h, 'M7 4h10l-1.5 6 2.5 3H6l2.5-3L7 4Z'),
+  ])
+
+export const archiveIcon = <M>(h: Html.H<M>, className: string) =>
+  strokeIcon(h, className, [
+    h.rect
+      .attr('x', '3')
+      .attr('y', '4')
+      .attr('width', '18')
+      .attr('height', '5')
+      .attr('rx', '1.5'),
+    path(h, 'M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4'),
+  ])
+
+export const trashIcon = <M>(h: Html.H<M>, className: string) =>
+  strokeIcon(h, className, [
+    path(h, 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5'),
+  ])
+
+export const folderIcon = <M>(h: Html.H<M>, className: string) =>
+  strokeIcon(h, className, [
+    path(
+      h,
+      'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z',
+    ),
+  ])
+
+export const lockIcon = <M>(h: Html.H<M>, className: string) =>
+  strokeIcon(h, className, [
+    h.rect
+      .attr('x', '5')
+      .attr('y', '11')
+      .attr('width', '14')
+      .attr('height', '10')
+      .attr('rx', '2'),
+    path(h, 'M8 11V8a4 4 0 0 1 8 0v3'),
+  ])
+
+export const repeatIcon = <M>(h: Html.H<M>, className: string) =>
+  strokeIcon(h, className, [
+    path(h, 'M17 2l4 4-4 4'),
+    path(h, 'M3 11V9a3 3 0 0 1 3-3h15'),
+    path(h, 'M7 22l-4-4 4-4'),
+    path(h, 'M21 13v2a3 3 0 0 1-3 3H3'),
+  ])
+
+export const alarmIcon = <M>(h: Html.H<M>, className: string) =>
+  strokeIcon(h, className, [
+    h.circle.attr('cx', '12').attr('cy', '13').attr('r', '8'),
+    path(h, 'M12 9v4l2.5 1.5M5 3 2 6M19 3l3 3'),
+  ])
+
+export const arrowUpIcon = <M>(h: Html.H<M>, className: string) =>
+  strokeIcon(h, className, [path(h, 'M12 19V5M5 12l7-7 7 7')])
+
+export const restoreIcon = <M>(h: Html.H<M>, className: string) =>
+  strokeIcon(h, className, [
+    path(h, 'M3 12a9 9 0 1 0 3-6.7L3 8'),
+    path(h, 'M3 3v5h5'),
+  ])
+
+export const walletIcon = <M>(h: Html.H<M>, className: string) =>
+  strokeIcon(h, className, [
+    path(h, 'M4 7a2 2 0 0 1 2-2h12v4H6a2 2 0 0 1-2-2Z'),
+    h.rect
+      .attr('x', '3')
+      .attr('y', '7')
+      .attr('width', '18')
+      .attr('height', '13')
+      .attr('rx', '2.5'),
+    path(h, 'M16 13h2'),
+  ])

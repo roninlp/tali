@@ -58,6 +58,10 @@ export const MoreMenu = <M>(
           .children(item.icon(h, 'size-4'), item.label)
       }
 
+      const isActive =
+        options.activeSection !== undefined &&
+        MORE_SECTIONS.includes(options.activeSection)
+
       return navigation
         .root(h.nav.attr('aria-label', 'بخش‌های بیشتر').class('relative w-full'))
         .children(
@@ -68,13 +72,21 @@ export const MoreMenu = <M>(
                   element: h.button
                     .attr('type', 'button')
                     .class(
-                      'flex w-full cursor-pointer flex-col items-center gap-0.5 py-2 text-[0.68rem] font-medium text-base-content/70',
+                      classNames(
+                        'flex min-h-[3.25rem] w-full cursor-pointer flex-col items-center justify-center gap-0.5 py-2.5 text-[0.68rem] font-medium',
+                        isActive ? 'text-primary' : 'text-base-content/70',
+                      ),
                     ),
                   value: 'more',
                 })
                 .children(
                   h.span
-                    .class('grid size-8 place-items-center rounded-xl')
+                    .class(
+                      classNames(
+                        'flex h-7 w-12 items-center justify-center rounded-full transition-colors',
+                        isActive ? 'bg-primary/10 text-primary' : undefined,
+                      ),
+                    )
                     .children(moreIcon(h, 'size-5')),
                   'بیشتر',
                 ),

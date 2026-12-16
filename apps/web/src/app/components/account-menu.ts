@@ -1,7 +1,7 @@
 import type { Html } from 'effect/ui/html'
 import { Menu } from 'effect/ui/kit'
 
-import { logoutIcon, settingsIcon, userIcon } from '../ui/icons'
+import { logoutIcon, settingsIcon } from '../ui/icons'
 
 /**
  * The header account menu, on `effect/ui/kit`'s `Menu`.
@@ -62,7 +62,13 @@ export const AccountMenu = <M>(
               .attr('title', 'حساب کاربری')
               .class('btn btn-ghost btn-circle'),
           })
-          .children(userIcon(h, 'size-5')),
+          .children(
+            h.span
+              .class(
+                'grid size-8 place-items-center rounded-full bg-primary/10 text-xs font-semibold text-primary',
+              )
+              .children((options.displayName.trim().charAt(0) || '؟') ?? '؟'),
+          ),
         menu.positioner(h.div).children(
           menu
             .popup(h.div)

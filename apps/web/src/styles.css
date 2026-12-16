@@ -49,7 +49,13 @@
   --radius-box: 1rem;
 
   --shadow-panel: 0 1px 2px oklch(0.2 0.02 265 / 0.05);
+  --shadow-soft:
+    0 1px 2px oklch(0.2 0.02 265 / 0.04),
+    0 4px 12px -6px oklch(0.2 0.02 265 / 0.1);
   --shadow-float: 0 18px 48px -20px oklch(0.2 0.02 265 / 0.35);
+  --shadow-lift:
+    0 2px 4px oklch(0.2 0.02 265 / 0.05),
+    0 12px 32px -12px oklch(0.2 0.02 265 / 0.18);
 }
 
 /* ── House tokens (dark) ───────────────────────────────────────────────── */
@@ -79,7 +85,11 @@
   --color-error-content: #2c0710;
 
   --shadow-panel: 0 1px 2px oklch(0% 0 0 / 0.3);
+  --shadow-soft:
+    0 1px 2px oklch(0% 0 0 / 0.24), 0 4px 12px -6px oklch(0% 0 0 / 0.4);
   --shadow-float: 0 18px 48px -20px oklch(0% 0 0 / 0.65);
+  --shadow-lift:
+    0 2px 4px oklch(0% 0 0 / 0.3), 0 12px 32px -12px oklch(0% 0 0 / 0.5);
 }
 
 /* Self-hosted Persian font; the OFL licence sits next to it in `fonts/`. */
@@ -172,6 +182,39 @@
   }
 }
 
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes expand-in {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+  to {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+}
+
 /* ── App-level patterns ────────────────────────────────────────────────── */
 
 /* Page container used by every signed-in screen. */
@@ -221,6 +264,27 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
+}
+
+@utility animate-rise-in {
+  animation: rise-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@utility animate-pop-in {
+  animation: pop-in 200ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+@utility animate-expand-in {
+  animation: expand-in 260ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+@utility fade-scroll {
+  scrollbar-width: none;
+  mask-image: linear-gradient(to left, black calc(100% - 1.5rem), transparent);
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 /* ── Owned component shells ────────────────────────────────────────────── */
@@ -699,38 +763,49 @@
     font-size: 0.8rem;
   }
 
-  .app-modal {
+  /*
+   * Dialog and drawer motion, shared by every `effect/ui/kit` dialog.
+   *
+   * The kit marks the first frame after opening with `data-starting-style` and
+   * the exit with `data-ending-style`, and keeps the dialog mounted until the
+   * popup's transitions finish. One hidden state per part therefore covers
+   * both directions: the backdrop fades, a centred panel lifts in, and a
+   * drawer rises from the bottom edge on a phone.
+   */
+
+  .app-dialog-backdrop {
     position: fixed;
     inset: 0;
-    margin: auto;
-    inline-size: 100%;
-    block-size: 100%;
-    max-inline-size: none;
-    max-block-size: none;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: inherit;
-    overflow: visible;
+    background: oklch(0% 0 0 / 0.5);
+    transition: opacity 180ms ease-out;
   }
 
-  .app-modal:not([open]) {
-    display: none;
+  .app-dialog-backdrop[data-starting-style],
+  .app-dialog-backdrop[data-ending-style] {
+    opacity: 0;
   }
 
-  .app-modal[open] {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1rem;
+  .app-dialog-popup {
+    transition:
+      opacity 160ms ease-out,
+      transform 220ms cubic-bezier(0.22, 0.9, 0.24, 1);
   }
 
-  .app-modal-backdrop {
-    position: fixed;
-    inset: 0;
-    background: oklch(0% 0 0 / 0.4);
-    backdrop-filter: blur(2px);
-    touch-action: none;
+  .app-dialog-popup[data-starting-style],
+  .app-dialog-popup[data-ending-style] {
+    opacity: 0;
+    transform: translateY(0.6rem) scale(0.98);
+  }
+
+  @media (width < 40rem) {
+    .app-dialog-sheet {
+      transform-origin: bottom center;
+    }
+
+    .app-dialog-sheet[data-starting-style],
+    .app-dialog-sheet[data-ending-style] {
+      transform: translateY(100%);
+    }
   }
 
   .app-confirm {
@@ -760,6 +835,25 @@
     justify-content: flex-start;
     gap: 0.5rem;
     margin-block-start: 0.25rem;
+  }
+
+  .toast-viewport {
+    position: fixed;
+    inset-block-start: auto;
+    inset-inline-start: auto;
+    inset-block-end: calc(5.5rem + env(safe-area-inset-bottom));
+    inset-inline-end: 1rem;
+    margin: 0;
+    border: 0;
+    padding: 0;
+    background: none;
+    overflow: visible;
+    width: auto;
+    height: auto;
+
+    @media (width >= 64rem) {
+      inset-block-end: 1rem;
+    }
   }
 
   .toast-entry {

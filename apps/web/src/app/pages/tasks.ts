@@ -19,6 +19,7 @@ import {
   Dialog,
   Field,
   Form,
+  Input,
   Menu,
   RadioGroup,
   Select,
@@ -85,7 +86,7 @@ import { actionButton } from '../ui/button'
 import { ConfirmDialog } from '../ui/confirm'
 import { EmptyState, InlineAlert } from '../ui/feedback'
 import { textAreaField, textField } from '../ui/field'
-import { checkIcon, chevronDownIcon } from '../ui/icons'
+import { checkIcon, chevronDownIcon, plusIcon } from '../ui/icons'
 import { PageHeader } from '../ui/page'
 import { JalaliPicker, pickerDisplayValue, pickerTrigger } from '../ui/picker'
 
@@ -173,6 +174,8 @@ export const TasksMessage = UiSchema.TaggedEnum({
 
   RequestedOpenCreate: {},
   RequestedCloseCreate: {},
+  UpdatedQuickTitle: { value: Schema.String },
+  SubmittedQuickTask: {},
   UpdatedCreateTitle: { value: Schema.String },
   SelectedCreatePriority: { value: Schema.String },
   SelectedCreateProject: { value: Schema.String },
@@ -620,6 +623,8 @@ const TasksModel = Schema.Struct({
   filters: TaskFilters,
   sort: TaskSort,
   maybeOpenSelect: Schema.Option(TaskSelectKey),
+  quickTitle: Schema.String,
+  isQuickCreating: Schema.Boolean,
   isCreateOpen: Schema.Boolean,
   createTitle: Schema.String,
   createDueDate: Schema.String,
@@ -804,9 +809,10 @@ const QUIET_CLASS = 'm-0 text-[0.78rem] leading-7 text-base-content/70'
 const FIELD_LABEL_CLASS = 'text-sm font-medium text-base-content/70'
 
 const DIALOG_VIEWPORT_CLASS =
-  'fixed inset-0 z-[70] grid place-items-center bg-black/40 p-4'
+  'fixed inset-0 z-[70] grid place-items-end p-0 sm:place-items-center sm:p-4'
 
-const DIALOG_POPUP_CLASS = 'panel grid w-full max-w-lg gap-3 p-5'
+const DIALOG_POPUP_CLASS =
+  'app-dialog-popup app-dialog-sheet panel grid max-h-[calc(100dvh-1rem)] w-full max-w-lg gap-3 overflow-y-auto rounded-b-none rounded-t-3xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-lift sm:rounded-2xl sm:p-5'
 
 const SEGMENTED_OPTION_CLASS =
   'segmented-option aria-checked:bg-base-100 aria-checked:font-semibold aria-checked:text-base-content aria-checked:shadow-panel'
@@ -1129,17 +1135,19 @@ const taskRow = (
 ) =>
   h.li
     .key(task.id)
-    .class('panel grid min-w-0 gap-2 p-3')
+    .class(
+      'grid min-w-0 gap-2 rounded-2xl border border-base-300/80 bg-base-100 p-3 shadow-xs transition-colors hover:border-base-300',
+    )
     .children(
-      h.div.class('flex min-w-0 items-start gap-2').children(
+      h.div.class('flex min-w-0 items-start gap-2.5').children(
         actionButton(h, {
           variant: 'ghost',
           size: 'sm',
-          circle: true,
+          square: true,
           ariaLabel: `انجام دادن: ${task.title}`,
           title: 'انجام دادن',
           class:
-            'relative size-6 flex-none border-[1.5px] border-base-300 p-0 text-[0.62rem] leading-none text-base-content/70 before:absolute before:-inset-2 before:content-[""]',
+            'relative mt-0.5 size-5 flex-none rounded-md border-[1.5px] border-base-300 p-0 text-[0.62rem] leading-none text-transparent hover:border-primary hover:text-primary before:absolute before:-inset-2 before:content-[""]',
           onClick: TasksMessage.ClickedCompleteTask({
             taskId: task.id,
             title: task.title,
@@ -1212,13 +1220,13 @@ const boardSection = (
     .key(board.key)
     .attr('aria-labelledby', headingId)
     .class(
-      'grid min-w-0 content-start gap-2 rounded-2xl border border-base-300 bg-base-content/[0.03] p-3',
+      'grid min-w-0 content-start gap-2 rounded-3xl border border-base-300/70 bg-base-100/60 p-3 shadow-soft',
     )
     .children(
       h.div.class('flex flex-wrap items-center justify-between gap-2').children(
         h.h2
           .attr('id', headingId)
-          .class('m-0 text-[0.95rem] font-semibold tracking-tight')
+          .class('m-0 text-sm font-semibold tracking-tight')
           .children(copy.title),
         h.span
           .attr(
@@ -1226,9 +1234,9 @@ const boardSection = (
             `${localizeDigits(board.count, model.digits)} کار`,
           )
           .class(
-            'inline-flex min-w-6 items-center justify-center rounded-full bg-primary/12 px-2 py-0.5 text-[0.72rem] font-semibold text-primary tabular-nums',
+            'inline-flex min-w-6 items-center justify-center rounded-full bg-primary/10 px-2 py-0.5 text-[0.7rem] font-medium text-primary tabular-nums',
           )
-          .children(`${localizeDigits(board.count, model.digits)} کار`),
+          .children(localizeDigits(board.count, model.digits)),
       ),
       h.p
         .class('m-0 text-[0.76rem] leading-6 text-base-content/70')
@@ -1317,12 +1325,11 @@ const filterPanel = (
       isOpen: isOpen('filter-priority'),
       onPick: value => TasksMessage.SelectedPriorityFilter({ value }),
     }),
-    taskSelect(h, {
+    segmentedField(h, {
       key: 'filter-status',
       label: 'وضعیت',
       value: model.filters.status,
       items: STATUS_OPTIONS,
-      isOpen: isOpen('filter-status'),
       onPick: value => TasksMessage.SelectedStatusFilter({ value }),
     }),
     taskSelect(h, {
@@ -1409,6 +1416,7 @@ const createTaskDialog = (
     view: dialog =>
       h.div.children(
         dialog.portal(h.div)?.children(
+          dialog.backdrop(h.div.class('app-dialog-backdrop')),
           dialog.viewport(h.div.class(DIALOG_VIEWPORT_CLASS)).children(
             dialog.popup(h.div.class(DIALOG_POPUP_CLASS)).children(
               dialog
@@ -1515,6 +1523,7 @@ const editTaskDialog = (
     view: dialog =>
       h.div.children(
         dialog.portal(h.div)?.children(
+          dialog.backdrop(h.div.class('app-dialog-backdrop')),
           dialog.viewport(h.div.class(DIALOG_VIEWPORT_CLASS)).children(
             dialog.popup(h.div.class(DIALOG_POPUP_CLASS)).children(
               dialog
@@ -1798,6 +1807,29 @@ const undoBanner = (h: Html.H<TasksMessage>, model: TasksModel) =>
         ),
   })
 
+const quickComposer = (h: Html.H<TasksMessage>, model: TasksModel) =>
+  h.form
+    .class('flex items-center gap-2')
+    .on('submit', TasksMessage.SubmittedQuickTask())
+    .children(
+      Input(h, {
+        props: { value: model.quickTitle, disabled: model.isQuickCreating },
+        onUpdate: ({ value }) => TasksMessage.UpdatedQuickTitle({ value }),
+      })
+        .class('field-input min-h-10 min-w-0 flex-1')
+        .attr('placeholder', 'کار تازه…')
+        .attr('aria-label', 'عنوان کار تازه')
+        .attr('autocomplete', 'off'),
+      actionButton(h, {
+        type: 'submit',
+        square: true,
+        loading: model.isQuickCreating,
+        disabled: model.isQuickCreating || model.quickTitle.trim() === '',
+        ariaLabel: 'افزودن کار',
+        class: 'size-10',
+      }).children(plusIcon(h, 'size-4')),
+    )
+
 const loadingBoard = (h: Html.H<TasksMessage>) =>
   h.p
     .attr('role', 'status')
@@ -1825,11 +1857,16 @@ const tasksView = (
   return h.div.class('page-wrap grid gap-4').children(
     PageHeader(h, {
       title: 'کارها',
-      subtitle:
-        'هر تغییر اول روی همین دستگاه ذخیره می‌شود؛ بعد در پس‌زمینه همگام می‌شود.',
+      subtitle: (() => {
+        const open = Array.length(
+          Array.filter(snapshot.mirror.tasks, task => task.status !== 'done'),
+        )
+
+        return `${localizeDigits(open, model.digits)} کار باز از ${localizeDigits(snapshot.mirror.tasks.length, model.digits)}`
+      })(),
       actions: actionButton(h, {
         onClick: TasksMessage.RequestedOpenCreate(),
-      }).children('کار تازه'),
+      }).children(plusIcon(h, 'size-4'), 'کار تازه'),
     }),
     snapshot.isOnline
       ? undefined
@@ -1865,12 +1902,13 @@ const tasksView = (
                 h.aside
                   .attr('aria-label', 'فیلتر کارها')
                   .class(
-                    'panel grid min-w-0 gap-3 self-start p-4 lg:sticky lg:top-16',
+                    'grid min-w-0 gap-3 self-start rounded-3xl border border-base-300 bg-base-100 p-3.5 shadow-soft lg:sticky lg:top-16',
                   )
                   .children(filterPanel(h, model, board.view, snapshot)),
                 h.div
                   .class('grid min-w-0 gap-4')
                   .children(
+                    quickComposer(h, model),
                     boards(h, model, snapshot, board.view),
                     completionHistory(h, model, snapshot, board.now),
                   ),
@@ -1923,6 +1961,8 @@ export const TasksPageNoDeps = TasksPageDef.make({
       filters: view.filters,
       sort: view.sort,
       maybeOpenSelect: Option.none(),
+      quickTitle: '',
+      isQuickCreating: false,
       isCreateOpen: false,
       createTitle: '',
       createDueDate: '',
@@ -2072,6 +2112,30 @@ export const TasksPageNoDeps = TasksPageDef.make({
       )
     },
 
+    UpdatedQuickTitle: ($, { value }) => $.evolve({ quickTitle: value }),
+
+    SubmittedQuickTask: $ => {
+      const title = $.model.quickTitle.trim()
+
+      if ($.model.isQuickCreating || title === '') {
+        return $.model
+      }
+
+      return $.evolve({
+        isQuickCreating: true,
+        maybeError: Option.none(),
+      }).run(
+        CreateTask.make({
+          title,
+          maybeDueDate: Option.none(),
+          priority: 'medium',
+          maybeProjectId: Option.none(),
+          tagIds: [],
+          timeZone: $.model.timeZone,
+        }),
+      )
+    },
+
     RequestedOpenCreate: $ =>
       $.evolve({
         isCreateOpen: true,
@@ -2157,6 +2221,8 @@ export const TasksPageNoDeps = TasksPageDef.make({
     CompletedCreateTask: ($, { title }) =>
       $.evolve({
         isCreating: false,
+        isQuickCreating: false,
+        quickTitle: '',
         isCreateOpen: false,
         createTitle: '',
         createDueDate: '',
@@ -2171,7 +2237,9 @@ export const TasksPageNoDeps = TasksPageDef.make({
     FailedCreateTask: ($, { message }) =>
       $.evolve({
         isCreating: false,
+        isQuickCreating: false,
         maybeCreateError: Option.some(message),
+        maybeError: Option.some(message),
       }),
 
     RequestedOpenEdit: (
