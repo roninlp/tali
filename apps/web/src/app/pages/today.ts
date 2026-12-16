@@ -1509,6 +1509,115 @@ const selectField = (
       ),
   })
 
+const quickPickerChip = (
+  h: Html.H<TodayMessage>,
+  config: {
+    readonly label: string
+    readonly field: PickerField
+    readonly value: Option.Option<string>
+    readonly disabled?: boolean
+    readonly fallback?: string
+  },
+) => {
+  const raw = Option.getOrElse(config.value, () => config.fallback ?? '')
+  const mode = PICKER_MODES[config.field]
+  const display = pickerDisplayValue(mode, raw)
+  const icon = mode === 'time' ? clockIcon : calendarIcon
+
+  return actionButton(h, {
+    variant: 'outline',
+    size: 'sm',
+    class: 'min-h-8 rounded-full px-3 text-xs font-normal',
+    disabled: config.disabled === true,
+    ariaLabel:
+      display === undefined
+        ? `انتخاب ${config.label}`
+        : `${config.label}: ${display}`,
+    onClick: TodayMessage.RequestedOpenPicker({
+      field: config.field,
+      value:
+        config.fallback === undefined
+          ? Option.getOrElse(config.value, () => '')
+          : raw,
+    }),
+  }).children(
+    icon(h, 'size-3.5 text-base-content/60'),
+    h.span
+      .class(display === undefined ? 'text-base-content/60' : undefined)
+      .children(display ?? config.label),
+  )
+}
+
+const quickSelectChip = (
+  h: Html.H<TodayMessage>,
+  config: {
+    readonly key: string
+    readonly label: string
+    readonly value: string
+    readonly items: ReadonlyArray<{
+      readonly value: string
+      readonly label: string
+    }>
+    readonly open: boolean
+    readonly disabled?: boolean
+    readonly onOpen: TodayMessage
+    readonly onClose: TodayMessage
+    readonly onPick: (value: string) => TodayMessage
+  },
+) =>
+  Select(h, {
+    key: config.key,
+    props: {
+      open: config.open,
+      value: config.value,
+      items: config.items,
+      disabled: config.disabled,
+    },
+    onEmit: {
+      RequestedOpen: () => config.onOpen,
+      RequestedClose: () => config.onClose,
+      Picked: ({ value }) =>
+        config.onPick(Option.getOrElse(asString(value), () => '')),
+      Settled: () => undefined,
+    },
+    view: select =>
+      h.div.class('min-w-0').children(
+        select
+          .trigger(
+            h.button
+              .attr('type', 'button')
+              .attr('aria-label', config.label)
+              .class(
+                'btn btn-outline btn-sm min-h-8 gap-1.5 rounded-full px-3 text-xs font-normal',
+              ),
+          )
+          .children(
+            h.span
+              .class('max-w-36 truncate text-base-content/70')
+              .children(select.value(h.span)),
+            select.icon(h.span).children(chevronDownIcon(h, 'size-3.5')),
+          ),
+        select.positioner(h.div).children(
+          select
+            .popup(h.div)
+            .class('float-card w-48 p-1')
+            .children(
+              config.items.map(item =>
+                select
+                  .item({ element: h.div, value: item.value })
+                  .class('menu-option')
+                  .children(
+                    select.itemText(h.div).children(item.label),
+                    select
+                      .itemIndicator({ element: h.span, value: item.value })
+                      ?.children(checkIcon(h, 'size-4')),
+                  ),
+              ),
+            ),
+        ),
+      ),
+  })
+
 type PickerTriggerDraft = {
   label: string
   onClick: TodayMessage
@@ -2790,6 +2899,8 @@ const quickAdd = (
 ) => {
   const kind = model.quickKind
   const due = Option.getOrElse(model.quickDue, () => board.selectedDay)
+  const digits = digitsOf(board)
+  const isDisabled = model.isSaving
 
   // The chips stay relative to the day on screen: viewing another day,
   // «فردا» would point backwards, so each chip names its actual date.
@@ -2801,18 +2912,15 @@ const quickAdd = (
       ]
     : [
         {
-          label: shortDayLabel(board.selectedDay, digitsOf(board)),
+          label: shortDayLabel(board.selectedDay, digits),
           value: board.selectedDay,
         },
         {
-          label: shortDayLabel(
-            shiftLocalDate(board.selectedDay, 1),
-            digitsOf(board),
-          ),
+          label: shortDayLabel(shiftLocalDate(board.selectedDay, 1), digits),
           value: shiftLocalDate(board.selectedDay, 1),
         },
         {
-          label: `+${localizeDigits(7, digitsOf(board))} روز`,
+          label: `+${localizeDigits(7, digits)} روز`,
           value: shiftLocalDate(board.selectedDay, 7),
         },
       ]
@@ -2850,6 +2958,297 @@ const quickAdd = (
       })
     : undefined
 
+  const priorityChoices = PRIORITY_OPTIONS.filter(
+    option => option.value !== 'all',
+  )
+
+  const taskFields = h.div
+    .class('flex flex-wrap items-center gap-1.5')
+    .children(
+      h.span
+        .class('text-[0.78rem] font-medium text-base-content/60')
+        .children('اولویت'),
+      priorityChoices.map(option =>
+        chipButton(h, {
+          label: option.label,
+          pressed:
+            model.task.priority ===
+            Option.getOrElse(asPriority(option.value), () => 'medium'),
+          ariaLabel: `اولویت ${option.label}`,
+          onClick: TodayMessage.PickedTaskPriority({
+            priority: Option.getOrElse(
+              asPriority(option.value),
+              () => 'medium',
+            ),
+          }),
+        }),
+      ),
+      board.snapshot.mirror.projects.length === 0
+        ? undefined
+        : quickSelectChip(h, {
+            key: 'today-quick-project',
+            label: 'پروژه',
+            value: Option.getOrElse(model.task.projectId, () => ''),
+            items: [
+              { value: '', label: 'بدون پروژه' },
+              ...board.snapshot.mirror.projects.map(project => ({
+                value: project.id,
+                label: project.title,
+              })),
+            ],
+            open: Option.contains(model.maybeOpenSelect, 'project'),
+            disabled: isDisabled,
+            onOpen: TodayMessage.RequestedOpenSelect({ select: 'project' }),
+            onClose: TodayMessage.RequestedCloseSelect(),
+            onPick: value =>
+              TodayMessage.PickedTaskProject({ projectId: value }),
+          }),
+    )
+
+  const noteFields = textAreaField(h, {
+    key: 'today-quick-note-body',
+    id: 'today-quick-note-body',
+    label: 'متن یادداشت (اختیاری)',
+    value: model.note.text,
+    rows: 2,
+    placeholder: 'چیزی بنویسید…',
+    disabled: isDisabled,
+    onUpdate: value => TodayMessage.UpdatedNoteText({ value }),
+  })
+
+  const habitModeChoices = [
+    { value: 'daily', label: 'هر روز' },
+    { value: 'weekdays', label: 'روزهای هفته' },
+    {
+      value: 'weekly',
+      label: `${localizeDigits(model.habit.timesPerWeek, digits)} بار در هفته`,
+    },
+  ]
+
+  const weekdayChoices = [6, 7, 1, 2, 3, 4, 5].map(day => ({
+    day,
+    label: habitFrequencyLabel(
+      HabitFrequency.weekdays({ days: [day] }),
+      digits,
+    ),
+  }))
+
+  const habitFields = h.div.class('grid gap-2').children(
+    h.div.class('flex flex-wrap items-center gap-1.5').children(
+      h.span
+        .class('text-[0.78rem] font-medium text-base-content/60')
+        .children('تکرار'),
+      habitModeChoices.map(choice =>
+        chipButton(h, {
+          label: choice.label,
+          pressed: model.habit.mode === choice.value,
+          ariaLabel: `تکرار ${choice.label}`,
+          onClick: Option.match(decodeFrequencyMode(choice.value), {
+            onNone: () => TodayMessage.PickedHabitMode({ mode: 'daily' }),
+            onSome: mode => TodayMessage.PickedHabitMode({ mode }),
+          }),
+        }),
+      ),
+    ),
+    model.habit.mode === 'weekdays'
+      ? h.div.class('flex flex-wrap items-center gap-1.5').children(
+          h.span
+            .class('text-[0.78rem] font-medium text-base-content/60')
+            .children('روزها'),
+          weekdayChoices.map(choice => {
+            const selected = Array.contains(model.habit.weekdays, choice.day)
+
+            return chipButton(h, {
+              label: choice.label,
+              pressed: selected,
+              ariaLabel: `روز ${choice.label}`,
+              onClick: TodayMessage.ToggledHabitWeekdays({
+                days: selected
+                  ? Array.filter(
+                      model.habit.weekdays,
+                      day => day !== choice.day,
+                    )
+                  : [...model.habit.weekdays, choice.day].sort(
+                      (left, right) => left - right,
+                    ),
+              }),
+            })
+          }),
+        )
+      : undefined,
+    model.habit.mode === 'weekly'
+      ? h.div.class('flex flex-wrap items-center gap-1.5').children(
+          h.span
+            .class('text-[0.78rem] font-medium text-base-content/60')
+            .children('چند بار در هفته؟'),
+          actionButton(h, {
+            variant: 'outline',
+            size: 'sm',
+            square: true,
+            ariaLabel: 'کاهش تعداد',
+            disabled: isDisabled || model.habit.timesPerWeek <= 1,
+            class: 'size-8 rounded-full text-xs',
+            onClick: TodayMessage.PickedHabitTimes({
+              value: Math.max(1, model.habit.timesPerWeek - 1),
+            }),
+          }).children('−'),
+          h.span
+            .class('min-w-10 text-center text-xs font-semibold tabular-nums')
+            .children(
+              `${localizeDigits(model.habit.timesPerWeek, digits)} از ۷`,
+            ),
+          actionButton(h, {
+            variant: 'outline',
+            size: 'sm',
+            square: true,
+            ariaLabel: 'افزایش تعداد',
+            disabled: isDisabled || model.habit.timesPerWeek >= 7,
+            class: 'size-8 rounded-full text-xs',
+            onClick: TodayMessage.PickedHabitTimes({
+              value: Math.min(7, model.habit.timesPerWeek + 1),
+            }),
+          }).children('+'),
+        )
+      : undefined,
+    h.div.class('flex flex-wrap items-center gap-2').children(
+      switchField(h, {
+        label: 'یادآوری روزانه',
+        checked: model.habit.hasReminder,
+        disabled: isDisabled,
+        onToggle: enabled => TodayMessage.ToggledHabitReminder({ enabled }),
+      }),
+      model.habit.hasReminder
+        ? quickPickerChip(h, {
+            label: 'ساعت یادآوری',
+            field: 'habitReminder',
+            value: model.habit.reminderTime,
+            disabled: isDisabled,
+          })
+        : undefined,
+    ),
+  )
+
+  const eventFields = h.div
+    .class('flex flex-wrap items-center gap-1.5')
+    .children(
+      quickPickerChip(h, {
+        label: 'تاریخ',
+        field: 'eventDate',
+        value: model.event.date,
+        fallback: due,
+        disabled: isDisabled,
+      }),
+      h.div
+        .attr('role', 'group')
+        .attr('aria-label', 'نوع رویداد')
+        .class('flex items-center gap-1.5')
+        .children(
+          chipButton(h, {
+            label: 'تمام روز',
+            pressed: model.event.allDay,
+            onClick: TodayMessage.ToggledEventAllDay({ allDay: true }),
+          }),
+          chipButton(h, {
+            label: 'ساعت‌دار',
+            pressed: !model.event.allDay,
+            onClick: TodayMessage.ToggledEventAllDay({ allDay: false }),
+          }),
+        ),
+      model.event.allDay
+        ? undefined
+        : h.div.class('flex items-center gap-1.5').children(
+            quickPickerChip(h, {
+              label: 'از',
+              field: 'eventStart',
+              value: model.event.startTime,
+              disabled: isDisabled,
+            }),
+            h.span.class('text-[0.72rem] text-base-content/50').children('تا'),
+            quickPickerChip(h, {
+              label: 'تا',
+              field: 'eventEnd',
+              value: model.event.endTime,
+              disabled: isDisabled,
+            }),
+          ),
+    )
+
+  const occasionFields = h.div
+    .class('flex flex-wrap items-center gap-1.5')
+    .children(
+      quickPickerChip(h, {
+        label: 'تاریخ شروع',
+        field: 'occasionOrigin',
+        value: model.occasion.originDate,
+        fallback: due,
+        disabled: isDisabled,
+      }),
+      quickSelectChip(h, {
+        key: 'today-quick-advance',
+        label: 'یادآوری پیش از موعد',
+        value: model.occasion.advance,
+        items: ADVANCE_OPTIONS,
+        open: Option.contains(model.maybeOpenSelect, 'advance'),
+        disabled: isDisabled,
+        onOpen: TodayMessage.RequestedOpenSelect({ select: 'advance' }),
+        onClose: TodayMessage.RequestedCloseSelect(),
+        onPick: value => TodayMessage.PickedOccasionAdvance({ advance: value }),
+      }),
+      checkboxField(h, {
+        key: 'today-quick-occasion-yearly',
+        label: 'هر سال تکرار شود',
+        checked: model.occasion.yearly,
+        disabled: isDisabled,
+        onToggle: yearly => TodayMessage.ToggledOccasionYearly({ yearly }),
+      }),
+    )
+
+  const taskDayRow = h.div
+    .class('flex flex-wrap items-center gap-1.5')
+    .children(
+      h.span
+        .class('text-[0.78rem] font-medium text-base-content/60')
+        .children('موعد'),
+      dayChips.map(chip =>
+        chipButton(h, {
+          label: chip.label,
+          pressed: due === chip.value,
+          onClick: TodayMessage.ClickedQuickDue({ value: chip.value }),
+        }),
+      ),
+      duePickerChip,
+      clearDueChip,
+    )
+
+  let fieldRow: View.Content<TodayMessage>
+
+  if (kind === 'task') {
+    fieldRow = h.div.class('grid gap-2').children(taskDayRow, taskFields)
+  } else if (kind === 'habit') {
+    fieldRow = habitFields
+  } else if (kind === 'event') {
+    fieldRow = eventFields
+  } else if (kind === 'occasion') {
+    fieldRow = occasionFields
+  } else {
+    fieldRow = noteFields
+  }
+
+  const eventDate = Option.getOrElse(model.event.date, () => due)
+  const occasionDate = Option.getOrElse(model.occasion.originDate, () => due)
+
+  let hint = 'یادداشت همین‌جا ذخیره می‌شود'
+
+  if (kind === 'task') {
+    hint = `برای ${pickerDisplayValue('date', due) ?? due} ثبت می‌شود`
+  } else if (kind === 'event') {
+    hint = `رویداد برای ${pickerDisplayValue('date', eventDate) ?? eventDate} ثبت می‌شود`
+  } else if (kind === 'occasion') {
+    hint = `مناسبت از ${pickerDisplayValue('date', occasionDate) ?? occasionDate} شروع می‌شود`
+  } else if (kind === 'habit') {
+    hint = 'عادت با تکرار انتخاب‌شده ساخته می‌شود'
+  }
+
   return h.section
     .attr('aria-label', 'افزودن سریع')
     .class(
@@ -2879,7 +3278,7 @@ const quickAdd = (
             .attr('aria-label', 'افزودن سریع')
             .attr('placeholder', QUICK_PLACEHOLDER[kind])
             .attr('autocomplete', 'off')
-            .attr('disabled', model.isSaving ? '' : undefined)
+            .attr('disabled', isDisabled ? '' : undefined)
             .class('field-input min-h-11 min-w-0 flex-1')
             .value(model.quickText)
             .on('input', ({ value }) =>
@@ -2889,34 +3288,17 @@ const quickAdd = (
           actionButton(h, {
             type: 'submit',
             variant: 'primary',
-            loading: model.isSaving,
-            disabled: model.isSaving || model.quickText.trim() === '',
+            loading: isDisabled,
+            disabled: isDisabled || model.quickText.trim() === '',
           }).children('افزودن'),
         ),
-      kind === 'task'
-        ? h.div.class('flex flex-wrap items-center gap-1.5').children(
-            h.span
-              .class('text-[0.78rem] font-medium text-base-content/60')
-              .children('موعد'),
-            dayChips.map(chip =>
-              chipButton(h, {
-                label: chip.label,
-                pressed: due === chip.value,
-                onClick: TodayMessage.ClickedQuickDue({
-                  value: chip.value,
-                }),
-              }),
-            ),
-            duePickerChip,
-            clearDueChip,
-          )
-        : undefined,
+      h.div
+        .class('grid gap-2.5 border-t border-base-300/60 pt-2.5')
+        .children(fieldRow),
       h.p
         .class('m-0 text-[0.76rem] leading-5 text-base-content/50')
         .children(
-          kind === 'task'
-            ? `برای ${pickerDisplayValue('date', due) ?? due} ثبت می‌شود`
-            : 'همین‌جا ثبت می‌شود؛ جزئیات را بعداً از صفحهٔ خودش کامل کنید',
+          hint,
           h.span
             .class('hidden pointer-fine:inline')
             .children(' · Enter می‌سازد · C پرش · J/K حرکت · Space انجام'),
@@ -4386,25 +4768,25 @@ export const TodayPageNoDeps = TodayPageDef.make({
           CreateTask.make({
             title,
             dueDate: Option.some(day),
-            priority: 'medium',
-            projectId: Option.none(),
+            priority: $.model.task.priority,
+            projectId: $.model.task.projectId,
             timeZone: display.timeZone,
           }),
         )
       }
 
       if (kind === 'note') {
-        return saving.run(CreateNote.make({ title, text: '' }))
+        return saving.run(CreateNote.make({ title, text: $.model.note.text }))
       }
 
       if (kind === 'event') {
         return saving.run(
           CreateEvent.make({
             title,
-            date: day,
-            allDay: true,
-            startTime: '09:00',
-            endTime: '10:00',
+            date: Option.getOrElse($.model.event.date, () => day),
+            allDay: $.model.event.allDay,
+            startTime: Option.getOrElse($.model.event.startTime, () => '09:00'),
+            endTime: Option.getOrElse($.model.event.endTime, () => '10:00'),
             timeZone: display.timeZone,
           }),
         )
@@ -4414,10 +4796,13 @@ export const TodayPageNoDeps = TodayPageDef.make({
         return saving.run(
           CreateOccasion.make({
             title,
-            originDate: day,
+            originDate: Option.getOrElse(
+              $.model.occasion.originDate,
+              () => day,
+            ),
             timeZone: display.timeZone,
-            yearly: true,
-            advanceReminderDays: Option.none(),
+            yearly: $.model.occasion.yearly,
+            advanceReminderDays: advanceDaysOf($.model.occasion.advance),
           }),
         )
       }
@@ -4425,13 +4810,15 @@ export const TodayPageNoDeps = TodayPageDef.make({
       return saving.run(
         CreateHabit.make({
           title,
-          description: '',
-          mode: 'daily',
-          weekdays: [6, 1, 3],
-          timesPerWeek: 3,
-          reminderTime: Option.none(),
-          icon: DEFAULT_HABIT_ICON,
-          color: DEFAULT_HABIT_COLOR,
+          description: $.model.habit.description,
+          mode: $.model.habit.mode,
+          weekdays: $.model.habit.weekdays,
+          timesPerWeek: $.model.habit.timesPerWeek,
+          reminderTime: $.model.habit.hasReminder
+            ? $.model.habit.reminderTime
+            : Option.none(),
+          icon: $.model.habit.icon,
+          color: $.model.habit.color,
           timeZone: display.timeZone,
         }),
       )
