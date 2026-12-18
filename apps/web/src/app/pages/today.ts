@@ -362,6 +362,8 @@ const TodayModel = Schema.Struct({
   quickKind: CreateKind,
   quickText: Schema.String,
   quickDue: Schema.Option(Schema.String),
+  /** Whether a task's due, priority and project row is open under the input. */
+  isQuickDetailsOpen: Schema.Boolean,
   task: TaskDraft,
   habit: HabitDraft,
   event: EventDraft,
@@ -454,6 +456,8 @@ export const TodayMessage = UiSchema.TaggedEnum({
   FocusedTask: { taskId: Schema.String },
   UpdatedQuickText: { value: Schema.String },
   PickedQuickKind: { kind: CreateKind },
+  ToggledQuickDetails: {},
+  ClickedQuickAddFab: {},
   ClickedQuickDue: { value: Schema.NullOr(Schema.String) },
   SubmittedQuickAdd: {},
   ToggledTaskEditor: { taskId: Schema.String },
@@ -1298,10 +1302,14 @@ const QuickAddRef = Html.ref('TodayQuickAdd', 'input')
 
 const TaskRowRef = Html.ref('TodayTaskRow', 'button')
 
-const focusQuickAdd = () =>
+/**
+ * `c` keeps the page where it is; the floating button, pressed from the
+ * bottom of a long list, brings the box into view first.
+ */
+const focusQuickAdd = (preventScroll = true) =>
   HtmlCommand.Focus.make({
     ref: QuickAddRef.at('quick'),
-    options: { preventScroll: true },
+    options: { preventScroll },
   }).pipe(Command.asNoop)
 
 const focusTaskRow = (taskId: string) =>
@@ -1390,6 +1398,10 @@ const undoSubscription = (model: TodayModel) => {
 
 const CHIP_CLASS =
   'inline-flex min-h-10 items-center rounded-full border border-transparent bg-base-200/60 px-3 text-[0.78rem] font-medium text-base-content/70 transition-colors hover:bg-base-200 hover:text-base-content aria-pressed:bg-primary/10 aria-pressed:font-semibold aria-pressed:text-primary sm:min-h-8'
+
+/** The quick-add kind switch: one segmented row, the chosen kind filled. */
+const KIND_OPTION_CLASS =
+  'segmented-option min-w-0 cursor-pointer px-1 aria-pressed:bg-base-100 aria-pressed:font-semibold aria-pressed:text-base-content aria-pressed:shadow-panel'
 
 const QUICK_PLACEHOLDER: Readonly<Record<CreateKind, string>> = {
   task: 'چه کاری داری؟ مثلاً خرید نان',
@@ -2307,9 +2319,9 @@ const createDialog = (
   })
 
 /**
- * The floating create button opens the full form for the kind the quick-add
- * chips already select — one tap, no menu. Switching the chip switches the
- * form the button opens.
+ * The floating button is the thumb-reachable way into the one create path:
+ * it brings the quick-add box into view and focuses it. The full forms open
+ * from the box's «فرم کامل» link, so there is a single place to make things.
  */
 const createFab = (h: Html.H<TodayMessage>, model: TodayModel) =>
   h.div
@@ -2317,12 +2329,12 @@ const createFab = (h: Html.H<TodayMessage>, model: TodayModel) =>
     .children(
       h.button
         .attr('type', 'button')
-        .attr('aria-label', 'ساختن چیز تازه')
+        .attr('aria-label', 'افزودن سریع')
         .attr('title', KIND_LABELS[model.quickKind])
         .class(
           'grid size-14 cursor-pointer place-items-center rounded-2xl border border-primary/30 bg-primary text-primary-content shadow-lg transition hover:opacity-90 active:scale-95',
         )
-        .on('click', TodayMessage.PickedCreateKind({ kind: model.quickKind }))
+        .on('click', TodayMessage.ClickedQuickAddFab())
         .children(plusIcon(h, 'size-6')),
     )
 
@@ -2370,9 +2382,6 @@ type DayBoard = Readonly<{
   events: ReadonlyArray<EventOccurrence>
   now: number
 }>
-
-const EMPTY_LANE_CLASS =
-  'm-0 px-3 py-4 text-[0.85rem] leading-7 text-base-content/60'
 
 const announcement = (h: Html.H<TodayMessage>, text: string) =>
   h.p
@@ -2432,109 +2441,6 @@ const greetingFor = (hour: number): string => {
   }
 
   return 'شب بخیر'
-}
-
-const tickStateOf = (
-  startMs: number,
-  endMs: number,
-  nowMs: number,
-): 'past' | 'now' | 'future' => {
-  if (Number.isFinite(endMs) && endMs < nowMs) {
-    return 'past'
-  }
-
-  if (Number.isFinite(startMs) && startMs > nowMs) {
-    return 'future'
-  }
-
-  return 'now'
-}
-
-const tickToneOf = (state: 'past' | 'now' | 'future'): string => {
-  if (state === 'past') {
-    return 'bg-base-content/30'
-  }
-
-  if (state === 'now') {
-    return 'bg-primary'
-  }
-
-  return 'bg-primary/40'
-}
-
-/** The day-progress rail: now's fraction of 24h plus today's timed ticks. */
-const dayRail = (h: Html.H<TodayMessage>, board: DayBoard) => {
-  const clock = zoneTime(
-    new Date(board.now).toISOString(),
-    board.display.timeZone,
-  )
-
-  const nowMinutes = clock.hour * 60 + clock.minute
-  const percent = Math.min(100, Math.max(0, (nowMinutes / 1440) * 100))
-  const nowMs = board.now
-
-  const ticks = Array.flatMap(board.events, event => {
-    if (!isTimedEventTiming(event.timing)) {
-      return []
-    }
-
-    const start = wallTimeIn(event.timing.start, board.display.timeZone)
-
-    if (start === null) {
-      return []
-    }
-
-    const startMs = Date.parse(event.timing.start)
-    const endMs = Date.parse(event.timing.end)
-    const state = tickStateOf(startMs, endMs, nowMs)
-
-    return [
-      {
-        key: event.key,
-        minutes: start.hour * 60 + start.minute,
-        state,
-      },
-    ]
-  })
-
-  return h.div.class('grid gap-2').children(
-    h.div
-      .attr('aria-hidden', 'true')
-      .class('relative h-1.5 rounded-full bg-base-200')
-      .children(
-        h.span
-          .class('absolute inset-y-0 start-0 rounded-full bg-primary/70')
-          .style({ width: `${percent}%` }),
-        ticks.map(tick =>
-          h.span
-            .key(tick.key)
-            .class(
-              classNames(
-                'absolute top-1/2 h-3 w-0.5 -translate-y-1/2 rounded-full',
-                tickToneOf(tick.state),
-              ),
-            )
-            .style({ insetInlineStart: `${(tick.minutes / 1440) * 100}%` }),
-        ),
-        h.span
-          .class(
-            'absolute top-1/2 size-2.5 -translate-y-1/2 rounded-full bg-primary ring-4 ring-base-100',
-          )
-          .style({ insetInlineStart: `${percent}%` }),
-      ),
-    h.div
-      .class(
-        'flex items-center justify-between text-[11px] text-base-content/60',
-      )
-      .children(
-        h.span
-          .class('tabular-nums')
-          .children(localizeDigits('00:00', board.display.digits)),
-        h.span
-          .class('tabular-nums')
-          .children(localizeDigits('24:00', board.display.digits)),
-      ),
-  )
 }
 
 const habitDoneCount = (board: DayBoard): number =>
@@ -2655,59 +2561,56 @@ const statChips = (h: Html.H<TodayMessage>, board: DayBoard) => {
     )
 }
 
-const progressRing = (
-  h: Html.H<TodayMessage>,
-  board: DayBoard,
-  done: number,
-  total: number,
-) => {
-  const circumference = 2 * Math.PI * 15
-  const ratio = total === 0 ? 0 : done / total
+/** The day's task progress: one bar and its count, read at a glance. */
+const dayProgress = (h: Html.H<TodayMessage>, board: DayBoard) => {
+  const digits = digitsOf(board)
+  const done = board.done.length
+  const total = board.late.length + board.active.length + done
+  const percent = total === 0 ? 0 : Math.round((done / total) * 100)
 
   return h.div
     .attr('role', 'img')
     .attr(
       'aria-label',
-      `${localizeDigits(done, digitsOf(board))} از ${localizeDigits(
+      `${localizeDigits(done, digits)} از ${localizeDigits(
         total,
-        digitsOf(board),
+        digits,
       )} کار انجام شده`,
     )
-    .class('relative grid size-12 flex-none place-items-center')
+    .class('grid min-w-36 flex-1 gap-1.5')
     .children(
-      h.svg
-        .attr('viewBox', '0 0 36 36')
-        .attr('aria-hidden', 'true')
-        .class('absolute inset-0 -rotate-90')
+      h.div
+        .class(
+          'flex items-baseline justify-between gap-3 text-[0.78rem] leading-5',
+        )
         .children(
-          h.circle
-            .attr('cx', '18')
-            .attr('cy', '18')
-            .attr('r', '15')
-            .attr('fill', 'none')
-            .attr('stroke-width', '4')
-            .class('stroke-base-300'),
-          h.circle
-            .attr('cx', '18')
-            .attr('cy', '18')
-            .attr('r', '15')
-            .attr('fill', 'none')
-            .attr('stroke-width', '4')
-            .attr('stroke-linecap', 'round')
-            .attr('stroke-dasharray', String(circumference))
-            .attr('stroke-dashoffset', String(circumference * (1 - ratio)))
-            .class('stroke-success transition-[stroke-dashoffset]'),
+          h.span
+            .class('font-medium text-base-content/80')
+            .children(
+              `${localizeDigits(done, digits)} از ${localizeDigits(
+                total,
+                digits,
+              )} کار انجام شده`,
+            ),
+          h.span
+            .class('tabular-nums text-base-content/60')
+            .children(`${localizeDigits(percent, digits)}٪`),
         ),
-      h.span
-        .class('text-[0.72rem] font-semibold tabular-nums')
+      h.div
+        .attr('aria-hidden', 'true')
+        .class('h-1.5 overflow-hidden rounded-full bg-base-300/70')
         .children(
-          `${localizeDigits(done, digitsOf(board))}/${localizeDigits(
-            total,
-            digitsOf(board),
-          )}`,
+          h.div
+            .class(
+              'h-full rounded-full bg-success transition-[width] duration-500 ease-out',
+            )
+            .style({ width: `${percent}%` }),
         ),
     )
 }
+
+const STRIP_ARROW_CLASS =
+  'grid size-9 flex-none cursor-pointer place-items-center rounded-full text-base-content/60 transition-colors hover:bg-base-200 hover:text-base-content'
 
 /** The week strip doubles as day navigation: one tap changes the board. */
 const dayStrip = (h: Html.H<TodayMessage>, board: DayBoard) =>
@@ -2720,19 +2623,18 @@ const dayStrip = (h: Html.H<TodayMessage>, board: DayBoard) =>
           ? 'روزهای هفته‌های آینده'
           : 'روزهای هفته‌های گذشته',
     )
-    .class('flex items-center gap-1')
+    .class('flex items-center gap-1 sm:gap-2')
     .children(
       h.button
         .attr('type', 'button')
         .attr('aria-label', 'هفتهٔ قبل')
-        .class(
-          'grid size-8 flex-none place-items-center rounded-lg text-base-content/50 transition-colors hover:bg-base-200 hover:text-base-content',
-        )
+        .class(STRIP_ARROW_CLASS)
         .on('click', TodayMessage.ClickedPrevWeek())
         .children(chevronRightIcon(h, 'size-4')),
       h.div.class('grid min-w-0 flex-1 grid-cols-7 gap-1').children(
         board.week.map(cell => {
           const selected = cell.key === board.selectedDay
+          const isPast = cell.key < board.bounds.today
 
           const count = taskCountForDay(
             board.snapshot.mirror.tasks,
@@ -2752,25 +2654,37 @@ const dayStrip = (h: Html.H<TodayMessage>, board: DayBoard) =>
             .attr('aria-pressed', selected ? 'true' : 'false')
             .attr('aria-current', cell.isToday ? 'date' : undefined)
             .attr('data-selected', selected ? 'true' : 'false')
-            .attr('data-past', cell.key < board.bounds.today ? 'true' : 'false')
+            .attr('data-past', isPast ? 'true' : 'false')
             .class(
-              'relative grid justify-items-center gap-0.5 rounded-xl border border-transparent py-1.5 transition-colors hover:bg-base-200 data-[selected=true]:border-primary data-[selected=true]:bg-primary/10 data-[past=true]:opacity-50',
+              classNames(
+                'relative grid cursor-pointer justify-items-center gap-0.5 rounded-2xl border border-transparent px-0 py-1.5 transition-colors',
+                selected
+                  ? 'border-primary bg-primary text-primary-content'
+                  : cell.isToday
+                    ? 'border-primary/50 bg-primary/10 text-primary hover:bg-primary/15'
+                    : 'hover:bg-base-200',
+                isPast && !selected ? 'opacity-60' : undefined,
+              ),
             )
             .on('click', TodayMessage.SelectedDay({ date: cell.key }))
             .children(
               h.span
                 .attr('aria-hidden', 'true')
-                .class('text-[0.72rem] leading-4 text-base-content/60')
+                .class('text-[0.7rem] leading-4 opacity-80')
                 .children(cell.shortWeekday),
               h.span
-                .class('text-[0.88rem] font-semibold leading-5 tabular-nums')
+                .class('text-[0.95rem] font-bold leading-5 tabular-nums')
                 .children(cell.day),
               h.span
                 .attr('aria-hidden', 'true')
                 .class(
                   classNames(
                     'size-1 rounded-full',
-                    count > 0 ? 'bg-primary/70' : 'bg-transparent',
+                    count > 0
+                      ? selected
+                        ? 'bg-primary-content'
+                        : 'bg-primary/70'
+                      : 'bg-transparent',
                   ),
                 ),
             )
@@ -2779,36 +2693,16 @@ const dayStrip = (h: Html.H<TodayMessage>, board: DayBoard) =>
       h.button
         .attr('type', 'button')
         .attr('aria-label', 'هفتهٔ بعد')
-        .class(
-          'grid size-8 flex-none place-items-center rounded-lg text-base-content/50 transition-colors hover:bg-base-200 hover:text-base-content',
-        )
+        .class(STRIP_ARROW_CLASS)
         .on('click', TodayMessage.ClickedNextWeek())
         .children(chevronLeftIcon(h, 'size-4')),
     )
 
-const overview = (h: Html.H<TodayMessage>, board: DayBoard) =>
-  h.section
-    .attr('aria-label', 'این هفته')
-    .class(
-      'grid gap-2 rounded-3xl border border-base-300 bg-base-100 p-3 shadow-soft sm:p-3.5',
-    )
-    .children(
-      dayStrip(h, board),
-      board.isToday && board.weekOffset === 0
-        ? undefined
-        : h.div.class('flex justify-end').children(
-            actionButton(h, {
-              variant: 'ghost',
-              size: 'sm',
-              onClick: TodayMessage.ClickedToday(),
-            }).children('بازگشت به امروز'),
-          ),
-    )
-
 /**
- * The dashboard hero: greeting, Jalali date, the live clock pill, the day
- * progress rail and the overview/stat chips. Keeps the week strip below as
- * this app's day navigator while adopting the phone-first reference rhythm.
+ * The dashboard header answers "which day, how is it going" in three short
+ * rows and then gets out of the way: the greeting and clock, the week strip
+ * that changes the day, and one summary line with the task progress and the
+ * chips that jump to a lane.
  */
 const todayHero = (
   h: Html.H<TodayMessage>,
@@ -2829,10 +2723,11 @@ const todayHero = (
       ? greetingFor(clock.hour)
       : `${greetingFor(clock.hour)}، ${firstName}`
 
-  const total = board.late.length + board.active.length + board.done.length
+  const taskTotal = board.late.length + board.active.length + board.done.length
+  const hasSummary = taskTotal > 0 || board.snapshot.mirror.habits.length > 0
 
-  return h.header.class('grid gap-3').children(
-    h.div.class('flex items-start justify-between gap-3').children(
+  return h.header.class('grid gap-3 sm:gap-4').children(
+    h.div.class('flex flex-wrap items-end justify-between gap-3').children(
       h.div
         .class('min-w-0')
         .children(
@@ -2840,10 +2735,10 @@ const todayHero = (
             .class('m-0 text-sm leading-6 text-base-content/70')
             .children(greeting),
           h.div
-            .class('mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5')
+            .class('flex flex-wrap items-baseline gap-x-2 gap-y-0.5')
             .children(
               h.h1
-                .class('m-0 text-2xl font-semibold tracking-tight')
+                .class('m-0 text-2xl font-bold tracking-tight')
                 .children(
                   board.isToday
                     ? 'امروز'
@@ -2864,30 +2759,53 @@ const todayHero = (
                 ),
             ),
         ),
-      h.div.class('flex shrink-0 items-center gap-2').children(
-        h.span
-          .class(
-            'flex items-center gap-1.5 rounded-full bg-base-100 px-3 py-1.5 text-sm font-medium shadow-xs ring-1 ring-base-300/70',
-          )
-          .children(
-            clockIcon(h, 'size-3.5 text-base-content/60'),
-            h.time
-              .attr('datetime', new Date(board.now).toISOString())
-              .class('tabular-nums')
-              .children(
-                clockLabelOf(
-                  board.now,
-                  board.display.timeZone,
-                  board.display.digits,
-                ),
+      h.span
+        .attr('dir', 'ltr')
+        .class(
+          'flex items-center gap-1.5 rounded-full bg-base-100 px-3 py-1.5 text-sm font-medium shadow-xs ring-1 ring-base-300/70',
+        )
+        .children(
+          clockIcon(h, 'size-3.5 text-base-content/60'),
+          h.time
+            .attr('datetime', new Date(board.now).toISOString())
+            .class('tabular-nums')
+            .children(
+              clockLabelOf(
+                board.now,
+                board.display.timeZone,
+                board.display.digits,
               ),
-          ),
-        progressRing(h, board, board.done.length, total),
-      ),
+            ),
+        ),
     ),
-    dayRail(h, board),
-    statChips(h, board),
-    overview(h, board),
+    h.div
+      .class(
+        'grid items-center gap-3 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-6',
+      )
+      .children(
+        h.div.class('grid gap-2').children(
+          dayStrip(h, board),
+          board.isToday && board.weekOffset === 0
+            ? undefined
+            : h.div.class('flex justify-end').children(
+                actionButton(h, {
+                  variant: 'ghost',
+                  size: 'sm',
+                  onClick: TodayMessage.ClickedToday(),
+                }).children('بازگشت به امروز'),
+              ),
+        ),
+        hasSummary
+          ? h.div
+              .class(
+                'flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-base-300 bg-base-100 px-3 py-2.5 shadow-panel',
+              )
+              .children(
+                taskTotal > 0 ? dayProgress(h, board) : undefined,
+                statChips(h, board),
+              )
+          : undefined,
+      ),
   )
 }
 
@@ -3249,22 +3167,65 @@ const quickAdd = (
     hint = 'عادت با تکرار انتخاب‌شده ساخته می‌شود'
   }
 
+  const isTask = kind === 'task'
+
+  // The due chip sits beside the input and names the day the task lands on;
+  // the other due shortcuts live in the details row.
+  const dueChipLabel = Option.match(maybeQuickDue, {
+    onNone: () =>
+      board.isToday ? 'امروز' : shortDayLabel(board.selectedDay, digits),
+    onSome: value => pickerDisplayValue('date', value) ?? value,
+  })
+
+  const hasPickedDue = Option.isSome(maybeQuickDue)
+  const detailsId = 'today-quick-details'
+
+  const details = h.div
+    .attr('id', detailsId)
+    .class('grid animate-expand-in gap-2.5 border-t border-base-300/60 pt-2.5')
+    .children(fieldRow)
+
+  const fullFormLink = h.button
+    .attr('type', 'button')
+    .class(
+      'inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[0.78rem] font-medium text-primary transition-colors hover:bg-primary/10',
+    )
+    .on('click', TodayMessage.PickedCreateKind({ kind }))
+    .children('فرم کامل', chevronLeftIcon(h, 'size-3.5'))
+
+  const detailsToggle = h.button
+    .attr('type', 'button')
+    .attr('aria-expanded', model.isQuickDetailsOpen ? 'true' : 'false')
+    .attr('aria-controls', detailsId)
+    .class(
+      'inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[0.78rem] font-medium text-base-content/70 transition-colors hover:bg-base-200 hover:text-base-content',
+    )
+    .on('click', TodayMessage.ToggledQuickDetails())
+    .children(
+      'موعد، اولویت و پروژه',
+      h.span
+        .attr('aria-hidden', 'true')
+        .attr('data-expanded', model.isQuickDetailsOpen ? 'true' : 'false')
+        .class('transition-transform data-[expanded=true]:rotate-180')
+        .children(chevronDownIcon(h, 'size-3.5')),
+    )
+
   return h.section
     .attr('aria-label', 'افزودن سریع')
     .class(
-      'grid gap-3 rounded-3xl border border-base-300 bg-base-100 p-3.5 shadow-soft',
+      'grid gap-3 rounded-3xl border border-base-300 bg-base-100 p-3 shadow-soft sm:p-4',
     )
     .children(
       h.div
         .attr('role', 'group')
         .attr('aria-label', 'نوع')
-        .class('flex flex-wrap items-center gap-1.5')
+        .class('segmented grid w-full auto-cols-fr grid-flow-col gap-1')
         .children(
           CREATE_KINDS.map(item =>
             h.button
               .attr('type', 'button')
               .attr('aria-pressed', item === kind ? 'true' : 'false')
-              .class(CHIP_CLASS)
+              .class(KIND_OPTION_CLASS)
               .on('click', TodayMessage.PickedQuickKind({ kind: item }))
               .children(QUICK_KIND_LABELS[item]),
           ),
@@ -3285,16 +3246,36 @@ const quickAdd = (
               TodayMessage.UpdatedQuickText({ value }),
             )
             .ref(QuickAddRef.at('quick')),
+          isTask
+            ? chipButton(h, {
+                label: dueChipLabel,
+                pressed: hasPickedDue,
+                ariaLabel: hasPickedDue
+                  ? 'تغییر تاریخ موعد'
+                  : 'انتخاب تاریخ موعد',
+                onClick: openDuePicker,
+              })
+            : undefined,
           actionButton(h, {
             type: 'submit',
             variant: 'primary',
             loading: isDisabled,
             disabled: isDisabled || model.quickText.trim() === '',
-          }).children('افزودن'),
+          }).children(plusIcon(h, 'size-4'), 'افزودن'),
         ),
-      h.div
-        .class('grid gap-2.5 border-t border-base-300/60 pt-2.5')
-        .children(fieldRow),
+      isTask
+        ? h.div
+            .class(
+              'flex flex-wrap items-center justify-between gap-2 border-t border-base-300/60 pt-2',
+            )
+            .children(detailsToggle, fullFormLink)
+        : undefined,
+      isTask && !model.isQuickDetailsOpen ? undefined : details,
+      isTask
+        ? undefined
+        : h.div
+            .class('flex justify-end border-t border-base-300/60 pt-2')
+            .children(fullFormLink),
       h.p
         .class('m-0 text-[0.76rem] leading-5 text-base-content/50')
         .children(
@@ -3760,10 +3741,10 @@ const tasksLane = (
         ),
   )
 
+/** A pinned note: title, a one-line excerpt, and the whole row opens it. */
 const notesLane = (h: Html.H<TodayMessage>, board: DayBoard) =>
   Array.match(board.view.notes, {
-    onEmpty: () =>
-      h.p.class(EMPTY_LANE_CLASS).children('یادداشتی پین نشده است.'),
+    onEmpty: () => undefined,
     onNonEmpty: notes =>
       h.ul.class('m-0 grid list-none p-0').children(
         notes.map(note =>
@@ -3802,9 +3783,6 @@ const notesLane = (h: Html.H<TodayMessage>, board: DayBoard) =>
         ),
       ),
   })
-
-const HABIT_TOGGLE_CLASS =
-  'grid size-10 flex-none place-items-center rounded-full border-[1.5px] p-0 text-lg transition-colors hover:border-primary data-[status=blank]:border-base-300 data-[status=blank]:text-base-content/70 data-[status=done]:border-success data-[status=done]:bg-success/15 data-[status=done]:text-success data-[status=partial]:border-warning data-[status=partial]:bg-warning/15 data-[status=partial]:text-warning data-[status=missed]:border-error/50 data-[status=missed]:bg-error/10 data-[status=missed]:text-error'
 
 const dotClass = (status: HabitEntryStatus | null): string => {
   if (status === 'done') {
@@ -3862,7 +3840,31 @@ const habitDots = (
     )
 }
 
-const habitRow = (
+const habitToneOf = (status: HabitEntryStatus | null): string => {
+  if (status === 'done') {
+    return 'border-success bg-success/15 text-success'
+  }
+
+  if (status === 'partial') {
+    return 'border-warning bg-warning/15 text-warning'
+  }
+
+  if (status === 'missed') {
+    return 'border-error/60 bg-error/10 text-error'
+  }
+
+  return 'border-base-300 bg-base-100 text-base-content/70'
+}
+
+/**
+ * A habit is a tile whose whole surface is the tap target: one tap logs it,
+ * the next tap moves it to partial or missed, and the corner menu sets a
+ * status directly.
+ */
+const HABIT_TILE_CLASS =
+  'grid w-full cursor-pointer gap-2 rounded-2xl border border-base-300 bg-base-100 p-3 text-start whitespace-normal transition-colors hover:border-primary/40 hover:bg-primary/[0.04] data-[status=done]:border-success/40 data-[status=done]:bg-success/[0.06]'
+
+const habitTile = (
   h: Html.H<TodayMessage>,
   model: TodayModel,
   board: DayBoard,
@@ -3885,24 +3887,22 @@ const habitRow = (
 
   const isBusy = Option.contains(model.maybeBusyHabitId, habit.id)
   const isMenuOpen = Option.contains(model.maybeHabitMenu, habit.id)
+  const hasStreak = stats.current.count > 0
 
   return h.li
     .key(habit.id)
-    .class(
-      'flex items-center gap-2.5 rounded-xl border border-base-300/70 bg-base-200/40 p-2.5',
-    )
+    .class('relative')
     .children(
       actionButton(h, {
         variant: 'ghost',
         size: 'sm',
-        circle: true,
         ariaLabel:
           status === null
             ? `انجام ${habit.title}`
             : `تغییر وضعیت ${habit.title}`,
         title: status === null ? 'ثبت انجام امروز' : 'ضربه برای تغییر وضعیت',
         disabled: isBusy,
-        class: HABIT_TOGGLE_CLASS,
+        class: HABIT_TILE_CLASS,
         onClick: TodayMessage.ClickedHabit({
           habitId: habit.id,
           title: habit.title,
@@ -3910,101 +3910,104 @@ const habitRow = (
       })
         .attr('data-status', status ?? 'blank')
         .children(
+          h.div.class('flex w-full items-center gap-2 pe-9').children(
+            h.span
+              .attr('aria-hidden', 'true')
+              .class(
+                classNames(
+                  'grid size-9 flex-none place-items-center rounded-full border-[1.5px] text-lg transition-colors',
+                  habitToneOf(status),
+                ),
+              )
+              .children(
+                status === null ? (habit.icon ?? '•') : habitStatusIcon(status),
+              ),
+            h.span
+              .class(
+                classNames(
+                  'rounded-full px-2 py-0.5 text-[0.72rem] leading-5 tabular-nums',
+                  hasStreak
+                    ? 'bg-warning/12 text-warning'
+                    : 'bg-base-200 text-base-content/60',
+                ),
+              )
+              .children(`🔥 ${habitBadgeLabel(stats, digitsOf(board))}`),
+          ),
           h.span
-            .attr('aria-hidden', 'true')
-            .children(
-              status === null ? (habit.icon ?? '•') : habitStatusIcon(status),
-            ),
-        ),
-      h.div
-        .class('grid min-w-0 flex-1 gap-1')
-        .children(
-          h.div
-            .class('flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5')
+            .class('grid w-full gap-1')
             .children(
               h.strong
                 .class('text-[0.92rem] font-semibold leading-6 break-words')
                 .children(habit.title),
+              habitDots(h, board, habit),
               h.span
-                .class('text-[0.76rem] leading-5 text-base-content/60')
+                .class('text-[0.74rem] leading-5 text-base-content/60')
                 .children(
                   habitFrequencyLabel(habit.frequency, digitsOf(board)),
                 ),
             ),
-          habitDots(h, board, habit),
         ),
-      h.div.class('flex flex-none items-center gap-1').children(
-        h.span
-          .class(
-            stats.current.count === 0
-              ? 'rounded-full bg-base-200 px-2 py-0.5 text-[0.72rem] leading-5 tabular-nums text-base-content/60'
-              : 'rounded-full bg-warning/12 px-2 py-0.5 text-[0.72rem] leading-5 tabular-nums text-warning',
-          )
-          .children(`🔥 ${habitBadgeLabel(stats, digitsOf(board))}`),
-        Menu(h, {
-          key: `today-habit-menu-${habit.id}`,
-          props: {
-            open: isMenuOpen,
-            items: HABIT_STATUS_ITEMS,
-            side: 'bottom',
-            align: 'end',
-            sideOffset: 4,
-          },
-          onEmit: {
-            RequestedOpen: () =>
-              TodayMessage.RequestedOpenHabitMenu({ habitId: habit.id }),
-            RequestedClose: () => TodayMessage.RequestedCloseHabitMenu(),
-            Picked: ({ value }) =>
-              Option.match(
-                Schema.decodeUnknownOption(
-                  Schema.Literals(['done', 'partial', 'missed', 'clear']),
-                )(value),
-                {
-                  onNone: () => undefined,
-                  onSome: picked =>
-                    TodayMessage.PickedHabitStatus({
-                      habitId: habit.id,
-                      title: habit.title,
-                      status: picked,
-                    }),
-                },
-              ),
-            Highlighted: () => undefined,
-            RequestedQuery: () => undefined,
-            Settled: () => undefined,
-          },
-          view: menu =>
-            h.div.class('contents').children(
-              menu
-                .trigger({
-                  element: h.button
-                    .attr('type', 'button')
-                    .attr('aria-label', `وضعیت ${habit.title}`)
-                    .class(
-                      'grid size-10 place-items-center rounded-lg text-base-content/50 transition-colors hover:bg-base-300/60 hover:text-base-content sm:size-8',
-                    ),
-                })
-                .children(moreIcon(h, 'size-4')),
-              menu.positioner(h.div).children(
-                menu
-                  .popup(h.div)
-                  .class('float-card z-[60] grid w-40 gap-1 p-1')
-                  .children(
-                    HABIT_STATUS_ITEMS.map(item =>
-                      menu
-                        .item({ element: h.div, value: item.value })
-                        .class('menu-option')
-                        .children(
-                          status === item.value
-                            ? `${item.label} ✓`
-                            : item.label,
-                        ),
-                    ),
-                  ),
-              ),
+      Menu(h, {
+        key: `today-habit-menu-${habit.id}`,
+        props: {
+          open: isMenuOpen,
+          items: HABIT_STATUS_ITEMS,
+          side: 'bottom',
+          align: 'end',
+          sideOffset: 4,
+        },
+        onEmit: {
+          RequestedOpen: () =>
+            TodayMessage.RequestedOpenHabitMenu({ habitId: habit.id }),
+          RequestedClose: () => TodayMessage.RequestedCloseHabitMenu(),
+          Picked: ({ value }) =>
+            Option.match(
+              Schema.decodeUnknownOption(
+                Schema.Literals(['done', 'partial', 'missed', 'clear']),
+              )(value),
+              {
+                onNone: () => undefined,
+                onSome: picked =>
+                  TodayMessage.PickedHabitStatus({
+                    habitId: habit.id,
+                    title: habit.title,
+                    status: picked,
+                  }),
+              },
             ),
-        }),
-      ),
+          Highlighted: () => undefined,
+          RequestedQuery: () => undefined,
+          Settled: () => undefined,
+        },
+        view: menu =>
+          h.div.class('contents').children(
+            menu
+              .trigger({
+                element: h.button
+                  .attr('type', 'button')
+                  .attr('aria-label', `وضعیت ${habit.title}`)
+                  .class(
+                    'absolute top-2 end-2 z-10 grid size-8 cursor-pointer place-items-center rounded-lg text-base-content/50 transition-colors hover:bg-base-200 hover:text-base-content',
+                  ),
+              })
+              .children(moreIcon(h, 'size-4')),
+            menu.positioner(h.div).children(
+              menu
+                .popup(h.div)
+                .class('float-card z-[60] grid w-40 gap-1 p-1')
+                .children(
+                  HABIT_STATUS_ITEMS.map(item =>
+                    menu
+                      .item({ element: h.div, value: item.value })
+                      .class('menu-option')
+                      .children(
+                        status === item.value ? `${item.label} ✓` : item.label,
+                      ),
+                  ),
+                ),
+            ),
+          ),
+      }),
     )
 }
 
@@ -4016,19 +4019,25 @@ const habitsLane = (
   const habits = board.snapshot.mirror.habits
 
   return habits.length === 0
-    ? h.div.class('grid justify-items-start gap-2 px-3 py-4').children(
-        h.p
-          .class('m-0 text-[0.85rem] leading-7 text-base-content/60')
-          .children('هنوز عادتی نساخته‌اید. یک عادت کوچک برای امروز کافی است.'),
-        actionButton(h, {
-          variant: 'outline',
-          size: 'sm',
-          onClick: TodayMessage.PickedCreateKind({ kind: 'habit' }),
-        }).children('ساختن عادت'),
-      )
+    ? h.div
+        .class(
+          'flex flex-wrap items-center justify-between gap-3 px-3.5 py-3.5',
+        )
+        .children(
+          h.p
+            .class('m-0 text-[0.85rem] leading-7 text-base-content/60')
+            .children(
+              'هنوز عادتی نساخته‌اید. یک عادت کوچک برای امروز کافی است.',
+            ),
+          actionButton(h, {
+            variant: 'outline',
+            size: 'sm',
+            onClick: TodayMessage.PickedCreateKind({ kind: 'habit' }),
+          }).children('ساختن عادت'),
+        )
     : h.ul
-        .class('m-0 grid list-none gap-2 p-3 pt-2')
-        .children(habits.map(habit => habitRow(h, model, board, habit)))
+        .class('m-0 grid list-none gap-2 p-3 sm:grid-cols-2')
+        .children(habits.map(habit => habitTile(h, model, board, habit)))
 }
 
 const eventsLane = (h: Html.H<TodayMessage>, board: DayBoard) => {
@@ -4147,6 +4156,17 @@ const eventsLane = (h: Html.H<TodayMessage>, board: DayBoard) => {
   )
 }
 
+/** Where a lane's «see everything» link goes. */
+const SECTION_LINKS: Readonly<
+  Record<DashboardSection, { readonly href: string; readonly label: string }>
+> = {
+  tasks: { href: AppRoute.Tasks.href(), label: 'همهٔ کارها' },
+  events: { href: AppRoute.Calendar.href(), label: 'تقویم' },
+  habits: { href: AppRoute.Habits.href(), label: 'همهٔ عادت‌ها' },
+  notes: { href: AppRoute.Notes.href(), label: 'همهٔ یادداشت‌ها' },
+  reminders: { href: AppRoute.Reminders.href(), label: 'یادآورها' },
+}
+
 const sectionPanel = (
   h: Html.H<TodayMessage>,
   model: TodayModel,
@@ -4170,32 +4190,42 @@ const sectionPanel = (
     return undefined
   }
 
+  const link = SECTION_LINKS[section]
+
   return h.section
     .key(section)
     .attr('data-section', section)
     .attr('aria-labelledby', `today-${section}`)
     .class(
-      'scroll-mt-20 overflow-hidden rounded-2xl border border-base-300 bg-base-100 shadow-soft',
+      'scroll-mt-20 overflow-hidden rounded-3xl border border-base-300 bg-base-100 shadow-soft',
     )
     .children(
       h.header
         .class(
-          'flex items-center justify-between gap-3 border-b border-base-content/8 px-3.5 py-2.5',
+          'flex items-center justify-between gap-3 border-b border-base-content/8 px-3.5 py-2.5 sm:px-4',
         )
         .children(
           h.h2
             .attr('id', `today-${section}`)
             .class('m-0 text-[1rem] font-bold tracking-tight')
             .children(SECTION_TITLES[section]),
-          h.span
-            .class(
-              'inline-flex min-w-7 items-center justify-center rounded-full bg-primary/10 px-2.5 py-0.5 text-[0.72rem] font-semibold tabular-nums text-primary',
-            )
-            .attr(
-              'aria-label',
-              `${localizeDigits(count, digitsOf(board))} مورد`,
-            )
-            .children(localizeDigits(count, digitsOf(board))),
+          h.div.class('flex items-center gap-1').children(
+            h.span
+              .class(
+                'inline-flex min-w-7 items-center justify-center rounded-full bg-primary/10 px-2.5 py-0.5 text-[0.72rem] font-semibold tabular-nums text-primary',
+              )
+              .attr(
+                'aria-label',
+                `${localizeDigits(count, digitsOf(board))} مورد`,
+              )
+              .children(localizeDigits(count, digitsOf(board))),
+            h.a
+              .attr('href', link.href)
+              .class(
+                'inline-flex min-h-8 items-center gap-1 rounded-full px-2.5 text-[0.78rem] font-medium text-primary no-underline transition-colors hover:bg-primary/10',
+              )
+              .children(link.label, chevronLeftIcon(h, 'size-3.5')),
+          ),
         ),
       h.div.class('block min-w-0').children(body),
     )
@@ -4354,6 +4384,7 @@ export const TodayPageNoDeps = TodayPageDef.make({
     quickKind: 'task',
     quickText: '',
     quickDue: Option.none(),
+    isQuickDetailsOpen: false,
     task: initialTaskDraft(),
     habit: initialHabitDraft(),
     event: initialEventDraft(),
@@ -4737,6 +4768,11 @@ export const TodayPageNoDeps = TodayPageDef.make({
     UpdatedQuickText: ($, { value }) => $.evolve({ quickText: value }),
 
     PickedQuickKind: ($, { kind }) => $.evolve({ quickKind: kind }),
+
+    ToggledQuickDetails: $ =>
+      $.evolve({ isQuickDetailsOpen: !$.model.isQuickDetailsOpen }),
+
+    ClickedQuickAddFab: $ => $.run(focusQuickAdd(false)),
 
     ClickedQuickDue: ($, { value }) =>
       $.evolve({ quickDue: Option.fromNullishOr(value) }),
@@ -5197,81 +5233,90 @@ export const TodayPageNoDeps = TodayPageDef.make({
           snapshot.mirror.habits.length === 0 &&
           view.notes.length === 0
 
-        return h.div.class('page-wrap grid gap-5').children(
-          todayHero(h, model, board, h.props.displayName ?? ''),
-          snapshot.isOnline
+        // A day with something on it hides the lanes that have nothing: the
+        // summary chips only appear for lanes with content, so an empty
+        // card would just repeat "nothing here".
+        const panels = order.map(section =>
+          section !== 'tasks' && counts[section] === 0
             ? undefined
-            : h.p
-                .attr('role', 'status')
-                .class('notice notice-warning m-0')
-                .children(
-                  'آفلاین هستید: نمایش از حافظهٔ محلی است و تغییرها بعداً همگام می‌شوند.',
-                ),
-          snapshot.pending > 0
-            ? h.p
-                .attr('role', 'status')
-                .attr('aria-live', 'polite')
-                .class('m-0 text-[0.78rem] leading-6 text-base-content/70')
-                .children(
-                  `${localizeDigits(snapshot.pending, display.digits)} تغییر در صف همگام‌سازی است.`,
+            : sectionPanel(h, model, board, section, counts[section]),
+        )
+
+        return h.div.class('page-wrap').children(
+          h.div.class('mx-auto grid w-full max-w-6xl gap-5').children(
+            todayHero(h, model, board, h.props.displayName ?? ''),
+            snapshot.isOnline
+              ? undefined
+              : h.p
+                  .attr('role', 'status')
+                  .class('notice notice-warning m-0')
+                  .children(
+                    'آفلاین هستید: نمایش از حافظهٔ محلی است و تغییرها بعداً همگام می‌شوند.',
+                  ),
+            snapshot.pending > 0
+              ? h.p
+                  .attr('role', 'status')
+                  .attr('aria-live', 'polite')
+                  .class('m-0 text-[0.78rem] leading-6 text-base-content/70')
+                  .children(
+                    `${localizeDigits(snapshot.pending, display.digits)} تغییر در صف همگام‌سازی است.`,
+                  )
+              : undefined,
+            snapshot.status === 'failed'
+              ? InlineAlert(
+                  h,
+                  Option.getOrUndefined(snapshot.maybeError) ??
+                    'حافظه‌ی محلی باز نشد.',
                 )
-            : undefined,
-          snapshot.status === 'failed'
-            ? InlineAlert(
-                h,
-                Option.getOrUndefined(snapshot.maybeError) ??
-                  'حافظه‌ی محلی باز نشد.',
+              : undefined,
+            InlineAlert(h, Option.getOrUndefined(model.maybeError)),
+            h.div
+              .class(
+                hasRail
+                  ? 'grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]'
+                  : 'grid items-start gap-5',
               )
-            : undefined,
-          InlineAlert(h, Option.getOrUndefined(model.maybeError)),
-          h.div
-            .class(
-              hasRail
-                ? 'grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]'
-                : 'grid items-start gap-5',
-            )
-            .children(
-              h.div.class('grid min-w-0 gap-4').children(
-                quickAdd(h, model, board),
-                nextUp(h, model, board),
-                isEmpty && board.isToday
-                  ? EmptyState(h, {
-                      title: 'امروز در دست توست.',
-                      description:
-                        'هنوز چیزی برای امروز ثبت نشده. از کادر بالا شروع کن.',
-                      icon: todayIcon(h, 'size-6'),
-                      action: h.div
-                        .class(
-                          'flex flex-wrap items-center justify-center gap-2',
-                        )
-                        .children(
-                          h.a
-                            .attr('href', AppRoute.Tasks.href())
-                            .class('btn btn-outline btn-sm')
-                            .children('یک کار'),
-                          h.a
-                            .attr('href', AppRoute.Reminders.href())
-                            .class('btn btn-outline btn-sm')
-                            .children('یک یادآور'),
-                          h.a
-                            .attr('href', AppRoute.Habits.href())
-                            .class('btn btn-outline btn-sm')
-                            .children('یک عادت'),
-                        ),
-                    })
-                  : order.map(section =>
-                      sectionPanel(h, model, board, section, counts[section]),
-                    ),
+              .children(
+                h.div.class('grid min-w-0 gap-4').children(
+                  quickAdd(h, model, board),
+                  nextUp(h, model, board),
+                  isEmpty && board.isToday
+                    ? EmptyState(h, {
+                        title: 'امروز در دست توست.',
+                        description:
+                          'هنوز چیزی برای امروز ثبت نشده. از کادر بالا شروع کن.',
+                        icon: todayIcon(h, 'size-6'),
+                        action: h.div
+                          .class(
+                            'flex flex-wrap items-center justify-center gap-2',
+                          )
+                          .children(
+                            h.a
+                              .attr('href', AppRoute.Tasks.href())
+                              .class('btn btn-outline btn-sm')
+                              .children('یک کار'),
+                            h.a
+                              .attr('href', AppRoute.Reminders.href())
+                              .class('btn btn-outline btn-sm')
+                              .children('یک یادآور'),
+                            h.a
+                              .attr('href', AppRoute.Habits.href())
+                              .class('btn btn-outline btn-sm')
+                              .children('یک عادت'),
+                          ),
+                      })
+                    : panels,
+                ),
+                hasRail ? rail(h, board) : undefined,
               ),
-              hasRail ? rail(h, board) : undefined,
-            ),
-          announcement(h, model.announcement),
-          undoBar(h, model),
-          // The undo bar owns the bottom corner while it shows; the create
-          // button returns the moment the window closes.
-          Option.isNone(model.maybeUndo) ? createFab(h, model) : undefined,
-          createDialog(h, model, display, snapshot),
-          pickerDialog(h, model, display),
+            announcement(h, model.announcement),
+            undoBar(h, model),
+            // The undo bar owns the bottom corner while it shows; the create
+            // button returns the moment the window closes.
+            Option.isNone(model.maybeUndo) ? createFab(h, model) : undefined,
+            createDialog(h, model, display, snapshot),
+            pickerDialog(h, model, display),
+          ),
         )
       },
     }),

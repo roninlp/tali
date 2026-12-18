@@ -226,7 +226,7 @@ it.effect(
 
       scene
         .click(HtmlLocator.role('button', { name: 'عادت' }))
-        .click(HtmlLocator.role('button', { name: 'ساختن چیز تازه' }))
+        .click(HtmlLocator.role('button', { name: 'فرم کامل' }))
         .expect(HtmlLocator.role('heading', { name: 'عادت تازه' }))
       scene.expect(HtmlLocator.role('radiogroup', { name: 'فراوانی' }))
       scene.childEmit(
@@ -246,21 +246,32 @@ it.effect(
     }),
 )
 
-it.effect('renders the dashboard and opens the create form from the FAB', () =>
-  Effect.gen(function* () {
-    const scene = yield* HtmlScene.make(TodayPageNoDeps, { preferences })
+it.effect(
+  'renders the dashboard and opens the create form from quick add',
+  () =>
+    Effect.gen(function* () {
+      const scene = yield* HtmlScene.make(TodayPageNoDeps, { preferences })
 
-    scene.loaded('mirror', snapshot)
-    scene.loaded('server', noServerRead)
+      scene.loaded('mirror', snapshot)
+      scene.loaded('server', noServerRead)
 
-    scene.expect(HtmlLocator.role('heading', { name: 'امروز' }))
-    scene.expect(HtmlLocator.role('heading', { name: 'کارهای امروز' }))
-    scene.expect(HtmlLocator.role('heading', { name: 'عادت‌ها' }))
+      scene.expect(HtmlLocator.role('heading', { name: 'امروز' }))
+      scene.expect(HtmlLocator.role('heading', { name: 'کارهای امروز' }))
+      scene.expect(HtmlLocator.role('heading', { name: 'عادت‌ها' }))
+      scene.expect(HtmlLocator.role('button', { name: 'افزودن سریع' }))
 
-    scene
-      .click(HtmlLocator.role('button', { name: 'ساختن چیز تازه' }))
-      .expect(HtmlLocator.role('heading', { name: 'کار تازه' }))
-  }),
+      // A task's extra fields wait behind the details toggle.
+      assert.isUndefined(
+        scene.query(HtmlLocator.role('button', { name: 'اولویت متوسط' })),
+      )
+
+      scene
+        .click(HtmlLocator.role('button', { name: 'موعد، اولویت و پروژه' }))
+        .expect(HtmlLocator.role('button', { name: 'اولویت متوسط' }))
+      scene
+        .click(HtmlLocator.role('button', { name: 'فرم کامل' }))
+        .expect(HtmlLocator.role('heading', { name: 'کار تازه' }))
+    }),
 )
 
 it.effect('quick-adds a task dated the day on screen', () =>
