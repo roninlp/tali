@@ -33,7 +33,7 @@ export const EmptyState = <M>(
     ? h.p.class(EMPTY_STATE_CLASS).children(content)
     : h.div
         .class(
-          'grid justify-items-center gap-3 rounded-3xl border border-dashed border-base-300 bg-base-100/60 px-6 py-10 text-center',
+          'panel grid justify-items-center gap-4 px-5 py-10 text-center sm:py-14',
         )
         .children(
           content.icon === undefined
@@ -41,14 +41,14 @@ export const EmptyState = <M>(
             : h.span
                 .attr('aria-hidden', 'true')
                 .class(
-                  'grid size-11 place-items-center rounded-2xl bg-primary/10 text-primary',
+                  'grid size-14 place-items-center rounded-2xl bg-primary/10 text-primary ring-6 ring-primary/5',
                 )
                 .children(content.icon),
           h.div
             .class('grid gap-1')
             .children(
               h.p
-                .class('m-0 text-[0.92rem] font-semibold text-base-content')
+                .class('m-0 text-lg font-bold text-base-content')
                 .children(content.title),
               content.description === undefined
                 ? undefined

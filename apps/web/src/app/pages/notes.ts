@@ -761,7 +761,7 @@ const noteRow = <M>(
   h.li
     .key(note.id)
     .class(
-      'grid min-w-0 gap-2 rounded-2xl border border-base-300/80 bg-base-100 p-3 shadow-xs transition-colors hover:bg-base-200/30',
+      'panel grid min-w-0 content-between gap-3 p-4 transition-colors hover:border-primary/50',
     )
     .children(
       h.div.class('flex flex-wrap items-baseline gap-2').children(
@@ -857,7 +857,7 @@ const noteSection = <M>(
         ? h.p
             .class('m-0 text-sm leading-7 text-base-content/60')
             .children(config.emptyCopy)
-        : h.ul.class('m-0 grid list-none gap-2 p-0').children(
+        : h.ul.class('m-0 grid list-none gap-3 p-0 md:grid-cols-2').children(
             Array.map(config.notes, note =>
               noteRow(h, note, config.tags, config.pending.has(note.id), {
                 onTogglePinned: isPinned =>
@@ -898,7 +898,7 @@ const searchResults = <M>(
             .children(config.notice),
       h.ul
         .attr('aria-busy', config.waiting ? 'true' : 'false')
-        .class('m-0 list-none divide-y divide-base-300 p-0')
+        .class('m-0 grid list-none gap-3 p-0')
         .children(
           config.hits.length === 0
             ? h.li.children(EmptyState(h, 'چیزی پیدا نشد.'))
@@ -1185,11 +1185,10 @@ export const NotesPageNoDeps = NotesIndexDef.make({
     const query = model.query.trim()
     const canSearch = searchGate(query) !== undefined
 
-    return h.div.class('page-wrap grid gap-5').children(
+    return h.div.class('page-wrap grid max-w-6xl gap-5').children(
       PageHeader(h, {
         title: 'یادداشت‌ها',
-        subtitle:
-          'جست‌وجو، پین، آرشیو و برچسب — همه روی همین دستگاه اول ذخیره می‌شوند.',
+        subtitle: 'نوشته‌های خانه با ذخیرهٔ خودکار',
         actions: h.div.class('flex flex-wrap items-center gap-2').children(
           DialogTrigger(h, {
             props: { open: model.isCreateOpen, popupId: 'notes-create' },
@@ -1238,22 +1237,23 @@ export const NotesPageNoDeps = NotesIndexDef.make({
             InlineAlert(h, Option.getOrUndefined(model.maybeError)),
             h.section
               .attr('aria-label', 'جست‌وجو')
-              .class('panel grid gap-2 p-4 sm:p-5')
+              .class('flex items-center gap-2')
               .children(
+                searchIcon(h, 'size-5 shrink-0 text-primary'),
                 textField(h, {
                   key: 'note-search',
                   id: 'note-search',
                   label: 'جست‌وجو در یادداشت‌ها',
                   type: 'search',
                   value: model.query,
-                  placeholder: 'مثلاً: دارو',
+                  placeholder: 'جست‌وجو در یادداشت‌ها…',
+                  class: 'min-w-0 flex-1 [&>label]:sr-only',
                   autoComplete: 'off',
                   onUpdate: value => NotesMessage.UpdatedSearchQuery({ value }),
                 }),
                 model.query.trim() === ''
                   ? undefined
                   : h.div.class('flex flex-wrap items-center gap-2').children(
-                      searchIcon(h, 'size-4 shrink-0 text-base-content/70'),
                       actionButton(h, {
                         onClick: NotesMessage.ClickedClearSearch(),
                         variant: 'ghost',
@@ -1387,9 +1387,7 @@ export const NotesPageNoDeps = NotesIndexDef.make({
                                     )
                                     .children('آرشیو خالی است.')
                                 : h.ul
-                                    .class(
-                                      'm-0 list-none divide-y divide-base-300 p-0',
-                                    )
+                                    .class('m-0 grid list-none gap-3 p-0')
                                     .children(
                                       Array.map(sections.archived, note =>
                                         noteRow(
@@ -2503,7 +2501,7 @@ export const NotePageNoDeps = NotePageDef.make({
     const maybeSyncError = Option.getOrUndefined(model.maybeSyncError)
     const share = shareActionOf(model.visibility)
 
-    return h.div.class('page-wrap grid gap-4').children(
+    return h.div.class('page-wrap grid max-w-4xl gap-4').children(
       h.header
         .class('flex flex-wrap items-center justify-between gap-3')
         .children(
@@ -2604,7 +2602,7 @@ export const NotePageNoDeps = NotePageDef.make({
                     ),
                   ),
             InlineAlert(h, Option.getOrUndefined(model.maybeActionError)),
-            h.section.class('panel grid gap-4 p-4 sm:p-5').children(
+            h.section.class('note-paper panel grid gap-4 p-4 sm:p-8').children(
               textField(h, {
                 key: 'note-title',
                 id: 'note-title',
@@ -2612,7 +2610,7 @@ export const NotePageNoDeps = NotePageDef.make({
                 value: model.title,
                 placeholder: 'بی‌عنوان',
                 disabled: model.isTrashed,
-                class: 'text-base font-bold',
+                class: '[&>label]:sr-only',
                 onUpdate: title => NotePageMessage.UpdatedNoteTitle({ title }),
               }),
               tags.length === 0
@@ -2636,7 +2634,7 @@ export const NotePageNoDeps = NotePageDef.make({
                 rows: 14,
                 placeholder: 'از همین‌جا شروع کنید…',
                 disabled: model.isTrashed,
-                class: 'min-h-[45dvh] p-4 text-base leading-8',
+                class: 'min-w-0',
                 onUpdate: text => NotePageMessage.UpdatedNoteText({ text }),
               }),
               h.div.class('flex flex-wrap items-center gap-2').children(
@@ -2886,7 +2884,7 @@ export const NotesTrashPageNoDeps = NotesTrashDef.make({
   head: () => [Head.title('سطل زباله | تالی')],
 
   view: (h, model) =>
-    h.div.class('page-wrap grid gap-4').children(
+    h.div.class('page-wrap grid max-w-4xl gap-4').children(
       PageHeader(h, {
         title: 'سطل زباله',
         subtitle:
@@ -2922,71 +2920,68 @@ export const NotesTrashPageNoDeps = NotesTrashDef.make({
                 icon: trashIcon(h, 'size-6'),
               })
             : h.section.class('grid gap-2').children(
-                h.ul
-                  .class('m-0 list-none divide-y divide-base-300 p-0')
-                  .children(
-                    Array.map(rows, note => {
-                      const isRestoring = Option.contains(
-                        model.maybeRestoringId,
-                        note.id,
-                      )
+                h.ul.class('m-0 grid list-none gap-3 p-0').children(
+                  Array.map(rows, note => {
+                    const isRestoring = Option.contains(
+                      model.maybeRestoringId,
+                      note.id,
+                    )
 
-                      const isRetrying = Option.contains(
-                        model.maybeRetryingId,
-                        note.id,
-                      )
+                    const isRetrying = Option.contains(
+                      model.maybeRetryingId,
+                      note.id,
+                    )
 
-                      return h.li
-                        .key(note.id)
-                        .class(
-                          'grid min-w-0 gap-1.5 rounded-2xl border border-base-300/80 bg-base-100 p-3 shadow-xs',
-                        )
-                        .children(
-                          h.strong
-                            .class(
-                              'text-[0.95rem] leading-7 font-semibold break-words',
-                            )
-                            .children(note.title),
-                          note.excerpt === ''
-                            ? undefined
-                            : h.span
-                                .class(
-                                  'text-sm leading-7 break-words text-base-content/70',
-                                )
-                                .children(note.excerpt),
-                          h.div
-                            .class('flex flex-wrap items-center gap-2')
-                            .children(
-                              actionButton(h, {
-                                onClick: NotesTrashMessage.RequestedRestoreNote(
-                                  { noteId: note.id },
-                                ),
-                                size: 'sm',
-                                loading: isRestoring,
-                                disabled: Option.isSome(model.maybeRestoringId),
-                              }).children(
-                                isRestoring ? 'در حال بازگردانی…' : 'بازگردانی',
-                              ),
-                              Option.isSome(note.syncErrorCode)
-                                ? actionButton(h, {
-                                    onClick:
-                                      NotesTrashMessage.RequestedRetryNote({
-                                        noteId: note.id,
-                                      }),
-                                    variant: 'secondary',
-                                    size: 'sm',
-                                    loading: isRetrying,
-                                    disabled: Option.isSome(
-                                      model.maybeRetryingId,
-                                    ),
-                                  }).children(
-                                    isRetrying ? 'در حال تلاش…' : 'تلاش دوباره',
-                                  )
-                                : undefined,
+                    return h.li
+                      .key(note.id)
+                      .class('panel grid min-w-0 gap-2 p-4')
+                      .children(
+                        h.strong
+                          .class(
+                            'text-[0.95rem] leading-7 font-semibold break-words',
+                          )
+                          .children(note.title),
+                        note.excerpt === ''
+                          ? undefined
+                          : h.span
+                              .class(
+                                'text-sm leading-7 break-words text-base-content/70',
+                              )
+                              .children(note.excerpt),
+                        h.div
+                          .class('flex flex-wrap items-center gap-2')
+                          .children(
+                            actionButton(h, {
+                              onClick: NotesTrashMessage.RequestedRestoreNote({
+                                noteId: note.id,
+                              }),
+                              size: 'sm',
+                              loading: isRestoring,
+                              disabled: Option.isSome(model.maybeRestoringId),
+                            }).children(
+                              isRestoring ? 'در حال بازگردانی…' : 'بازگردانی',
                             ),
-                        )
-                    }),
-                  ),
+                            Option.isSome(note.syncErrorCode)
+                              ? actionButton(h, {
+                                  onClick: NotesTrashMessage.RequestedRetryNote(
+                                    {
+                                      noteId: note.id,
+                                    },
+                                  ),
+                                  variant: 'secondary',
+                                  size: 'sm',
+                                  loading: isRetrying,
+                                  disabled: Option.isSome(
+                                    model.maybeRetryingId,
+                                  ),
+                                }).children(
+                                  isRetrying ? 'در حال تلاش…' : 'تلاش دوباره',
+                                )
+                              : undefined,
+                          ),
+                      )
+                  }),
+                ),
               )
         },
       }),

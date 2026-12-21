@@ -57,6 +57,7 @@ import { EmptyState, InlineAlert } from '../ui/feedback'
 import { textField } from '../ui/field'
 import { folderIcon, lockIcon, plusIcon } from '../ui/icons'
 import { PageHeader } from '../ui/page'
+import { focusEntry, quickEntry } from '../ui/quick-entry'
 
 /**
  * The `/lists` index and `/lists/:listId` detail, ported to Effect UI.
@@ -89,7 +90,7 @@ export type ListEvents = typeof ListEvents.Type
 // ── Index messages and commands ───────────────────────────────────────────
 
 export const ListsMessage = UiSchema.TaggedEnum({
-  RequestedOpenCreate: {},
+  RequestedOpenCreate: { title: Schema.optionalKey(Schema.String) },
   RequestedCloseCreate: {},
   UpdatedIndexTitle: { value: Schema.String },
   SelectedIndexColor: { color: Schema.String },
@@ -914,7 +915,7 @@ const createListDialog = (h: Html.H<ListsMessage>, model: ListsModel) =>
     key: 'lists-create-dialog',
     props: { open: model.isCreateOpen, id: 'lists-create' },
     onEmit: {
-      RequestedOpen: () => ListsMessage.RequestedOpenCreate(),
+      RequestedOpen: () => ListsMessage.RequestedOpenCreate({}),
       RequestedClose: () => ListsMessage.RequestedCloseCreate(),
       Settled: () => undefined,
     },
@@ -1036,7 +1037,7 @@ const listsIndexView = (
 
   const maybePendingDelete = Option.getOrUndefined(model.maybePendingDelete)
 
-  return h.div.class('page-wrap grid gap-4').children(
+  return h.div.class('page-wrap grid max-w-6xl gap-4').children(
     PageHeader(h, {
       title: 'فهرست‌ها',
       subtitle:
@@ -1045,7 +1046,7 @@ const listsIndexView = (
           : `${localizeDigits(summaries.length)} فهرست در خانه`,
       actions: DialogTrigger(h, {
         props: { open: model.isCreateOpen, popupId: 'lists-create' },
-        onPress: ListsMessage.RequestedOpenCreate(),
+        onPress: ListsMessage.RequestedOpenCreate({}),
       })
         .class('btn btn-primary gap-1.5')
         .children(plusIcon(h, 'size-4'), 'فهرست تازه'),
@@ -1068,39 +1069,48 @@ const listsIndexView = (
           )
       : undefined,
     h.section.class('grid gap-3').children(
-      h.div
-        .class('flex flex-wrap items-baseline justify-between gap-2')
-        .children(
-          h.h2.class('m-0 text-lg font-bold').children('همه‌ی فهرست‌ها'),
-          h.span
-            .class('text-[0.8rem] text-base-content/70')
-            .children(`${localizeDigits(summaries.length)} فهرست`),
-        ),
+      summaries.length === 0
+        ? undefined
+        : h.div
+            .class('flex flex-wrap items-baseline justify-between gap-2')
+            .children(
+              h.h2.class('m-0 text-lg font-bold').children('همه‌ی فهرست‌ها'),
+              h.span
+                .class('text-[0.8rem] text-base-content/70')
+                .children(`${localizeDigits(summaries.length)} فهرست`),
+            ),
       summaries.length === 0
         ? EmptyState(h, {
             title: 'هنوز فهرستی ندارید',
-            description: 'برای خرید، کارهای خانه یا پروژه‌ها یک فهرست بسازید.',
+            description:
+              'از یک عنوان پیشنهادی شروع کنید یا فهرست خودتان را بسازید.',
             icon: folderIcon(h, 'size-6'),
-            action: actionButton(h, {
-              variant: 'outline',
-              size: 'sm',
-              onClick: ListsMessage.RequestedOpenCreate(),
-            }).children('ساختن نخستین فهرست'),
-          })
-        : h.div.class('grid min-w-0 gap-3 sm:grid-cols-2').children(
-            summaries.map(entry =>
-              listCard(
-                h,
-                entry,
-                Array.map(
-                  listItemsFor(snapshot.mirror.listItems, entry.list.id),
-                  item => item.id,
-                ),
-                isPending(entry),
-                hasSyncError(entry),
+            action: h.div.class('flex flex-wrap justify-center gap-2').children(
+              ['خرید هفتگی', 'کارهای خانه', 'وسایل سفر'].map(title =>
+                actionButton(h, {
+                  variant: 'outline',
+                  size: 'sm',
+                  onClick: ListsMessage.RequestedOpenCreate({ title }),
+                }).children(plusIcon(h, 'size-4'), title),
               ),
             ),
-          ),
+          })
+        : h.div
+            .class('grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-3')
+            .children(
+              summaries.map(entry =>
+                listCard(
+                  h,
+                  entry,
+                  Array.map(
+                    listItemsFor(snapshot.mirror.listItems, entry.list.id),
+                    item => item.id,
+                  ),
+                  isPending(entry),
+                  hasSyncError(entry),
+                ),
+              ),
+            ),
     ),
     createListDialog(h, model),
     ConfirmDialog(h, {
@@ -1365,7 +1375,6 @@ const itemRow = (
   h: Html.H<ListDetailMessage>,
   model: ListDetailModel,
   item: ListItemRow,
-  isPending: boolean,
   maybeUserId: Option.Option<string>,
   sortable: SortableListParts | undefined,
 ) => {
@@ -1376,7 +1385,7 @@ const itemRow = (
 
   return row
     .class(
-      'flex min-w-0 items-start gap-2.5 px-4 py-3 transition-colors hover:bg-base-content/[0.03]',
+      'flex min-w-0 items-center gap-3 px-3 py-2 transition-colors hover:bg-base-content/[0.03]',
     )
     .children(
       sortable === undefined
@@ -1412,43 +1421,37 @@ const itemRow = (
             )
             .children(checkbox.indicator(h.span).children('✓')),
       }),
-      h.div
-        .class('grid min-w-0 flex-1 gap-0.5')
-        .children(
-          h.span
-            .class(
-              item.done
-                ? 'min-w-0 break-words leading-7 text-base-content/70 line-through'
-                : 'min-w-0 break-words leading-7',
-            )
-            .children(item.name),
-          h.div
-            .class(
-              'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[0.72rem] text-base-content/70',
-            )
-            .children(
-              isPending
-                ? h.span.class('text-warning').children('در انتظار ارسال')
-                : undefined,
-              item.done ? h.span.children('انجام‌شده') : undefined,
-              item.hasSyncError
-                ? h.span.class('text-error').children('خطا در همگام‌سازی')
-                : undefined,
-              writtenByOther(item.lastWriterId, maybeUserId, item.version)
-                ? h.span.children(UPDATED_BY_OTHER_LABEL)
-                : undefined,
-            ),
-        ),
+      h.div.class('grid min-w-0 flex-1 gap-0.5').children(
+        h.button
+          .attr('type', 'button')
+          .attr('aria-label', `ویرایش ${item.name}`)
+          .on(
+            'click',
+            ListDetailMessage.RequestedEditItem({
+              itemId: item.id,
+              name: item.name,
+            }),
+          )
+          .class(
+            item.done
+              ? 'min-h-10 min-w-0 cursor-pointer text-start break-words leading-7 hover:text-primary text-base-content/70 line-through'
+              : 'min-h-10 min-w-0 cursor-pointer text-start break-words leading-7 hover:text-primary',
+          )
+          .children(item.name),
+        h.div
+          .class(
+            'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[0.72rem] text-base-content/70',
+          )
+          .children(
+            item.hasSyncError
+              ? h.span.class('text-error').children('خطا در همگام‌سازی')
+              : undefined,
+            writtenByOther(item.lastWriterId, maybeUserId, item.version)
+              ? h.span.children(UPDATED_BY_OTHER_LABEL)
+              : undefined,
+          ),
+      ),
       itemMenu(h, model, item),
-      actionButton(h, {
-        onClick: ListDetailMessage.ClickedDeleteItem({
-          itemId: item.id,
-          name: item.name,
-        }),
-        size: 'sm',
-        variant: 'error',
-        ariaLabel: `حذف ${item.name}`,
-      }).children('حذف'),
     )
 }
 
@@ -1557,7 +1560,8 @@ const detailBody = (
           .children('ویرایش فهرست'),
         actionButton(h, {
           size: 'sm',
-          variant: 'error',
+          variant: 'ghost',
+          class: 'text-error',
           disabled: model.isDeletingList,
           onClick: ListDetailMessage.ClickedDeleteList({
             listId: list.id,
@@ -1567,10 +1571,12 @@ const detailBody = (
         }).children('حذف فهرست'),
       ),
     }),
-    progressBar(h, itemsView.total, itemsView.doneCount),
+    itemsView.total > 0
+      ? progressBar(h, itemsView.total, itemsView.doneCount)
+      : undefined,
     h.div
       .class(
-        'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[0.72rem] text-base-content/70',
+        'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[0.72rem] text-base-content/70 empty:hidden',
       )
       .attr('aria-live', 'polite')
       .children(
@@ -1586,11 +1592,13 @@ const detailBody = (
       ),
     InlineAlert(h, Option.getOrUndefined(model.maybeDetailError)),
     h.section
-      .class('panel grid grid-cols-1 gap-2 p-4 sm:p-5')
+      .class(
+        'composer panel sticky top-16 z-10 grid grid-cols-1 gap-2 p-3 sm:top-20',
+      )
       .attr('aria-labelledby', 'lists-entry-title')
       .children(
         h.h2
-          .class('m-0 text-lg font-bold')
+          .class('sr-only')
           .attr('id', 'lists-entry-title')
           .children('افزودن مورد'),
         Form(h, {
@@ -1601,34 +1609,24 @@ const detailBody = (
               }),
           },
           view: form =>
-            form.root(h.form.class('flex min-w-0 items-center gap-2')).children(
-              textField(h, {
-                key: 'lists-item-draft',
+            form.root(h.form).children(
+              quickEntry(h, {
                 id: 'lists-item-draft',
                 label: 'نام مورد تازه',
+                placeholder: 'افزودن مورد به فهرست…',
                 value: model.itemDraft,
-                placeholder: 'مورد تازه… (Enter برای مورد بعد)',
-                autoComplete: 'off',
-                disabled: model.isAddingItem,
-                class: 'min-w-0 flex-1',
+                busy: model.isAddingItem,
+                submitLabel: 'افزودن',
                 onUpdate: value =>
                   ListDetailMessage.UpdatedItemDraft({ value }),
               }),
-              actionButton(h, {
-                type: 'submit',
-                loading: model.isAddingItem,
-                disabled: model.itemDraft.trim() === '',
-              }).children('افزودن'),
             ),
         }),
-        h.p
-          .class('soft-note m-0')
-          .children(
-            'تایپ کنید و Enter بزنید؛ نشانگر در همین کادر می‌ماند تا مورد بعدی را بنویسید.',
-          ),
       ),
     itemsView.visible.length === 0
-      ? EmptyState(h, 'هنوز موردی ندارد. اولین مورد را از کادر بالا اضافه کنید.')
+      ? itemsView.total === 0
+        ? undefined
+        : EmptyState(h, 'همه‌ی موارد انجام شده‌اند.')
       : h.div.class('grid gap-2').children(
           list.sort === 'manual'
             ? SortableList(h, {
@@ -1667,7 +1665,7 @@ const detailBody = (
                             h,
                             model,
                             item,
-                            pendingItemSet.has(item.id),
+
                             maybeUserId,
                             sortable,
                           ),
@@ -1695,17 +1693,17 @@ const detailBody = (
                       h,
                       model,
                       item,
-                      pendingItemSet.has(item.id),
+
                       maybeUserId,
                       undefined,
                     ),
                   ),
                 ),
-          list.sort === 'manual'
+          list.sort === 'manual' && itemsView.visible.length > 1
             ? h.p
-                .class('soft-note m-0')
+                .class('m-0 text-center text-xs leading-6 text-base-content/65')
                 .children(
-                  'برای جابه‌جایی، دسته‌ی هر مورد را بکشید یا با کلیدهای بالا و پایین جابه‌جا کنید.',
+                  'برای تغییر ترتیب، دستهٔ کنار هر مورد را بکشید یا از کلیدهای بالا و پایین استفاده کنید.',
                 )
             : undefined,
         ),
@@ -1744,7 +1742,7 @@ const listDetailView = (
 ) => {
   const maybeList = findListRow(snapshot.mirror.lists, listId)
 
-  return h.div.class('page-wrap grid gap-4').children(
+  return h.div.class('page-wrap grid max-w-4xl gap-4').children(
     h.div.class('flex flex-wrap gap-1.5').children(backLink(h)),
     Option.match(maybeList, {
       onNone: () =>
@@ -1832,10 +1830,10 @@ export const ListsPageNoDeps = ListsPageDef.make({
   }),
 
   update: {
-    RequestedOpenCreate: $ =>
+    RequestedOpenCreate: ($, { title }) =>
       $.evolve({
         isCreateOpen: true,
-        indexTitle: '',
+        indexTitle: title ?? '',
         indexColor: COLOR_CHOICES[0] ?? '',
         indexIcon: ICON_CHOICES[0] ?? '',
         indexVisibility: 'shared',
@@ -2098,13 +2096,18 @@ export const ListPageNoDeps = ListPageDef.make({
       }).run(CreateItem.make({ listId: $.props.listId, name, order }))
     },
 
-    CompletedCreateItem: ($, { name }) =>
-      $.evolve({
+    CompletedCreateItem: ($, { name }) => {
+      const unchanged = $.model.itemDraft.trim() === name
+
+      const saved = $.evolve({
         isAddingItem: false,
-        itemDraft: $.model.itemDraft.trim() === name ? '' : $.model.itemDraft,
+        itemDraft: unchanged ? '' : $.model.itemDraft,
         maybeDetailError: Option.none(),
         announcement: `مورد تازه: ${name}`,
-      }),
+      })
+
+      return unchanged ? saved.run(focusEntry('lists-item-draft')) : saved
+    },
 
     FailedCreateItem: ($, { message }) =>
       $.evolve({

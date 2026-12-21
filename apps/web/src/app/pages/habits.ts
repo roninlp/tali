@@ -163,7 +163,7 @@ type HabitsModel = typeof HabitsModel.Type
 
 export const HabitsMessage = UiSchema.TaggedEnum({
   TickedClock: { now: Schema.Int },
-  RequestedOpenCreate: {},
+  RequestedOpenCreate: { title: Schema.optionalKey(Schema.String) },
   RequestedOpenEdit: { habitId: Schema.String },
   RequestedCloseForm: {},
   UpdatedHabitTitle: { value: Schema.String },
@@ -1263,9 +1263,7 @@ const habitCard = (
 
   return h.li
     .key(habit.id)
-    .class(
-      'grid min-w-0 content-start gap-3 rounded-3xl border border-base-300/80 bg-base-100 p-4 shadow-soft',
-    )
+    .class('panel grid min-w-0 content-start gap-3 p-4 sm:p-5')
     .children(
       h.div.class('flex items-start gap-3').children(
         h.span
@@ -1434,9 +1432,24 @@ const sourceText = (snapshot: SyncSnapshot, digits: Digits): string => {
     return 'آفلاین — نمایش از حافظهٔ محلی'
   }
 
-  return snapshot.pending > 0
-    ? `${localizeDigits(snapshot.pending, digits)} تغییر در انتظار همگام‌سازی`
-    : 'همه‌چیز روی این دستگاه ذخیره شده است'
+  return `${localizeDigits(snapshot.pending, digits)} تغییر در انتظار همگام‌سازی`
+}
+
+const habitSummary = (snapshot: SyncSnapshot, model: HabitsModel) => {
+  const { habits, habitEntries } = snapshot.mirror
+
+  if (habits.length === 0) {
+    return 'تکرارهای روزانه و هفتگی'
+  }
+
+  const today = currentToday(model)
+
+  const completed = Array.filter(
+    habits,
+    habit => habitEntryOn(habitEntries, habit.id, today)?.status === 'done',
+  ).length
+
+  return `${localizeDigits(habits.length, model.digits)} عادت · ${localizeDigits(completed, model.digits)} انجام‌شده در امروز`
 }
 
 const windowPicker = (h: Html.H<HabitsMessage>, model: HabitsModel) => {
@@ -1474,51 +1487,56 @@ const habitsPageView = (
   model: HabitsModel,
   snapshot: SyncSnapshot,
 ) =>
-  h.div.class('page-wrap grid gap-5').children(
+  h.div.class('page-wrap grid max-w-6xl gap-5').children(
     PageHeader(h, {
       title: 'عادت‌ها',
-      subtitle:
-        snapshot.mirror.habits.length === 0
-          ? 'عادت‌های روزانه و هفتگی اینجا دنبال می‌شوند.'
-          : `${localizeDigits(snapshot.mirror.habits.length, model.digits)} عادت در خانه`,
+      subtitle: habitSummary(snapshot, model),
       actions: actionButton(h, {
-        onClick: HabitsMessage.RequestedOpenCreate(),
+        onClick: HabitsMessage.RequestedOpenCreate({}),
       }).children(plusIcon(h, 'size-4'), 'عادت تازه'),
     }),
-    h.p
-      .attr('role', 'status')
-      .class('m-0 text-[0.72rem] leading-6 text-warning')
-      .children(sourceText(snapshot, model.digits)),
+    snapshot.isOnline && snapshot.pending === 0
+      ? undefined
+      : h.p
+          .attr('role', 'status')
+          .class('m-0 text-[0.72rem] leading-6 text-warning')
+          .children(sourceText(snapshot, model.digits)),
     InlineAlert(h, Option.getOrUndefined(model.maybePageError)),
     h.section.class('grid gap-4').children(
-      h.div
-        .class('flex flex-wrap items-center justify-between gap-2')
-        .children(
-          h.div
-            .class('grid gap-1')
+      snapshot.mirror.habits.length === 0
+        ? undefined
+        : h.div
+            .class('flex flex-wrap items-center justify-between gap-2')
             .children(
-              h.h2
-                .class('m-0 text-[0.95rem] font-semibold')
-                .children('فهرست عادت‌ها'),
-              h.p
-                .class('m-0 text-[0.8rem] leading-6 text-base-content/70')
+              h.div
+                .class('grid gap-1')
                 .children(
-                  'با هر ضربه وضعیت امروز می‌چرخد: انجام شد → نیمه → از دست رفت.',
+                  h.h2
+                    .class('m-0 text-[0.95rem] font-semibold')
+                    .children('فهرست عادت‌ها'),
+                  h.p
+                    .class('m-0 text-[0.8rem] leading-6 text-base-content/70')
+                    .children(
+                      'برای تغییر وضعیت امروز، دایرهٔ کنار عادت را بزنید.',
+                    ),
                 ),
+              windowPicker(h, model),
             ),
-          windowPicker(h, model),
-        ),
       snapshot.mirror.habits.length === 0
         ? EmptyState(h, {
             title: 'هنوز عادتی ندارید',
             description:
-              'برای ورزش، مطالعه یا کارهای کوچک روزانه یک عادت بسازید.',
+              'یک عادت را انتخاب کنید و برنامه‌اش را به دلخواه تغییر دهید.',
             icon: habitsIcon(h, 'size-6'),
-            action: actionButton(h, {
-              variant: 'outline',
-              size: 'sm',
-              onClick: HabitsMessage.RequestedOpenCreate(),
-            }).children('ساختن نخستین عادت'),
+            action: h.div.class('flex flex-wrap justify-center gap-2').children(
+              ['پیاده‌روی', 'مطالعه', 'نوشیدن آب'].map(title =>
+                actionButton(h, {
+                  variant: 'outline',
+                  size: 'sm',
+                  onClick: HabitsMessage.RequestedOpenCreate({ title }),
+                }).children(plusIcon(h, 'size-4'), title),
+              ),
+            ),
           })
         : h.ul
             .attr('aria-label', 'عادت‌ها')
@@ -1583,9 +1601,10 @@ export const HabitsPageNoDeps = HabitsPageDef.make({
   update: {
     TickedClock: ($, { now }) => $.evolve({ now }),
 
-    RequestedOpenCreate: $ =>
+    RequestedOpenCreate: ($, { title }) =>
       $.evolve({
         ...emptyForm(),
+        title: title ?? '',
         isFormOpen: true,
         isSaving: false,
       }),

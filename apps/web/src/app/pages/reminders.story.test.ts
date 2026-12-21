@@ -212,3 +212,17 @@ it.effect('refuses a second answer while one is in flight', () =>
     assert.strictEqual(story.pending.length, 0)
   }),
 )
+
+it.effect('retries the inbox without changing the selected view', () =>
+  Effect.gen(function* () {
+    const story = yield* Story.make(RemindersPageNoDeps, {})
+    story
+      .loaded('inbox', [])
+      .send(RemindersMessage.ToggledView({ value: ['history'] }))
+      .loaded('inbox', [])
+      .send(RemindersMessage.ClickedRetryInbox())
+      .expectExact(RefreshReminderInbox.make())
+      .resolve(RefreshReminderInbox, Component.noop)
+    assert.strictEqual(story.model.isHistory, true)
+  }),
+)

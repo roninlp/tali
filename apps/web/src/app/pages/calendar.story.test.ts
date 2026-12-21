@@ -1,7 +1,7 @@
 import { Effect, Option } from 'effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { RadioGroup, RadioGroupEvents } from 'effect/ui/kit'
-import { Story } from 'effect/ui/testing'
+import { Locator, Story } from 'effect/ui/testing'
 
 import { assert, it } from '@effect/vitest'
 import { jalaliMonthOf } from '@tali/domain'
@@ -161,6 +161,8 @@ it.effect('switches to the month read and paints its grid', () =>
         }),
       )
       .toExist()
+      .expect(Locator.attr('data-calendar-month-dot', 'true'))
+      .toBeAbsent()
   }),
 )
 
@@ -328,6 +330,9 @@ it.effect('saves an occasion and deletes one through the confirm dialog', () =>
       .loaded('mirror', readySnapshot(emptyMirrorSnapshot()))
       .loaded('week', weekPayload(seededAnchor()))
 
+    assert.strictEqual(story.model.occasionFormOpen, false)
+    story.send(CalendarMessage.ToggledOccasionForm())
+    assert.strictEqual(story.model.occasionFormOpen, true)
     story
       .send(CalendarMessage.UpdatedOccasionTitle({ value: 'سالگرد' }))
       .send(
@@ -359,6 +364,7 @@ it.effect('saves an occasion and deletes one through the confirm dialog', () =>
       }),
     )
 
+    assert.strictEqual(story.model.occasionFormOpen, false)
     assert.strictEqual(
       story.model.occasionAnnouncement,
       'مناسبت «سالگرد» افزوده شد',

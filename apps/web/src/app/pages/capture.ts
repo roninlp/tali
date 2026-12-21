@@ -1251,7 +1251,7 @@ const composerField = (
         field
           .control(h.textarea)
           .class(
-            'field-input min-h-28 w-full resize-y rounded-xl p-3 text-[0.9rem] leading-7',
+            'field-input min-h-44 w-full resize-y rounded-xl p-4 text-base leading-8 sm:min-h-60',
           )
           .value(model.text)
           .attr('rows', '5')
@@ -1282,7 +1282,7 @@ const composerView = (
   const isBusy = model.phase === 'dissecting' || model.phase === 'committing'
 
   return h.form
-    .class('panel grid gap-3 p-4')
+    .class('panel grid gap-4 p-4 sm:p-6')
     .on('submit', CaptureMessage.SubmittedDissect())
     .children(
       composerField(h, model, isBusy),
@@ -1292,10 +1292,13 @@ const composerView = (
           .children(
             `${countText(model.text.length, digits)} از ${countText(4000, digits)} کاراکتر`,
           ),
-        h.div.class('flex flex-wrap gap-2').children(
+        h.div.class('flex flex-wrap items-center gap-2').children(
+          h.kbd
+            .attr('dir', 'ltr')
+            .class('hidden text-xs text-base-content/65 pointer-fine:sm:inline')
+            .children('Ctrl / ⌘ + Enter'),
           actionButton(h, {
             type: 'submit',
-            size: 'sm',
             loading: model.phase === 'dissecting',
             disabled: isBusy || model.text.trim() === '',
           }).children(model.phase === 'dissecting' ? 'در حال تجزیه…' : 'تجزیه'),
@@ -1645,22 +1648,34 @@ const captureView = (
   today: string,
 ) =>
   h.section
-    .class('page-wrap grid w-full max-w-3xl min-w-0 grid-cols-1 gap-4')
+    .class('page-wrap grid w-full max-w-6xl min-w-0 grid-cols-1 gap-5')
     .children(
       PageHeader(h, {
         title: 'کپچر',
         subtitle:
-          'هر چه در ذهن داری بنویس؛ پیشنهادها را ببین، ویرایش کن و یک‌جا بساز.',
+          'متنت را بنویس و قبل از ثبت، کارها و رویدادهای پیشنهادی را مرور کن.',
       }),
-      composerView(h, model, digits, isOnline),
-      model.phase === 'dissecting'
-        ? infoNotice(h, 'در حال خواندن متن و ساختن پیشنهادها…')
-        : undefined,
-      model.phase === 'review' || model.phase === 'committing'
-        ? reviewView(h, model, digits, timeZone)
-        : undefined,
-      model.phase === 'result' ? resultView(h, model, digits) : undefined,
-      historyView(h, model, history),
+      h.div
+        .class(
+          'grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]',
+        )
+        .children(
+          h.div
+            .class('grid min-w-0 gap-4')
+            .children(
+              composerView(h, model, digits, isOnline),
+              model.phase === 'dissecting'
+                ? infoNotice(h, 'در حال خواندن متن و ساختن پیشنهادها…')
+                : undefined,
+              model.phase === 'review' || model.phase === 'committing'
+                ? reviewView(h, model, digits, timeZone)
+                : undefined,
+              model.phase === 'result'
+                ? resultView(h, model, digits)
+                : undefined,
+            ),
+          historyView(h, model, history),
+        ),
       pickerDialog(h, model, today),
       deleteConfirm(h, model),
     )

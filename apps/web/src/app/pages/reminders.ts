@@ -1,4 +1,4 @@
-import { Array, Effect, Option, Schema, Stream } from 'effect'
+import { Array, Cause, Effect, Option, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import {
   Command,
@@ -10,6 +10,8 @@ import {
 } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { RadioGroup, Select, Switch } from 'effect/ui/kit'
+
+import { localizeDigits } from '@tali/domain'
 
 import {
   ReminderActionMessage,
@@ -109,6 +111,7 @@ export const RemindersMessage = UiSchema.TaggedEnum({
   },
   FailedSetVisibility: { reminderId: Schema.String, message: Schema.String },
   ReceivedReminderAction: {},
+  ClickedRetryInbox: {},
   ClickedRespond: {
     dispatchId: Schema.String,
     response: DispatchResponse,
@@ -264,7 +267,7 @@ export const remindersServiceWorkerSubscription = Subscription.make(
 
 const SNOOZE_ITEMS = SNOOZE_CHOICES.map(minutes => ({
   value: String(minutes),
-  label: `${minutes} دقیقه`,
+  label: `${localizeDigits(minutes)} دقیقه`,
 }))
 
 const VIEW_ITEMS = [
@@ -453,9 +456,7 @@ const row = <M>(
 ) =>
   h.li
     .key(item.dispatch.id)
-    .class(
-      'grid gap-3 rounded-3xl border border-base-300/80 bg-base-100 p-3.5 shadow-soft',
-    )
+    .class('panel grid gap-3 p-4 sm:p-5')
     .children(
       h.div
         .class('flex items-start gap-3')
@@ -487,36 +488,33 @@ const row = <M>(
             ),
         ),
       visibilityControl(h, visibility, isBusy, handlers.onToggleVisibility),
-      h.p
-        .class('m-0 text-sm leading-7 text-base-content/70')
-        .children(
-          isHistory
-            ? `${responseCopy(item.dispatch.response)} · ${formatRespondedAt(
-                item.dispatch.respondedAt,
-              )}`
-            : 'این یادآوری را ندیدید. پاسخ شما همان پاسخ اعلان است.',
-        ),
       isHistory
-        ? undefined
-        : h.div.class('flex flex-wrap gap-2').children(
-            actionButton(h, {
-              onClick: handlers.onRespond('done'),
-              size: 'sm',
-              disabled: isBusy,
-            }).children(isBusy ? 'در حال ثبت…' : 'انجام شد'),
-            actionButton(h, {
-              onClick: handlers.onRespond('snooze'),
-              size: 'sm',
-              variant: 'secondary',
-              disabled: isBusy,
-            }).children('به تعویق'),
-            actionButton(h, {
-              onClick: handlers.onRespond('dismiss'),
-              size: 'sm',
-              variant: 'ghost',
-              disabled: isBusy,
-            }).children('کنار گذاشتن'),
-          ),
+        ? h.p
+            .class('m-0 text-sm leading-7 text-base-content/70')
+            .children(
+              `${responseCopy(item.dispatch.response)} · ${formatRespondedAt(item.dispatch.respondedAt)}`,
+            )
+        : h.div
+            .class('flex flex-wrap gap-2 border-t border-base-300 pt-3')
+            .children(
+              actionButton(h, {
+                onClick: handlers.onRespond('done'),
+                size: 'sm',
+                disabled: isBusy,
+              }).children(isBusy ? 'در حال ثبت…' : 'انجام شد'),
+              actionButton(h, {
+                onClick: handlers.onRespond('snooze'),
+                size: 'sm',
+                variant: 'secondary',
+                disabled: isBusy,
+              }).children('به تعویق'),
+              actionButton(h, {
+                onClick: handlers.onRespond('dismiss'),
+                size: 'sm',
+                variant: 'ghost',
+                disabled: isBusy,
+              }).children('کنار گذاشتن'),
+            ),
     )
 
 export const RemindersPageNoDeps = RemindersPageDef.make({
@@ -565,6 +563,7 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
         ),
       }),
 
+    ClickedRetryInbox: $ => $.run(RefreshReminderInbox.make()),
     ReceivedReminderAction: $ => $.run(RefreshReminderInbox.make()),
 
     ClickedRespond: ($, { dispatchId, response }) => {
@@ -601,12 +600,12 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
   head: () => [Head.title('یادآورها | تالی')],
 
   view: (h, model) => {
-    return h.div.class('page-wrap grid gap-5').children(
+    return h.div.class('page-wrap grid max-w-5xl gap-5').children(
       PageHeader(h, {
         title: model.isHistory ? 'تاریخچه‌ی یادآوری‌ها' : 'یادآورهای ازدست‌رفته',
         subtitle: model.isHistory
-          ? 'پاسخ‌های ثبت‌شده در دفتر ارسال.'
-          : 'هر یادآوری که مرورگر آن را ندیده باشد اینجا می‌آید، نه اینکه ناپدید شود.',
+          ? 'پاسخ‌های پیشین شما به یادآورها.'
+          : 'یادآورهایی که هنوز پاسخ نداده‌اید.',
         actions: h.div.class('flex flex-wrap items-center gap-2').children(
           RadioGroup(h, {
             key: 'reminders-view',
@@ -654,7 +653,27 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
               h.span.class('spinner spinner-sm'),
               'در حال خواندن دفتر ارسال…',
             ),
-        onFailure: error => InlineAlert(h, String(error)),
+        onFailure: failure =>
+          h.div
+            .class(
+              'panel flex flex-wrap items-center justify-between gap-3 p-4',
+            )
+            .children(
+              h.p
+                .attr('role', 'alert')
+                .class('m-0 text-sm text-error')
+                .children(
+                  Option.getOrElse(
+                    Cause.findErrorOption(failure.cause),
+                    () => 'خواندن یادآورها ممکن نشد.',
+                  ),
+                ),
+              actionButton(h, {
+                variant: 'outline',
+                size: 'sm',
+                onClick: RemindersMessage.ClickedRetryInbox(),
+              }).children('تلاش دوباره'),
+            ),
         onSuccess: ({ value }) =>
           value.length === 0
             ? EmptyState(h, {

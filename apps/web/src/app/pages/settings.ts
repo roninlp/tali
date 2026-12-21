@@ -61,15 +61,11 @@ import {
   calendarIcon,
   checkIcon,
   chevronDownIcon,
-  habitsIcon,
-  listsIcon,
   logoutIcon,
+  lockIcon,
   monitorIcon,
   moonIcon,
-  notesIcon,
   remindersIcon,
-  settingsIcon,
-  sparklesIcon,
   sunIcon,
 } from '../ui/icons'
 import { PageHeader } from '../ui/page'
@@ -395,12 +391,12 @@ const HOUSE_THEME_ITEMS = [
   {
     value: HOUSE_LIGHT,
     label: 'تالی روشن',
-    swatch: ['#3558b5', '#258777', '#ffffff'],
+    swatch: ['#116b5b', '#97552f', '#f6f7f3'],
   },
   {
     value: HOUSE_DARK,
     label: 'تالی تیره',
-    swatch: ['#8ba5ff', '#4fd0b4', '#171c27'],
+    swatch: ['#83dfbf', '#5eead4', '#192521'],
   },
 ] satisfies ReadonlyArray<{
   readonly value: ThemeId
@@ -508,91 +504,29 @@ const sourceBadge = <M>(
 }
 
 const sectionLinks = [
+  { href: '#settings-theme-title', label: 'ظاهر', icon: sunIcon },
   {
-    href: AppRoute.Today.href(),
-    label: 'امروز',
-    description: 'خلاصه‌ی روز',
+    href: '#settings-display-title',
+    label: 'نمایش و تقویم',
     icon: calendarIcon,
   },
-  {
-    href: AppRoute.Lists.href(),
-    label: 'فهرست‌ها',
-    description: 'دسته‌بندی کارها',
-    icon: listsIcon,
-  },
-  {
-    href: AppRoute.Notes.href(),
-    label: 'یادداشت‌ها',
-    description: 'نوشته‌های خانه',
-    icon: notesIcon,
-  },
-  {
-    href: AppRoute.Reminders.href(),
-    label: 'یادآورها',
-    description: 'یادآوری‌های روزانه',
-    icon: remindersIcon,
-  },
-  {
-    href: AppRoute.Habits.href(),
-    label: 'عادت‌ها',
-    description: 'تکرار و زنجیره',
-    icon: habitsIcon,
-  },
-  {
-    href: AppRoute.Calendar.href(),
-    label: 'تقویم',
-    description: 'رویدادها و برنامه',
-    icon: calendarIcon,
-  },
-  {
-    href: AppRoute.Capture.href(),
-    label: 'کپچر',
-    description: 'ثبت سریع',
-    icon: sparklesIcon,
-  },
-  {
-    href: AppRoute.PushHealth.href(),
-    label: 'وضعیت اعلان‌ها',
-    description: 'آمادگی دستگاه',
-    icon: settingsIcon,
-  },
+  { href: '#settings-password-title', label: 'گذرواژه', icon: lockIcon },
+  { href: '#settings-push-title', label: 'اعلان‌ها', icon: remindersIcon },
 ]
 
 const settingsSections = (h: Html.H<SettingsMessage>) =>
-  h.section
-    .attr('aria-label', 'بخش‌های خانه')
-    .class('grid gap-2.5')
+  h.nav
+    .attr('aria-label', 'بخش‌های تنظیمات')
+    .class('panel grid grid-cols-2 gap-1 p-1 sm:grid-cols-4')
     .children(
-      h.h2
-        .class('m-0 px-1 text-sm font-medium text-base-content/60')
-        .children('بخش‌های خانه'),
-      h.div.class('grid grid-cols-2 gap-2.5 sm:grid-cols-3').children(
-        sectionLinks.map(section =>
-          h.a
-            .key(section.href)
-            .attr('href', section.href)
-            .class(
-              'flex items-center gap-3 rounded-2xl border border-base-300/80 bg-base-100 p-3 no-underline shadow-soft transition-colors hover:bg-base-200/40 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-primary/30',
-            )
-            .children(
-              h.span
-                .attr('aria-hidden', 'true')
-                .class(
-                  'grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary',
-                )
-                .children(section.icon(h, 'size-5')),
-              h.span
-                .class('grid min-w-0 flex-1 gap-0.5')
-                .children(
-                  h.span
-                    .class('truncate text-sm font-medium')
-                    .children(section.label),
-                  h.span
-                    .class('truncate text-xs text-base-content/60')
-                    .children(section.description),
-                ),
-            ),
-        ),
+      sectionLinks.map(section =>
+        h.a
+          .key(section.href)
+          .attr('href', section.href)
+          .class(
+            'flex min-h-11 items-center justify-center gap-2 rounded-xl text-sm font-medium hover:bg-primary/10 hover:text-primary',
+          )
+          .children(section.icon(h, 'size-4 text-primary'), section.label),
       ),
     )
 
@@ -859,10 +793,10 @@ const SettingsPageDef = Html.component({
     const newPassword = validatedPassword.fields.newPassword
     const confirmPassword = validatedPassword.fields.confirmPassword
 
-    return h.div.class('page-wrap grid gap-5').children(
+    return h.div.class('settings-page page-wrap grid max-w-5xl gap-5').children(
       PageHeader(h, {
         title: 'تنظیمات',
-        subtitle: 'بخش‌های خانه و تنظیمات ظاهر، تقویم و امنیت حساب.',
+        subtitle: 'تنظیمات این دستگاه و حساب شما',
       }),
 
       settingsSections(h),
@@ -892,9 +826,7 @@ const SettingsPageDef = Html.component({
 
       h.section
         .attr('aria-labelledby', 'settings-theme-title')
-        .class(
-          'grid gap-4 rounded-3xl border border-base-300/80 bg-base-100 p-4 shadow-soft sm:p-5',
-        )
+        .class('panel grid gap-4 p-4 sm:p-6')
         .children(
           h.header
             .class('grid gap-1.5')
@@ -926,14 +858,14 @@ const SettingsPageDef = Html.component({
                 .root(
                   h.div
                     .attr('aria-labelledby', 'settings-theme-title')
-                    .class('grid gap-3 sm:grid-cols-2'),
+                    .class('grid grid-cols-2 gap-3'),
                 )
                 .children(
                   HOUSE_THEME_ITEMS.map(item =>
                     group
                       .radio({ element: h.button, value: item.value })
                       .class(
-                        'panel flex flex-col gap-2 p-3 text-start data-checked:border-primary data-checked:ring-2 data-checked:ring-primary/30',
+                        'panel grid min-w-0 gap-2 p-3 text-start data-checked:border-primary data-checked:ring-2 data-checked:ring-primary/30',
                       )
                       .children(
                         h.span
@@ -996,9 +928,7 @@ const SettingsPageDef = Html.component({
 
       h.section
         .attr('aria-labelledby', 'settings-display-title')
-        .class(
-          'grid gap-4 rounded-3xl border border-base-300/80 bg-base-100 p-4 shadow-soft sm:p-5',
-        )
+        .class('panel grid gap-4 p-4 sm:p-6')
         .children(
           Form(h, {
             key: 'settings-display',
@@ -1331,9 +1261,7 @@ const SettingsPageDef = Html.component({
 
       h.section
         .attr('aria-labelledby', 'settings-push-title')
-        .class(
-          'grid gap-4 rounded-3xl border border-base-300/80 bg-base-100 p-4 shadow-soft sm:p-5',
-        )
+        .class('panel grid gap-4 p-4 sm:p-6')
         .children(
           h.header
             .class('grid gap-1.5')
@@ -1348,6 +1276,10 @@ const SettingsPageDef = Html.component({
                   'یادآورها از طریق Web Push به همین دستگاه می‌رسند. این بخش آمادگی دستگاه را نشان می‌دهد.',
                 ),
             ),
+          h.a
+            .attr('href', AppRoute.PushHealth.href())
+            .class('w-fit text-sm font-medium text-primary hover:underline')
+            .children('بررسی آمادگی دستگاه'),
           AsyncResult.match(h.queries.push, {
             onInitial: () =>
               h.p

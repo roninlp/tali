@@ -1,13 +1,7 @@
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-/**
- * The auth-screen card shared by login, register, and household onboarding.
- * The standalone layout that centres it lives in the App root.
- *
- * The brand mark sits above the card, as on the phone-first reference shell,
- * while the card itself carries the page title and the form.
- */
+/** Shared sign-in and onboarding layout. */
 export const AuthCard = <M, C extends View.Children<M>>(
   h: Html.H<M>,
   options: {
@@ -17,34 +11,36 @@ export const AuthCard = <M, C extends View.Children<M>>(
   },
 ) =>
   h.div
-    .class('grid w-full max-w-sm justify-items-center gap-6')
+    .class('auth-layout')
     .children(
       h.div
-        .class('grid justify-items-center gap-2 text-center')
+        .class('auth-garden')
         .children(
-          h.span
-            .class(
-              'grid size-12 place-items-center rounded-2xl bg-primary text-lg font-black text-primary-content shadow-sm',
-            )
-            .children('ت'),
-          h.span
-            .class('text-2xl font-semibold tracking-tight')
-            .children('تالی'),
           h.p
-            .class('m-0 text-sm leading-7 text-base-content/70')
+            .class('m-0 text-center text-xl font-bold')
             .children('کارها و روزهای خانه، یک‌جا و ساده.'),
         ),
       h.section
-        .class('panel w-full rounded-3xl p-5 shadow-soft sm:p-6')
+        .class('auth-form')
         .children(
           h.div
-            .class('grid gap-4')
+            .class('flex items-center gap-2 text-xl font-bold')
+            .children(
+              h.span
+                .class(
+                  'grid size-10 place-items-center rounded-xl bg-primary text-primary-content',
+                )
+                .children('ت'),
+              'تالی',
+            ),
+          h.div
+            .class('grid gap-6')
             .children(
               h.header
                 .class('grid gap-1.5')
                 .children(
                   h.h1
-                    .class('m-0 text-xl font-semibold tracking-tight')
+                    .class('m-0 text-2xl font-bold tracking-tight')
                     .children(options.title),
                   h.p
                     .class('m-0 text-sm leading-7 text-base-content/70')
