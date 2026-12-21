@@ -489,3 +489,64 @@ reports what landed and the rest is replayed idempotently.
 
 _Avoid:_ "apply", "import" and "save" for this step; and "sync push" — a commit
 is a server-side write, not an outbox drain.
+
+## Budgeting
+
+### Budget Category
+
+A household-shared label for money movement, marked **income** or **expense**.
+An expense category may belong to at most one **Budget Group**; only expense
+categories consume budget. Categories are archived (never hard-deleted while
+history references them).
+
+### Budget Card
+
+A named payment label (bank card, cash, wallet) on a **Transaction**. It is a
+label only: there are no account balances or transfers.
+
+### Budget Group
+
+A named bucket with an optional color, a **default monthly amount** and a set of
+expense **Budget Categories**. The allocation lives at group level; member
+categories share it.
+
+### Budget Month
+
+A Jalali month key (`YYYY-MM`, e.g. `1405-01`) that owns a **Budget Snapshot**
+and a status: `open` until the household explicitly closes it, then `closed`.
+Closed months reject transaction and snapshot edits in the UI and at sync.
+Closing requires every under-spent group's leftover to have been moved.
+
+### Budget Snapshot
+
+One group's frozen view of a **Budget Month**: name, color, allocation and
+member category ids, stored as a **Budget Group Month** row with deterministic
+id `${monthKey}:${groupId}`. The current month follows membership changes;
+past months stay frozen. A month-specific amount is an override of the group's
+default; a reset returns it to the default.
+
+### Transaction
+
+A dated money entry: positive whole-toman amount, one required **Budget
+Category** (which supplies income/expense kind), optional **Budget Card**, and
+optional note. Future dates are refused. Spending is derived live from
+transactions inside the month range.
+
+### Savings Pot
+
+A named household savings container holding a balance derived from
+**Savings Entries** (deposits minus withdrawals). Manual entries carry no budget
+source; leftover moves are linked to their month and group.
+
+### Leftover Move
+
+A server-gated savings deposit equal to a group's unspent allocation for a
+month (`sourceMonthKey` + `sourceGroupId`), created only while the month is
+open and with an up-to-date fingerprint. Reopening a month reverses its leftover
+moves.
+
+### Budget Week
+
+A calendar week (following **Week Start**) clipped to the **Budget Month**. Its
+quota is the monthly allocation prorated by the days of the week inside the
+month (`allocation × days / daysInMonth`), rounded to whole toman.

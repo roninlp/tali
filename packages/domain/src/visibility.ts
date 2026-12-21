@@ -66,6 +66,15 @@ export const VISIBILITY_POLICY: Readonly<
   // Household-wide vocabulary: both members see every row by definition.
   project: household,
   tag: household,
+  // Household budgeting: both members share the same ledger and pots.
+  budgetCategory: household,
+  budgetCard: household,
+  budgetGroup: household,
+  budgetGroupMonth: household,
+  budgetMonth: household,
+  budgetTransaction: household,
+  savingsPot: household,
+  savingsEntry: household,
   // The only class with a choice, and one default per aggregate.
   list: shareable('shared'),
   event: shareable('shared'),

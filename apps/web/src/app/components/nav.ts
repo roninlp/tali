@@ -3,6 +3,7 @@ import type { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../routes'
 import {
+  budgetIcon,
   calendarIcon,
   habitsIcon,
   listsIcon,
@@ -21,6 +22,7 @@ import {
 export type AppSection =
   | 'Today'
   | 'Calendar'
+  | 'Budget'
   | 'Tasks'
   | 'Habits'
   | 'Lists'
@@ -50,6 +52,12 @@ export const NAV_ITEMS: Readonly<Record<AppSection, NavItem>> = {
     href: AppRoute.Calendar.href(),
     label: 'تقویم',
     icon: calendarIcon,
+  },
+  Budget: {
+    section: 'Budget',
+    href: AppRoute.Budget.href(),
+    label: 'بودجه',
+    icon: budgetIcon,
   },
   Tasks: {
     section: 'Tasks',
@@ -98,6 +106,7 @@ export const NAV_ITEMS: Readonly<Record<AppSection, NavItem>> = {
 export const DESKTOP_SECTIONS: ReadonlyArray<AppSection> = [
   'Today',
   'Calendar',
+  'Budget',
   'Tasks',
   'Habits',
   'Lists',
@@ -133,6 +142,7 @@ export const sectionForRoute = (route: AppRoute): AppSection | undefined => {
     Note: () => 'Notes' as const,
     Habits: () => 'Habits' as const,
     Calendar: () => 'Calendar' as const,
+    Budget: () => 'Budget' as const,
     Reminders: () => 'Reminders' as const,
     Capture: () => 'Capture' as const,
     Settings: () => 'Settings' as const,

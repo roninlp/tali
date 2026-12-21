@@ -16,6 +16,8 @@ export * from './recurrence'
 export * from './persian'
 export * from './note-search'
 export * from './capture'
+export * from './budget'
+export * from './budget-service'
 export {
   ClientMutationId,
   EventExceptionId,

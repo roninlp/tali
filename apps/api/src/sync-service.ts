@@ -194,6 +194,7 @@ const CONSTRAINT_CODES: ReadonlyArray<readonly [RegExp, string]> = [
   [/NOT NULL constraint failed/i, 'NotNullViolation'],
   [/CHECK constraint failed/i, 'CheckViolation'],
   [/constraint failed/i, 'ConstraintViolation'],
+  [/savings_pot_negative/i, 'SavingsPotInsufficient'],
 ]
 
 /**
@@ -1026,6 +1027,25 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
                 patch.visibility = resolved.visibility
                 updatePatch.visibility = resolved.visibility
               }
+            }
+          }
+
+          if (definition.guard !== undefined) {
+            const rejection = yield* definition
+              .guard({
+                entityType: entry.entityType,
+                entityId: entry.entityId,
+                householdId: input.householdId,
+                op: entry.op,
+                current,
+                patch: entry.op === 'delete' ? patch : updatePatch,
+                now,
+                timeZone: input.timeZone ?? 'UTC',
+              })
+              .pipe(Effect.orDie)
+            if (rejection !== undefined) {
+              reject(entry, rejection.code, rejection.message)
+              continue
             }
           }
 

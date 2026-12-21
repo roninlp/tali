@@ -2,10 +2,15 @@ import { Schema, SchemaGetter } from 'effect'
 import { Rpc, RpcClient, RpcGroup } from 'effect/rpc'
 import type { RpcClientError } from 'effect/rpc/RpcClientError'
 import {
+  BudgetServiceError,
+  BudgetSettlementResult,
   Capture,
+  CloseBudgetMonthInput,
   CommitCaptureInput,
   CaptureCommitResult,
   CaptureServiceError,
+  MoveBudgetLeftoverInput,
+  ReopenBudgetMonthInput,
   DeleteCaptureInput,
   DissectCaptureInput,
   ListCapturesInput,
@@ -606,6 +611,28 @@ class PrepareOccasionTask extends makeRpc('PrepareOccasionTask', {
   error: OccasionRpcError,
 }) {}
 
+// ── Budget settlement (household budgeting) ──────────────────────────────
+
+const BudgetRpcError = Schema.Union([BudgetServiceError, Unauthorized])
+
+class MoveBudgetLeftover extends makeRpc('MoveBudgetLeftover', {
+  payload: MoveBudgetLeftoverInput,
+  success: BudgetSettlementResult,
+  error: BudgetRpcError,
+}) {}
+
+class CloseBudgetMonth extends makeRpc('CloseBudgetMonth', {
+  payload: CloseBudgetMonthInput,
+  success: BudgetSettlementResult,
+  error: BudgetRpcError,
+}) {}
+
+class ReopenBudgetMonth extends makeRpc('ReopenBudgetMonth', {
+  payload: ReopenBudgetMonthInput,
+  success: BudgetSettlementResult,
+  error: BudgetRpcError,
+}) {}
+
 // ── Capture (ticket #101; ADR-0012) ──────────────────────────────────────
 
 const CaptureRpcError = Schema.Union([CaptureServiceError, Unauthorized])
@@ -711,6 +738,9 @@ export const ApiRpcs = RpcGroup.make(
   ListOccasionReminders,
   MaterialiseOccasionReminders,
   PrepareOccasionTask,
+  MoveBudgetLeftover,
+  CloseBudgetMonth,
+  ReopenBudgetMonth,
   DissectCapture,
   CommitCapture,
   ListCaptures,

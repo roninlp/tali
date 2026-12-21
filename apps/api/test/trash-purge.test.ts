@@ -67,6 +67,22 @@ const tableOf = (entityType: SyncEntityType): string => {
       return 'habit_entries'
     case 'tag':
       return 'tags'
+    case 'budgetCategory':
+      return 'budget_categories'
+    case 'budgetCard':
+      return 'budget_cards'
+    case 'budgetGroup':
+      return 'budget_groups'
+    case 'budgetGroupMonth':
+      return 'budget_group_months'
+    case 'budgetMonth':
+      return 'budget_months'
+    case 'budgetTransaction':
+      return 'budget_transactions'
+    case 'savingsPot':
+      return 'savings_pots'
+    case 'savingsEntry':
+      return 'savings_entries'
     default:
       return `${entityType}s`
   }
@@ -167,6 +183,35 @@ const seedRow = (
         deletedAt,
       )
       return
+    case 'budgetCategory':
+    case 'budgetCard':
+    case 'budgetGroup':
+    case 'budgetGroupMonth':
+    case 'budgetMonth':
+    case 'budgetTransaction':
+    case 'savingsPot':
+    case 'savingsEntry': {
+      const table = tableOf(entityType)
+      const extraColumns =
+        entityType === 'budgetGroupMonth'
+          ? ', group_id, month_key'
+          : entityType === 'budgetMonth'
+            ? ', month_key'
+            : ''
+      const extraValues =
+        entityType === 'budgetGroupMonth'
+          ? `, 'group-${id}', '1404-01'`
+          : entityType === 'budgetMonth'
+            ? `, '${id}'`
+            : ''
+      db.prepare(
+        `INSERT INTO ${table}
+          (id, type, owner_id, household_id, visibility,
+           created_at, updated_at, version, deleted_at${extraColumns})
+         VALUES (?, ?, ?, ?, 'shared', ?, ?, 1, ?${extraValues})`,
+      ).run(id, entityType, USER, HOUSEHOLD, createdAt, createdAt, deletedAt)
+      return
+    }
   }
 }
 
@@ -246,6 +291,14 @@ const ENTITIES: ReadonlyArray<SyncEntityType> = [
   'habitEntry',
   'reminder',
   'occasion',
+  'budgetCategory',
+  'budgetCard',
+  'budgetGroup',
+  'budgetGroupMonth',
+  'budgetMonth',
+  'budgetTransaction',
+  'savingsPot',
+  'savingsEntry',
 ]
 
 describe('trash purge', () => {

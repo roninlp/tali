@@ -11,6 +11,24 @@ import {
 import type { LocalStore, MirrorRecord } from '@tali/sync-client'
 
 import {
+  BudgetCardRow,
+  BudgetCategoryRow,
+  BudgetGroupMonthRow,
+  BudgetGroupRow,
+  BudgetMonthRow,
+  BudgetTransactionRow,
+  SavingsEntryRow,
+  SavingsPotRow,
+  budgetCardRowsFromMirror,
+  budgetCategoryRowsFromMirror,
+  budgetGroupMonthRowsFromMirror,
+  budgetGroupRowsFromMirror,
+  budgetMonthRowsFromMirror,
+  budgetTransactionRowsFromMirror,
+  savingsEntryRowsFromMirror,
+  savingsPotRowsFromMirror,
+} from './budget-model'
+import {
   HabitEntryRow,
   HabitRow,
   sortHabitRows,
@@ -130,6 +148,14 @@ export const MirrorSnapshot = Schema.Struct({
   trashedEvents: Schema.Array(EventRow),
   occasions: Schema.Array(OccasionRow),
   trashedOccasions: Schema.Array(OccasionRow),
+  budgetCategories: Schema.Array(BudgetCategoryRow),
+  budgetCards: Schema.Array(BudgetCardRow),
+  budgetGroups: Schema.Array(BudgetGroupRow),
+  budgetGroupMonths: Schema.Array(BudgetGroupMonthRow),
+  budgetMonths: Schema.Array(BudgetMonthRow),
+  budgetTransactions: Schema.Array(BudgetTransactionRow),
+  savingsPots: Schema.Array(SavingsPotRow),
+  savingsEntries: Schema.Array(SavingsEntryRow),
 })
 
 export type MirrorSnapshot = typeof MirrorSnapshot.Type
@@ -149,6 +175,14 @@ export const emptyMirrorSnapshot = (): MirrorSnapshot =>
     trashedEvents: [],
     occasions: [],
     trashedOccasions: [],
+    budgetCategories: [],
+    budgetCards: [],
+    budgetGroups: [],
+    budgetGroupMonths: [],
+    budgetMonths: [],
+    budgetTransactions: [],
+    savingsPots: [],
+    savingsEntries: [],
   })
 
 const asPriority = Schema.decodeUnknownOption(
@@ -343,6 +377,14 @@ const SNAPSHOT_READS: SnapshotReadPolicy = {
   list: { live: true, trashed: false },
   listItem: { live: true, trashed: false },
   project: { live: true, trashed: false },
+  budgetCategory: { live: true, trashed: false },
+  budgetCard: { live: true, trashed: false },
+  budgetGroup: { live: true, trashed: false },
+  budgetGroupMonth: { live: true, trashed: false },
+  budgetMonth: { live: true, trashed: false },
+  budgetTransaction: { live: true, trashed: false },
+  savingsPot: { live: true, trashed: false },
+  savingsEntry: { live: true, trashed: false },
 }
 
 /** One entity type's mirror rows, live and trashed (`[]` when not read). */
@@ -375,6 +417,30 @@ const SNAPSHOT_FIELDS: SnapshotFieldPolicy = {
   occasion: rows => ({
     occasions: occasionRowsFromMirror(rows.live),
     trashedOccasions: occasionRowsFromMirror(rows.trashed),
+  }),
+  budgetCategory: rows => ({
+    budgetCategories: budgetCategoryRowsFromMirror(rows.live),
+  }),
+  budgetCard: rows => ({
+    budgetCards: budgetCardRowsFromMirror(rows.live),
+  }),
+  budgetGroup: rows => ({
+    budgetGroups: budgetGroupRowsFromMirror(rows.live),
+  }),
+  budgetGroupMonth: rows => ({
+    budgetGroupMonths: budgetGroupMonthRowsFromMirror(rows.live),
+  }),
+  budgetMonth: rows => ({
+    budgetMonths: budgetMonthRowsFromMirror(rows.live),
+  }),
+  budgetTransaction: rows => ({
+    budgetTransactions: budgetTransactionRowsFromMirror(rows.live),
+  }),
+  savingsPot: rows => ({
+    savingsPots: savingsPotRowsFromMirror(rows.live),
+  }),
+  savingsEntry: rows => ({
+    savingsEntries: savingsEntryRowsFromMirror(rows.live),
   }),
   reminder: () => ({}),
 }

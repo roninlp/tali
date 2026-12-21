@@ -20,6 +20,7 @@ import {
 } from '@tali/sql'
 import { AuthServiceLive } from './auth-service.js'
 import { AuthRoutes } from './auth-routes.js'
+import { BudgetServiceLive } from './budget-service.js'
 import {
   CaptureConfig,
   type CaptureConfigValue,
@@ -82,6 +83,7 @@ const ServiceLayers = Layer.mergeAll(
   HabitServiceLive,
   ReminderServiceLive,
   OccasionServiceLive,
+  BudgetServiceLive,
   PushGatewayLive,
   // Capture's service needs the Extractor; wire it here because sibling
   // layers in this merge are not auto-provided. The Extractor's CaptureConfig

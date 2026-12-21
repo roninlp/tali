@@ -65,6 +65,10 @@ import { NotFoundPage } from './ui/not-found'
  * first page chunk arrives.
  */
 
+const BudgetPage = Component.lazy('BudgetPage', () =>
+  import('./pages/budget').then(module => module.BudgetPage),
+)
+
 const CalendarPage = Component.lazy('CalendarPage', () =>
   import('./pages/calendar').then(module => module.CalendarPage),
 )
@@ -436,6 +440,7 @@ const isHouseholdRoute = AppRoute.isAnyOf([
   'NotesTrash',
   'Habits',
   'Calendar',
+  'Budget',
   'Reminders',
   'Capture',
   'PushHealth',
@@ -575,6 +580,7 @@ const guestPage = <M>(
     Note: () => Splash(h),
     Habits: () => Splash(h),
     Calendar: () => Splash(h),
+    Budget: () => Splash(h),
     Reminders: () => Splash(h),
     Capture: () => Splash(h),
     Settings: () => Splash(h),
@@ -672,6 +678,12 @@ const signedInPage = (
       }),
     Calendar: () =>
       CalendarPage(h, {
+        props: { preferences },
+        fallback: result => pageFallback(h, result),
+      }),
+    Budget: () =>
+      BudgetPage(h, {
+        key: `${preferences.timeZone}:${preferences.weekStart}:${preferences.digits}`,
         props: { preferences },
         fallback: result => pageFallback(h, result),
       }),

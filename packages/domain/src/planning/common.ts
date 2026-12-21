@@ -141,6 +141,14 @@ export const ITEM_TYPES = [
   'list',
   'listItem',
   'project',
+  'budgetCategory',
+  'budgetCard',
+  'budgetGroup',
+  'budgetGroupMonth',
+  'budgetMonth',
+  'budgetTransaction',
+  'savingsPot',
+  'savingsEntry',
 ] as const
 
 /**

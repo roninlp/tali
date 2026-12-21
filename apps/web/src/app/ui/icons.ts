@@ -272,6 +272,19 @@ export const restoreIcon = <M>(h: Html.H<M>, className: string) =>
     path(h, 'M3 3v5h5'),
   ])
 
+export const budgetIcon = <M>(h: Html.H<M>, className: string) =>
+  strokeIcon(h, className, [
+    path(h, 'M7 7V5.5A1.5 1.5 0 0 1 8.5 4H18v3'),
+    h.rect
+      .attr('x', '4')
+      .attr('y', '7')
+      .attr('width', '16')
+      .attr('height', '13')
+      .attr('rx', '2.5'),
+    h.circle.attr('cx', '16').attr('cy', '13.5').attr('r', '1'),
+    path(h, 'M7 13h4M7 16.5h2.5'),
+  ])
+
 export const walletIcon = <M>(h: Html.H<M>, className: string) =>
   strokeIcon(h, className, [
     path(h, 'M4 7a2 2 0 0 1 2-2h12v4H6a2 2 0 0 1-2-2Z'),

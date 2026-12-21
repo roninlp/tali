@@ -4,6 +4,7 @@ import type { Headers } from 'effect/http/Headers'
 import type { Rpc } from 'effect/rpc'
 import { ApiRpcs } from '@tali/rpc'
 import {
+  BudgetForbidden,
   CaptureForbidden,
   EventForbidden,
   type ForbiddenReason,
@@ -17,6 +18,7 @@ import {
   type WeekStart,
 } from '@tali/domain'
 import type { AuthService } from './auth-service.js'
+import { BudgetService } from './budget-service.js'
 import { CaptureService } from './capture-service.js'
 import { EventService } from './event-service.js'
 import { HabitService } from './habit-service.js'
@@ -145,6 +147,8 @@ const reminderForbidden = (reason: ForbiddenReason) =>
   new ReminderForbidden({ id: null, reason })
 const occasionForbidden = (reason: ForbiddenReason) =>
   new OccasionForbidden({ id: null, reason })
+const budgetForbidden = (reason: ForbiddenReason) =>
+  new BudgetForbidden({ id: null, reason })
 const captureForbidden = (reason: ForbiddenReason) =>
   new CaptureForbidden({ reason })
 
@@ -456,6 +460,23 @@ export const RpcHandlers = ApiRpcs.toLayer({
       OccasionService.pipe(
         Effect.flatMap(svc => svc.prepareTask(viewer, input)),
       ),
+    ),
+
+  // ── Budget settlement ─────────────────────────────────────────────────
+
+  MoveBudgetLeftover: (input, options) =>
+    withViewer(options, budgetForbidden, viewer =>
+      BudgetService.pipe(
+        Effect.flatMap(svc => svc.moveLeftover(viewer, input)),
+      ),
+    ),
+  CloseBudgetMonth: (input, options) =>
+    withViewer(options, budgetForbidden, viewer =>
+      BudgetService.pipe(Effect.flatMap(svc => svc.closeMonth(viewer, input))),
+    ),
+  ReopenBudgetMonth: (input, options) =>
+    withViewer(options, budgetForbidden, viewer =>
+      BudgetService.pipe(Effect.flatMap(svc => svc.reopenMonth(viewer, input))),
     ),
 
   // ── Capture ───────────────────────────────────────────────────────────
