@@ -41,9 +41,7 @@ const brand = <M>(h: Html.H<M>, isCollapsed: boolean) =>
       isCollapsed
         ? undefined
         : h.span
-            .class(
-              'hidden truncate text-[0.95rem] font-bold tracking-tight sm:inline',
-            )
+            .class('hidden truncate text-xl font-bold tracking-tight sm:inline')
             .children('تالی'),
     )
 
@@ -73,29 +71,44 @@ const desktopNav = <M>(
               const item = NAV_ITEMS[section]
               const active = activeSection === section
 
-              return navigation.item(h.li.key(section)).children(
-                navigation
-                  .link({
-                    element: h.a
-                      .attr('href', item.href)
-                      .attr('aria-label', isCollapsed ? item.label : undefined)
-                      .attr('title', isCollapsed ? item.label : undefined)
-                      .class(
-                        classNames(
-                          'flex min-h-10 items-center rounded-lg text-[0.84rem] font-medium transition-colors',
-                          isCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3',
-                          active
-                            ? 'bg-primary/12 text-primary'
-                            : 'text-base-content/70 hover:bg-base-content/[0.04] hover:text-base-content',
+              return navigation
+                .item(
+                  h.li
+                    .key(section)
+                    .class(
+                      section === 'Lists' || section === 'Settings'
+                        ? 'mt-3 border-t border-base-300/70 pt-4'
+                        : '',
+                    ),
+                )
+                .children(
+                  navigation
+                    .link({
+                      element: h.a
+                        .attr('href', item.href)
+                        .attr(
+                          'aria-label',
+                          isCollapsed ? item.label : undefined,
+                        )
+                        .attr('title', isCollapsed ? item.label : undefined)
+                        .class(
+                          classNames(
+                            'flex min-h-10 items-center rounded-lg text-sm font-medium transition-colors',
+                            isCollapsed
+                              ? 'justify-center px-0'
+                              : 'gap-2.5 px-3',
+                            active
+                              ? 'bg-primary/10 font-bold text-primary'
+                              : 'text-base-content/70 hover:bg-base-content/[0.04] hover:text-base-content',
+                          ),
                         ),
-                      ),
-                    active,
-                  })
-                  .children(
-                    item.icon(h, 'size-[1.15rem] flex-none'),
-                    isCollapsed ? undefined : item.label,
-                  ),
-              )
+                      active,
+                    })
+                    .children(
+                      item.icon(h, 'size-[1.15rem] flex-none'),
+                      isCollapsed ? undefined : item.label,
+                    ),
+                )
             }),
           ),
         ),
@@ -111,7 +124,7 @@ const sidebar = <M, RA, RC, RM, RF>(
     .class(
       classNames(
         'hidden shrink-0 flex-col border-e border-base-300/70 bg-base-100 transition-[width] duration-200 lg:sticky lg:top-0 lg:flex lg:h-dvh',
-        config.isSidebarCollapsed ? 'lg:w-[4.5rem]' : 'lg:w-[16rem]',
+        config.isSidebarCollapsed ? 'lg:w-[4.5rem]' : 'lg:w-[14rem]',
       ),
     )
     .children(
@@ -144,17 +157,6 @@ const sidebar = <M, RA, RC, RM, RF>(
             ),
         ),
       desktopNav(h, config.activeSection, config.isSidebarCollapsed),
-      config.maybeDisplayName === undefined || config.isSidebarCollapsed
-        ? undefined
-        : h.div
-            .class('flex-none border-t border-base-300/60 px-4 py-3')
-            .children(
-              h.p
-                .class(
-                  'm-0 truncate text-[0.72rem] leading-6 text-base-content/70',
-                )
-                .children(config.maybeDisplayName),
-            ),
     )
 
 const mobileTabBar = <M, RA, RC, RM, RF>(
@@ -181,31 +183,41 @@ const mobileTabBar = <M, RA, RC, RM, RF>(
                 const item = NAV_ITEMS[section]
                 const active = config.activeSection === section
 
-                return navigation.item(h.li.key(section)).children(
-                  navigation
-                    .link({
-                      element: h.a
-                        .attr('href', item.href)
-                        .class(
-                          classNames(
-                            'flex min-h-[3.25rem] flex-col items-center justify-center gap-0.5 py-2.5 text-[0.68rem] font-medium',
-                            active ? 'text-primary' : 'text-base-content/70',
+                return navigation
+                  .item(
+                    h.li
+                      .key(section)
+                      .class(
+                        section === 'Lists' || section === 'Settings'
+                          ? 'mt-3 border-t border-base-300/70 pt-4'
+                          : '',
+                      ),
+                  )
+                  .children(
+                    navigation
+                      .link({
+                        element: h.a
+                          .attr('href', item.href)
+                          .class(
+                            classNames(
+                              'flex min-h-[3.25rem] flex-col items-center justify-center gap-0.5 py-2.5 text-[0.68rem] font-medium',
+                              active ? 'text-primary' : 'text-base-content/70',
+                            ),
                           ),
-                        ),
-                      active,
-                    })
-                    .children(
-                      h.span
-                        .class(
-                          classNames(
-                            'flex h-7 w-12 items-center justify-center rounded-full transition-colors',
-                            active ? 'bg-primary/10 text-primary' : undefined,
-                          ),
-                        )
-                        .children(item.icon(h, 'size-5')),
-                      item.label,
-                    ),
-                )
+                        active,
+                      })
+                      .children(
+                        h.span
+                          .class(
+                            classNames(
+                              'flex h-7 w-12 items-center justify-center rounded-full transition-colors',
+                              active ? 'bg-primary/10 text-primary' : undefined,
+                            ),
+                          )
+                          .children(item.icon(h, 'size-5')),
+                        item.label,
+                      ),
+                  )
               }),
               h.li.class('w-full').key('more').children(config.moreMenu),
             ),
@@ -223,8 +235,6 @@ export type ShellConfig<Message, RA, RC, RM, RF = never> = Readonly<{
   isSidebarCollapsed: boolean
   /** The section the navigation highlights, if the route belongs to one. */
   activeSection: AppSection | undefined
-  /** The signed-in user's name, shown beside the brand on wide screens. */
-  maybeDisplayName: string | undefined
   /** The phone tab bar's "more" popover, drawn in the fifth slot. */
   moreMenu: View.Content<Message, RM>
   /** Toggles the wide-screen sidebar between its full and icon widths. */
@@ -260,17 +270,23 @@ export const Shell = <M, RA, RC, RM, RF = never>(
                 .children(
                   h.div
                     .class(
-                      'mx-auto flex h-14 w-full max-w-7xl items-center gap-2 px-3 sm:h-16 sm:px-6',
+                      'mx-auto flex h-14 w-full max-w-7xl items-center gap-2 px-3 sm:h-16 sm:px-8',
                     )
                     .children(
                       h.div.class('lg:hidden').children(brand(h, false)),
-                      config.maybeDisplayName === undefined
+                      config.activeSection === undefined
                         ? undefined
                         : h.span
                             .class(
-                              'me-1 hidden max-w-40 truncate text-[0.72rem] text-base-content/70 lg:inline',
+                              'hidden items-center gap-2 text-sm font-semibold text-base-content/75 lg:flex',
                             )
-                            .children(config.maybeDisplayName),
+                            .children(
+                              NAV_ITEMS[config.activeSection].icon(
+                                h,
+                                'size-4 text-primary',
+                              ),
+                              NAV_ITEMS[config.activeSection].label,
+                            ),
                       h.div
                         .class('ms-auto flex items-center gap-1')
                         .children(config.actions),
@@ -303,14 +319,9 @@ export const Standalone = <M, RA, RC>(
     view: () =>
       h.main
         .class(
-          'relative grid min-h-dvh place-items-center overflow-hidden bg-base-200 px-4 py-10',
+          'relative grid min-h-dvh place-items-center bg-base-200 px-4 py-14',
         )
         .children(
-          h.div
-            .attr('aria-hidden', 'true')
-            .class(
-              'pointer-events-none absolute inset-0 bg-[radial-gradient(48rem_32rem_at_100%_0%,color-mix(in_oklch,var(--color-primary)_7%,transparent),transparent_60%),radial-gradient(40rem_24rem_at_0%_100%,color-mix(in_oklch,var(--color-secondary)_6%,transparent),transparent_60%)]',
-            ),
           h.div.class('absolute end-4 top-4 z-10').children(config.actions),
           config.children,
         ),

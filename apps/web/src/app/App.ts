@@ -1111,6 +1111,12 @@ const AppDefinition = Html.component({
           householdId => AppMessage.CreatedHousehold({ householdId }),
         )
 
+        if (AppRoute.isAnyOf(['Household'])(model.route)) {
+          return Toasts(h, {
+            children: Standalone(h, { actions, children: page }),
+          })
+        }
+
         return Toasts(h, {
           onAction: id => AppMessage.ClickedToastOpen({ id }),
           children: Shell(h, {
@@ -1118,7 +1124,6 @@ const AppDefinition = Html.component({
             content: page,
             isSidebarCollapsed: model.isSidebarCollapsed,
             activeSection: sectionForRoute(model.route),
-            maybeDisplayName: session.user.displayName,
             moreMenu: MoreMenu(h, {
               open: model.isMoreOpen,
               activeSection: sectionForRoute(model.route),

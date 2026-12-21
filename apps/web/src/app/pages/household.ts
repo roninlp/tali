@@ -288,7 +288,9 @@ const HouseholdForm = Html.component({
                   h.code
                     .attr('dir', 'ltr')
                     .attr('data-testid', 'household-invite-code')
-                    .class('text-lg font-bold tracking-widest')
+                    .class(
+                      'select-all text-2xl font-bold tracking-widest text-primary',
+                    )
                     .children(household.inviteCode),
                 ),
               actionButton(h, {
@@ -310,7 +312,7 @@ const HouseholdForm = Html.component({
         AuthCard(h, {
           title: 'خانه‌ی خود را بسازید',
           subtitle:
-            'تالی برای یک خانه ساخته شده است. خانه بسازید، یا با کد دعوت به خانه‌ی موجود بپیوندید.',
+            'نام خانهٔ جدیدتان را بنویسید یا با کد دعوت به خانه‌ای بپیوندید.',
           children: [
             Form(h, {
               key: 'household-create',
@@ -321,6 +323,7 @@ const HouseholdForm = Html.component({
                     key: 'household-name',
                     id: 'household-name',
                     label: 'نام خانه',
+                    placeholder: 'مثلاً خانهٔ ما',
                     value: model.createForm.values.name,
                     ...fieldProps(name),
                     onUpdate: value => HouseholdMessage.UpdatedName({ value }),
@@ -348,6 +351,7 @@ const HouseholdForm = Html.component({
                     key: 'household-invite',
                     id: 'household-invite',
                     label: 'کد دعوت',
+                    autoComplete: 'off',
                     dir: 'ltr',
                     value: model.joinForm.values.inviteCode,
                     ...fieldProps(inviteCode),
@@ -356,7 +360,7 @@ const HouseholdForm = Html.component({
                   }),
                   actionButton(h, {
                     type: 'submit',
-                    variant: 'secondary',
+                    variant: 'outline',
                     loading: model.joining,
                     class: 'w-full',
                   }).children('پیوستن به خانه'),

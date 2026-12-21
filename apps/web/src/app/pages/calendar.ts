@@ -231,6 +231,7 @@ const CalendarModel = Schema.Struct({
   isEventBusy: Schema.Boolean,
   maybeEditorError: Schema.Option(Schema.String),
   maybeConfirm: Schema.Option(ConfirmTarget),
+  occasionFormOpen: Schema.Boolean,
   occasionEditingId: Schema.Option(Schema.String),
   occasionTitle: Schema.String,
   occasionOriginDate: Schema.String,
@@ -260,6 +261,7 @@ export const CalendarMessage = UiSchema.TaggedEnum({
   ClosedCalendarDay: {},
   OpenedDayInWeek: { date: Schema.String },
   ClickedTogglePlanning: {},
+  ToggledOccasionForm: {},
   UpdatedTaskDraft: { date: Schema.String, value: Schema.String },
   SubmittedTaskQuickAdd: { date: Schema.String },
   CompletedCreateCalendarTask: {
@@ -1496,7 +1498,7 @@ const viewTabs = (h: Html.H<CalendarMessage>, model: CalendarModel) =>
       group
         .root(
           h.div
-            .class('segmented grid w-full grid-cols-2')
+            .class('segmented grid w-40 grid-cols-2')
             .attr('aria-label', 'نمای تقویم'),
         )
         .children(
@@ -1730,7 +1732,7 @@ const taskQuickAdd = (
           value,
           placeholder: 'کار تازه…',
           disabled: !isStoreReady,
-          class: 'min-w-0 flex-1',
+          class: 'min-w-0 flex-1 [&>label]:sr-only',
           onUpdate: next =>
             CalendarMessage.UpdatedTaskDraft({ date, value: next }),
         }),
@@ -2109,12 +2111,13 @@ const weekDayCard = (
 
   return h.section
     .key(day.date)
+    .attr('id', `week-${day.date}`)
     .attr('data-calendar-week-day', 'true')
     .attr('data-today', isToday ? 'true' : undefined)
     .attr('aria-current', isToday ? 'date' : undefined)
     .attr('aria-label', label)
     .class(
-      'group grid min-w-0 snap-start grid-cols-1 content-start gap-2 overflow-hidden rounded-2xl border border-base-300/80 bg-base-100 p-3 shadow-soft data-[today=true]:border-primary data-[today=true]:ring-2 data-[today=true]:ring-primary/15',
+      'group grid min-w-0 scroll-mt-36 xl:scroll-mt-20 grid-cols-1 content-start gap-2 overflow-hidden rounded-2xl border border-base-300/80 bg-base-100 p-3 xl:p-2 shadow-panel data-[today=true]:border-primary data-[today=true]:ring-2 data-[today=true]:ring-primary/15',
     )
     .children(
       h.header
@@ -2325,9 +2328,32 @@ const weekView = (
     model.planningOpen
       ? planningPanel(h, view, digits, snapshot.status === 'ready')
       : undefined,
+    h.nav
+      .attr('aria-label', 'پرش به روز هفته')
+      .class(
+        'panel sticky top-14 z-10 grid grid-cols-7 gap-1 p-1 sm:top-16 xl:hidden',
+      )
+      .children(
+        view.week.days.map(day =>
+          h.a
+            .key(day.date)
+            .attr('href', `#week-${day.date}`)
+            .attr('aria-label', dayLabel(day.date, digits))
+            .attr('aria-current', day.date === view.today ? 'date' : undefined)
+            .class(
+              'grid place-items-center rounded-xl py-2 text-sm font-bold hover:bg-base-200 aria-[current=date]:bg-primary aria-[current=date]:text-primary-content',
+            )
+            .children(
+              h.span
+                .class('text-xs font-normal')
+                .children(weekdayOf(day.date).slice(0, 1)),
+              jalaliDayNumber(day.date, digits),
+            ),
+        ),
+      ),
     h.div
       .class(
-        'fade-scroll -mx-4 grid min-w-0 snap-x snap-proximity auto-cols-[minmax(9.5rem,1fr)] grid-flow-col gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:auto-cols-auto sm:grid-flow-row sm:grid-cols-7 sm:overflow-visible sm:px-0 sm:pb-0',
+        'week-agenda grid min-w-0 gap-3 md:grid-cols-2 xl:grid-cols-7 xl:gap-2',
       )
       .children(
         view.week.days.map(day =>
@@ -2420,7 +2446,7 @@ const monthGrid = (
                   .attr('aria-label', parts.join(' — '))
                   .attr('aria-pressed', isSelected ? 'true' : 'false')
                   .class(
-                    'grid min-h-24 w-full min-w-0 content-start justify-items-center gap-1 bg-base-100 px-1 py-2 text-base-content transition-colors hover:bg-primary/[0.04] data-[outside=true]:bg-base-200/60 data-[outside=true]:text-base-content/60 data-[today=true]:ring-2 data-[today=true]:ring-primary/50 data-[today=true]:ring-inset aria-pressed:bg-primary/[0.07] aria-pressed:text-primary aria-pressed:ring-1 aria-pressed:ring-primary/40',
+                    'grid min-h-14 sm:min-h-20 w-full min-w-0 content-start justify-items-center gap-1 bg-base-100 px-1 py-2 text-base-content transition-colors hover:bg-primary/[0.04] data-[outside=true]:bg-base-200/60 data-[outside=true]:text-base-content/60 data-[today=true]:ring-2 data-[today=true]:ring-primary/50 data-[today=true]:ring-inset aria-pressed:bg-primary/[0.07] aria-pressed:text-primary aria-pressed:ring-1 aria-pressed:ring-primary/40',
                   )
                   .children(
                     h.span
@@ -2430,12 +2456,14 @@ const monthGrid = (
                       .attr('aria-hidden', 'true')
                       .class('flex min-h-1 gap-0.5')
                       .children(
-                        Array.makeBy(cell.busyLevel, index =>
-                          h.span
-                            .key(String(index))
-                            .attr('data-calendar-month-dot', 'true')
-                            .class('size-1 rounded-full bg-primary/75'),
-                        ),
+                        cell.busyLevel === 0
+                          ? undefined
+                          : Array.makeBy(cell.busyLevel, index =>
+                              h.span
+                                .key(String(index))
+                                .attr('data-calendar-month-dot', 'true')
+                                .class('size-1 rounded-full bg-primary/75'),
+                            ),
                       ),
                     dayEvents.length > 0
                       ? h.span
@@ -2932,23 +2960,29 @@ const occasionsPanel = (
         .class('flex flex-wrap items-center justify-between gap-2')
         .children(
           h.h2.class('m-0 text-base font-semibold').children('مناسبت‌ها'),
-          h.p
-            .class(META_CLASS)
-            .children(
-              `${localizeDigits(snapshot.mirror.occasions.length, digits)} مناسبت ثبت شده`,
-            ),
+          Option.isSome(model.occasionEditingId)
+            ? undefined
+            : actionButton(h, {
+                variant: 'soft',
+                size: 'sm',
+                onClick: CalendarMessage.ToggledOccasionForm(),
+              })
+                .attr(
+                  'aria-expanded',
+                  model.occasionFormOpen ? 'true' : 'false',
+                )
+                .children(
+                  model.occasionFormOpen ? 'بستن فرم' : 'افزودن مناسبت',
+                ),
         ),
-      h.p
-        .class(META_CLASS)
-        .children(
-          'تاریخ‌های مهمی که هر سال در تقویم شمسی تکرار می‌شوند؛ تاریخ میلادی هم کنارشان نمایش داده می‌شود.',
-        ),
-      occasionForm(h, model, snapshot, view, digits),
+      model.occasionFormOpen
+        ? occasionForm(h, model, snapshot, view, digits)
+        : undefined,
       Array.isReadonlyArrayEmpty(ordered)
         ? h.p
             .class(META_CLASS)
             .children(
-              'هنوز مناسبت‌ی ثبت نشده است. تولدها و سالگردها را این‌جا اضافه کنید تا هر سال خودشان در تقویم بیایند.',
+              'تولدها و سالگردها را ثبت کنید تا هر سال در تقویم نمایش داده شوند.',
             )
         : h.ul
             .class('m-0 list-none divide-y divide-base-300 p-0')
@@ -3373,7 +3407,7 @@ const pageBody = (
     .attr('data-source', view.source)
     .attr('dir', 'rtl')
     .attr('lang', 'fa')
-    .class('page-wrap grid max-w-6xl grid-cols-1 gap-4 overflow-x-clip')
+    .class('page-wrap grid max-w-7xl grid-cols-1 gap-4 overflow-x-clip')
     .children(
       headerView(h, model, snapshot, fetchState, view, anchor, digits),
       model.view === 'week'
@@ -3457,6 +3491,7 @@ export const CalendarPageNoDeps = CalendarPageDef.make({
     isEventBusy: false,
     maybeEditorError: Option.none(),
     maybeConfirm: Option.none(),
+    occasionFormOpen: false,
     occasionEditingId: Option.none(),
     occasionTitle: '',
     occasionOriginDate: '',
@@ -3559,6 +3594,8 @@ export const CalendarPageNoDeps = CalendarPageDef.make({
         view: 'week',
       }),
 
+    ToggledOccasionForm: $ =>
+      $.evolve({ occasionFormOpen: !$.model.occasionFormOpen }),
     ClickedTogglePlanning: $ =>
       $.evolve({ planningOpen: !$.model.planningOpen }),
 
@@ -4043,6 +4080,7 @@ export const CalendarPageNoDeps = CalendarPageDef.make({
         onNone: () => $.model,
         onSome: occasion =>
           $.evolve({
+            occasionFormOpen: true,
             occasionEditingId: Option.some(occasion.id),
             occasionTitle: occasion.title,
             occasionOriginDate: occasion.originDate,
@@ -4098,6 +4136,7 @@ export const CalendarPageNoDeps = CalendarPageDef.make({
 
     ClickedCancelOccasionEdit: $ =>
       $.evolve({
+        occasionFormOpen: false,
         occasionEditingId: Option.none(),
         occasionTitle: '',
         occasionOriginDate: todayIn(
@@ -4111,6 +4150,7 @@ export const CalendarPageNoDeps = CalendarPageDef.make({
 
     CompletedSaveOccasion: ($, { title, isEdit }) =>
       $.evolve({
+        occasionFormOpen: false,
         occasionEditingId: Option.none(),
         occasionTitle: '',
         occasionOriginDate: todayIn(

@@ -1,4 +1,5 @@
 import { Effect, Option } from 'effect'
+import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 
@@ -175,11 +176,12 @@ describe('TasksPage', () => {
       const story = yield* Story.make(TasksPageNoDeps, props)
       story.loaded('mirror', snapshotOf(mirror))
 
+      assert.strictEqual(story.model.filtersOpen, false)
+      story.send(TasksMessage.ToggledFilters())
+      assert.strictEqual(story.model.filtersOpen, true)
       story
         .send(TasksMessage.SelectedPriorityFilter({ value: 'high' }))
         .expectExact(SaveTaskView)
-
-      assert.strictEqual(story.model.filters.priority, 'high')
 
       assert.deepStrictEqual(story.pending[0]?.command.args, {
         userId: USER_ID,
@@ -191,6 +193,9 @@ describe('TasksPage', () => {
       })
 
       story.resolve(SaveTaskView, TasksMessage.CompletedSaveTaskView())
+      story.send(TasksMessage.ToggledFilters())
+      assert.strictEqual(story.model.filtersOpen, false)
+      assert.strictEqual(story.model.filters.priority, 'high')
 
       story
         .send(TasksMessage.ToggledFilterTags({ tagIds: [TAG_ID] }))
@@ -275,6 +280,7 @@ describe('TasksPage', () => {
       const story = yield* Story.make(TasksPageNoDeps, props)
       story.loaded('mirror', snapshotOf(mirror))
 
+      assert.strictEqual(story.model.filtersOpen, false)
       assert.strictEqual(story.model.filters.priority, 'high')
       assert.strictEqual(story.model.filters.status, 'doing')
       assert.strictEqual(story.model.filters.date, 'today')
@@ -457,4 +463,52 @@ it.effect('reads the resolved display preferences from props', () =>
     assert.strictEqual(story.model.timeZone, 'Europe/Berlin')
     assert.strictEqual(story.model.digits, 'latin')
   }),
+)
+
+it.effect(
+  'quick entry defaults to today and keeps an explicit undated selection',
+  () =>
+    Effect.gen(function* () {
+      const story = yield* Story.make(TasksPageNoDeps, props)
+      story
+        .loaded('mirror', snapshotOf(mirror))
+        .send(
+          TasksMessage.TickedClock({ now: Date.parse('2026-10-30T09:00:00Z') }),
+        )
+
+      for (const date of ['2026-10-30', '']) {
+        if (date === '') {
+          story.send(TasksMessage.ClearedTaskDate({ target: 'quick' }))
+        }
+
+        story
+          .send(TasksMessage.UpdatedQuickTitle({ value: 'رزرو قطار' }))
+          .send(TasksMessage.SubmittedQuickTask())
+          .expectExact(
+            CreateTask.make({
+              title: 'رزرو قطار',
+              maybeDueDate: date === '' ? Option.none() : Option.some(date),
+              priority: 'medium',
+              maybeProjectId: Option.none(),
+              tagIds: [],
+              timeZone: 'Asia/Tehran',
+            }),
+          )
+          .resolve(
+            CreateTask,
+            TasksMessage.CompletedCreateTask({
+              taskId: TASK_ID,
+              title: 'رزرو قطار',
+            }),
+          )
+          .resolve(HtmlCommand.Focus, { found: true })
+        assert.strictEqual(story.model.quickTitle, '')
+      }
+
+      story
+        .send(TasksMessage.UpdatedQuickTitle({ value: 'سفر' }))
+        .send(TasksMessage.RequestedOpenCreate())
+      assert.strictEqual(story.model.createTitle, 'سفر')
+      assert.strictEqual(story.model.createDueDate, '')
+    }),
 )

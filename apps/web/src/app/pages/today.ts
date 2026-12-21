@@ -129,7 +129,6 @@ import {
   notesIcon,
   plusIcon,
   tasksIcon,
-  todayIcon,
 } from '../ui/icons'
 import { PageHeader } from '../ui/page'
 import {
@@ -138,6 +137,7 @@ import {
   pickerTrigger,
   type PickerMode,
 } from '../ui/picker'
+import { dueShortcuts, focusEntry, quickEntry } from '../ui/quick-entry'
 /**
  * The `/today` dashboard, its day board and the floating create overlay,
  * ported to Effect UI.
@@ -1131,7 +1131,7 @@ const KIND_LABELS: Readonly<Record<CreateKind, string>> = {
 }
 
 const KIND_DESCRIPTIONS: Readonly<Record<CreateKind, string>> = {
-  task: 'عنوان، موعد، اولویت، پروژه و برچسب‌ها را یک‌جا ثبت کنید.',
+  task: 'موعد، اولویت و پروژهٔ کار را اینجا تغییر دهید.',
   habit: 'عادت را با بسامد، یادآور، نشان و رنگ بسازید.',
   event: 'رویداد امروز را با ساعت شروع و پایان اضافه کنید.',
   occasion: 'تولد یا سالگردی که هر سال در تقویم تکرار می‌شود.',
@@ -1238,6 +1238,53 @@ const RESET_DRAFTS: Readonly<
   note: () => ({ note: initialNoteDraft() }),
 }
 
+/** Expanding the composer carries the draft and its visible date into the dialog. */
+const expandedDraft = (
+  model: TodayModel,
+  kind: CreateKind,
+  selectedDay: string,
+): Partial<TodayModel> => {
+  const title = model.quickKind === kind ? model.quickText : ''
+
+  if (kind === 'task') {
+    return {
+      task: {
+        ...model.task,
+        title,
+        dueDate: Option.orElse(model.quickDue, () => Option.some(selectedDay)),
+      },
+    }
+  }
+
+  if (kind === 'event') {
+    return {
+      event: {
+        ...model.event,
+        title,
+        date: Option.orElse(model.event.date, () => Option.some(selectedDay)),
+      },
+    }
+  }
+
+  if (kind === 'occasion') {
+    return {
+      occasion: {
+        ...model.occasion,
+        title,
+        originDate: Option.orElse(model.occasion.originDate, () =>
+          Option.some(selectedDay),
+        ),
+      },
+    }
+  }
+
+  if (kind === 'habit') {
+    return { habit: { ...model.habit, title } }
+  }
+
+  return { note: { ...model.note, title } }
+}
+
 const canSubmit = (model: TodayModel): boolean =>
   Option.match(model.maybeKind, {
     onNone: () => false,
@@ -1298,8 +1345,6 @@ const clockSubscription = Subscription.make(
 
 // ── Keyboard, focus and the undo window ───────────────────────────────────
 
-const QuickAddRef = Html.ref('TodayQuickAdd', 'input')
-
 const TaskRowRef = Html.ref('TodayTaskRow', 'button')
 
 /**
@@ -1307,10 +1352,7 @@ const TaskRowRef = Html.ref('TodayTaskRow', 'button')
  * bottom of a long list, brings the box into view first.
  */
 const focusQuickAdd = (preventScroll = true) =>
-  HtmlCommand.Focus.make({
-    ref: QuickAddRef.at('quick'),
-    options: { preventScroll },
-  }).pipe(Command.asNoop)
+  focusEntry('today-quick-title', preventScroll)
 
 const focusTaskRow = (taskId: string) =>
   HtmlCommand.Focus.make({
@@ -1401,7 +1443,7 @@ const CHIP_CLASS =
 
 /** The quick-add kind switch: one segmented row, the chosen kind filled. */
 const KIND_OPTION_CLASS =
-  'segmented-option min-w-0 cursor-pointer px-1 aria-pressed:bg-base-100 aria-pressed:font-semibold aria-pressed:text-base-content aria-pressed:shadow-panel'
+  'segmented-option min-w-0 cursor-pointer px-1 aria-pressed:bg-primary aria-pressed:font-semibold aria-pressed:text-primary-content aria-pressed:shadow-panel'
 
 const QUICK_PLACEHOLDER: Readonly<Record<CreateKind, string>> = {
   task: 'چه کاری داری؟ مثلاً خرید نان',
@@ -2325,7 +2367,9 @@ const createDialog = (
  */
 const createFab = (h: Html.H<TodayMessage>, model: TodayModel) =>
   h.div
-    .class('pointer-events-auto fixed bottom-20 end-4 z-40 lg:bottom-6')
+    .class(
+      'quick-entry-jump pointer-events-auto fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] end-4 z-40 lg:hidden',
+    )
     .children(
       h.button
         .attr('type', 'button')
@@ -2724,9 +2768,14 @@ const todayHero = (
       : `${greetingFor(clock.hour)}، ${firstName}`
 
   const taskTotal = board.late.length + board.active.length + board.done.length
-  const hasSummary = taskTotal > 0 || board.snapshot.mirror.habits.length > 0
 
-  return h.header.class('grid gap-3 sm:gap-4').children(
+  const hasSummary =
+    taskTotal > 0 ||
+    board.snapshot.mirror.habits.length > 0 ||
+    board.events.length > 0 ||
+    board.view.notes.length > 0
+
+  return h.header.class('day-header grid gap-4').children(
     h.div.class('flex flex-wrap items-end justify-between gap-3').children(
       h.div
         .class('min-w-0')
@@ -2738,7 +2787,7 @@ const todayHero = (
             .class('flex flex-wrap items-baseline gap-x-2 gap-y-0.5')
             .children(
               h.h1
-                .class('m-0 text-2xl font-bold tracking-tight')
+                .class('m-0 text-3xl font-bold tracking-tight')
                 .children(
                   board.isToday
                     ? 'امروز'
@@ -2779,11 +2828,9 @@ const todayHero = (
         ),
     ),
     h.div
-      .class(
-        'grid items-center gap-3 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-6',
-      )
+      .class(hasSummary ? 'grid items-center gap-3 xl:grid-cols-2' : 'grid')
       .children(
-        h.div.class('grid gap-2').children(
+        h.div.class('panel grid gap-2 p-1.5').children(
           dayStrip(h, board),
           board.isToday && board.weekOffset === 0
             ? undefined
@@ -2816,7 +2863,12 @@ const quickAdd = (
   board: DayBoard,
 ) => {
   const kind = model.quickKind
-  const due = Option.getOrElse(model.quickDue, () => board.selectedDay)
+
+  const due =
+    kind === 'task'
+      ? Option.getOrElse(model.quickDue, () => board.selectedDay)
+      : board.selectedDay
+
   const digits = digitsOf(board)
   const isDisabled = model.isSaving
 
@@ -2843,38 +2895,15 @@ const quickAdd = (
         },
       ]
 
-  const maybeQuickDue = model.quickDue
-
-  const openDuePicker = TodayMessage.RequestedOpenPicker({
-    field: 'quickDue',
-    value: Option.getOrElse(maybeQuickDue, () => ''),
-  })
-
-  const duePickerChip = Option.match(maybeQuickDue, {
-    onNone: () =>
-      chipButton(h, {
-        label: 'تاریخ…',
-        pressed: false,
-        ariaLabel: 'انتخاب تاریخ موعد',
-        onClick: openDuePicker,
+  const taskDayRow = dueShortcuts(h, {
+    choices: dayChips,
+    due,
+    onPick: value =>
+      TodayMessage.ClickedQuickDue({
+        value: value === board.selectedDay ? null : value,
       }),
-    onSome: value =>
-      chipButton(h, {
-        label: pickerDisplayValue('date', value) ?? value,
-        pressed: true,
-        ariaLabel: 'تغییر تاریخ موعد',
-        onClick: openDuePicker,
-      }),
+    onOpen: TodayMessage.RequestedOpenPicker({ field: 'quickDue', value: due }),
   })
-
-  const clearDueChip = Option.isSome(maybeQuickDue)
-    ? chipButton(h, {
-        label: '×',
-        pressed: false,
-        ariaLabel: 'پاک کردن تاریخ',
-        onClick: TodayMessage.ClickedQuickDue({ value: null }),
-      })
-    : undefined
 
   const priorityChoices = PRIORITY_OPTIONS.filter(
     option => option.value !== 'all',
@@ -3121,27 +3150,10 @@ const quickAdd = (
       }),
     )
 
-  const taskDayRow = h.div
-    .class('flex flex-wrap items-center gap-1.5')
-    .children(
-      h.span
-        .class('text-[0.78rem] font-medium text-base-content/60')
-        .children('موعد'),
-      dayChips.map(chip =>
-        chipButton(h, {
-          label: chip.label,
-          pressed: due === chip.value,
-          onClick: TodayMessage.ClickedQuickDue({ value: chip.value }),
-        }),
-      ),
-      duePickerChip,
-      clearDueChip,
-    )
-
   let fieldRow: View.Content<TodayMessage>
 
   if (kind === 'task') {
-    fieldRow = h.div.class('grid gap-2').children(taskDayRow, taskFields)
+    fieldRow = taskFields
   } else if (kind === 'habit') {
     fieldRow = habitFields
   } else if (kind === 'event') {
@@ -3169,15 +3181,6 @@ const quickAdd = (
 
   const isTask = kind === 'task'
 
-  // The due chip sits beside the input and names the day the task lands on;
-  // the other due shortcuts live in the details row.
-  const dueChipLabel = Option.match(maybeQuickDue, {
-    onNone: () =>
-      board.isToday ? 'امروز' : shortDayLabel(board.selectedDay, digits),
-    onSome: value => pickerDisplayValue('date', value) ?? value,
-  })
-
-  const hasPickedDue = Option.isSome(maybeQuickDue)
   const detailsId = 'today-quick-details'
 
   const details = h.div
@@ -3190,6 +3193,7 @@ const quickAdd = (
     .class(
       'inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[0.78rem] font-medium text-primary transition-colors hover:bg-primary/10',
     )
+    .attr('disabled', isDisabled ? '' : undefined)
     .on('click', TodayMessage.PickedCreateKind({ kind }))
     .children('فرم کامل', chevronLeftIcon(h, 'size-3.5'))
 
@@ -3197,12 +3201,14 @@ const quickAdd = (
     .attr('type', 'button')
     .attr('aria-expanded', model.isQuickDetailsOpen ? 'true' : 'false')
     .attr('aria-controls', detailsId)
+    .attr('aria-label', 'اولویت و پروژه')
     .class(
       'inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[0.78rem] font-medium text-base-content/70 transition-colors hover:bg-base-200 hover:text-base-content',
     )
     .on('click', TodayMessage.ToggledQuickDetails())
     .children(
-      'موعد، اولویت و پروژه',
+      h.span.class('sm:hidden').children('بیشتر'),
+      h.span.class('hidden sm:inline').children('اولویت و پروژه'),
       h.span
         .attr('aria-hidden', 'true')
         .attr('data-expanded', model.isQuickDetailsOpen ? 'true' : 'false')
@@ -3212,78 +3218,58 @@ const quickAdd = (
 
   return h.section
     .attr('aria-label', 'افزودن سریع')
-    .class(
-      'grid gap-3 rounded-3xl border border-base-300 bg-base-100 p-3 shadow-soft sm:p-4',
-    )
+    .class('composer panel grid min-w-0 grid-cols-1 gap-2 p-3 sm:p-4')
     .children(
       h.div
         .attr('role', 'group')
         .attr('aria-label', 'نوع')
-        .class('segmented grid w-full auto-cols-fr grid-flow-col gap-1')
+        .class(
+          'segmented grid w-full auto-cols-fr grid-flow-col gap-1 sm:max-w-md',
+        )
         .children(
           CREATE_KINDS.map(item =>
             h.button
               .attr('type', 'button')
               .attr('aria-pressed', item === kind ? 'true' : 'false')
               .class(KIND_OPTION_CLASS)
+              .attr('disabled', isDisabled ? '' : undefined)
               .on('click', TodayMessage.PickedQuickKind({ kind: item }))
               .children(QUICK_KIND_LABELS[item]),
           ),
         ),
       h.form
-        .class('flex items-center gap-2')
+        .class('min-w-0')
         .on('submit', TodayMessage.SubmittedQuickAdd())
         .children(
-          h.input
-            .attr('type', 'text')
-            .attr('aria-label', 'افزودن سریع')
-            .attr('placeholder', QUICK_PLACEHOLDER[kind])
-            .attr('autocomplete', 'off')
-            .attr('disabled', isDisabled ? '' : undefined)
-            .class('field-input min-h-11 min-w-0 flex-1')
-            .value(model.quickText)
-            .on('input', ({ value }) =>
-              TodayMessage.UpdatedQuickText({ value }),
-            )
-            .ref(QuickAddRef.at('quick')),
-          isTask
-            ? chipButton(h, {
-                label: dueChipLabel,
-                pressed: hasPickedDue,
-                ariaLabel: hasPickedDue
-                  ? 'تغییر تاریخ موعد'
-                  : 'انتخاب تاریخ موعد',
-                onClick: openDuePicker,
-              })
-            : undefined,
-          actionButton(h, {
-            type: 'submit',
-            variant: 'primary',
-            loading: isDisabled,
-            disabled: isDisabled || model.quickText.trim() === '',
-          }).children(plusIcon(h, 'size-4'), 'افزودن'),
+          quickEntry(h, {
+            id: 'today-quick-title',
+            label: 'افزودن سریع',
+            placeholder: QUICK_PLACEHOLDER[kind],
+            value: model.quickText,
+            busy: isDisabled,
+            submitLabel: 'افزودن',
+            onUpdate: value => TodayMessage.UpdatedQuickText({ value }),
+          }),
         ),
       isTask
         ? h.div
-            .class(
-              'flex flex-wrap items-center justify-between gap-2 border-t border-base-300/60 pt-2',
-            )
-            .children(detailsToggle, fullFormLink)
+            .class('flex flex-wrap items-center justify-between gap-1')
+            .children(taskDayRow, detailsToggle)
         : undefined,
       isTask && !model.isQuickDetailsOpen ? undefined : details,
-      isTask
+      isTask && !model.isQuickDetailsOpen
         ? undefined
-        : h.div
-            .class('flex justify-end border-t border-base-300/60 pt-2')
-            .children(fullFormLink),
-      h.p
-        .class('m-0 text-[0.76rem] leading-5 text-base-content/50')
-        .children(
-          hint,
-          h.span
-            .class('hidden pointer-fine:inline')
-            .children(' · Enter می‌سازد · C پرش · J/K حرکت · Space انجام'),
-        ),
+        : h.div.class('flex justify-end').children(fullFormLink),
+      isTask && !model.isQuickDetailsOpen
+        ? undefined
+        : h.p
+            .class('m-0 text-[0.76rem] leading-5 text-base-content/70')
+            .children(
+              hint,
+              h.span
+                .class('hidden pointer-fine:inline')
+                .children(' · Enter می‌سازد · C پرش · J/K حرکت · Space انجام'),
+            ),
     )
 }
 
@@ -3519,15 +3505,17 @@ const taskRow = (
     )
   }
 
-  meta.push(
-    h.span
-      .class('tabular-nums')
-      .children(
-        task.dueAt === null
-          ? dueLabel(task, board.bounds, digitsOf(board))
-          : timeLabel(task.dueAt, board.view.timeZone, digitsOf(board)),
-      ),
-  )
+  if (isLate || task.dueAt !== null || task.dueDate !== board.selectedDay) {
+    meta.push(
+      h.span
+        .class('tabular-nums')
+        .children(
+          task.dueAt === null
+            ? dueLabel(task, board.bounds, digitsOf(board))
+            : timeLabel(task.dueAt, board.view.timeZone, digitsOf(board)),
+        ),
+    )
+  }
 
   return h.li
     .key(task.id)
@@ -3543,8 +3531,7 @@ const taskRow = (
           circle: true,
           ariaLabel: `انجام ${task.title}`,
           title: 'انجام دادن',
-          class:
-            'mt-1 size-10 flex-none border-[1.5px] border-base-300 p-0 text-base-content/70',
+          class: 'task-check mt-1 flex-none',
           onClick: TodayMessage.ClickedCompleteTask({
             taskId: task.id,
             title: task.title,
@@ -4401,24 +4388,34 @@ export const TodayPageNoDeps = TodayPageDef.make({
         : $.model,
 
     PickedCreateKind: ($, { kind }) =>
-      $.set({
-        ...$.model,
-        ...RESET_DRAFTS[kind]($.model),
-        maybeKind: Option.some(kind),
-        isSaving: false,
-        maybeError: Option.none(),
-        maybePicker: Option.none(),
-        maybeOpenSelect: Option.none(),
-      }),
+      $.model.isSaving
+        ? $.model
+        : $.set({
+            ...$.model,
+            ...expandedDraft(
+              $.model,
+              kind,
+              Option.getOrElse($.model.maybeSelectedDay, () =>
+                todayOf($.model.now, displayOf($.props.preferences).timeZone),
+              ),
+            ),
+            maybeKind: Option.some(kind),
+            isSaving: false,
+            maybeError: Option.none(),
+            maybePicker: Option.none(),
+            maybeOpenSelect: Option.none(),
+          }),
 
     RequestedCloseCreate: $ =>
-      $.evolve({
-        maybeKind: Option.none(),
-        isSaving: false,
-        maybeError: Option.none(),
-        maybePicker: Option.none(),
-        maybeOpenSelect: Option.none(),
-      }),
+      $.model.isSaving
+        ? $.model
+        : $.evolve({
+            maybeKind: Option.none(),
+            isSaving: false,
+            maybeError: Option.none(),
+            maybePicker: Option.none(),
+            maybeOpenSelect: Option.none(),
+          }),
 
     RequestedOpenPicker: ($, { field, value }) =>
       $.evolve({
@@ -4701,8 +4698,12 @@ export const TodayPageNoDeps = TodayPageDef.make({
       )
     },
 
-    CompletedCreate: ($, { kind, id, label }) =>
-      $.set({
+    CompletedCreate: ($, { kind, id, label }) => {
+      const quick = Option.isNone($.model.maybeKind)
+      const unchanged = quick && $.model.quickText.trim() === label
+      const clearTitle = quick ? unchanged : $.model.quickKind === kind
+
+      const saved = $.set({
         ...$.model,
         ...RESET_DRAFTS[kind]($.model),
         maybeKind: Option.none(),
@@ -4710,10 +4711,15 @@ export const TodayPageNoDeps = TodayPageDef.make({
         maybeError: Option.none(),
         maybePicker: Option.none(),
         maybeOpenSelect: Option.none(),
-        quickText: '',
-        quickDue: Option.none(),
+        isQuickDetailsOpen:
+          kind === 'task' ? false : $.model.isQuickDetailsOpen,
+        quickText: clearTitle ? '' : $.model.quickText,
+        quickDue: kind === 'task' && !quick ? Option.none() : $.model.quickDue,
         announcement: `ساخته شد: ${label}`,
-      }).run(NotifyCreated.make({ kind, entityId: id, label })),
+      }).run(NotifyCreated.make({ kind, entityId: id, label }))
+
+      return unchanged ? saved.run(focusQuickAdd()) : saved
+    },
 
     FailedCreate: ($, { message }) =>
       $.evolve({ isSaving: false, maybeError: Option.some(message) }),
@@ -4723,6 +4729,7 @@ export const TodayPageNoDeps = TodayPageDef.make({
     SelectedDay: ($, { date }) =>
       $.evolve({
         maybeSelectedDay: Option.some(date),
+        quickDue: Option.none(),
         maybeEditTask: Option.none(),
         maybeFocusedTask: Option.none(),
       }),
@@ -4730,6 +4737,7 @@ export const TodayPageNoDeps = TodayPageDef.make({
     ClickedToday: $ =>
       $.evolve({
         maybeSelectedDay: Option.none(),
+        quickDue: Option.none(),
         weekOffset: 0,
         maybeEditTask: Option.none(),
         maybeFocusedTask: Option.none(),
@@ -4741,6 +4749,7 @@ export const TodayPageNoDeps = TodayPageDef.make({
       const day = Option.getOrElse($.model.maybeSelectedDay, () => bounds.today)
 
       return $.evolve({
+        quickDue: Option.none(),
         weekOffset: $.model.weekOffset - 1,
         maybeSelectedDay: Option.some(shiftLocalDate(day, -7)),
         maybeEditTask: Option.none(),
@@ -4754,6 +4763,7 @@ export const TodayPageNoDeps = TodayPageDef.make({
       const day = Option.getOrElse($.model.maybeSelectedDay, () => bounds.today)
 
       return $.evolve({
+        quickDue: Option.none(),
         weekOffset: $.model.weekOffset + 1,
         maybeSelectedDay: Option.some(shiftLocalDate(day, 7)),
         maybeEditTask: Option.none(),
@@ -4787,9 +4797,15 @@ export const TodayPageNoDeps = TodayPageDef.make({
       const display = displayOf($.props.preferences)
       const bounds = boundsFor(display.timeZone, $.model.now)
 
-      const day = Option.getOrElse($.model.quickDue, () =>
-        Option.getOrElse($.model.maybeSelectedDay, () => bounds.today),
+      const selectedDay = Option.getOrElse(
+        $.model.maybeSelectedDay,
+        () => bounds.today,
       )
+
+      const day =
+        $.model.quickKind === 'task'
+          ? Option.getOrElse($.model.quickDue, () => selectedDay)
+          : selectedDay
 
       const saving = $.set({
         ...$.model,
@@ -5253,15 +5269,6 @@ export const TodayPageNoDeps = TodayPageDef.make({
                   .children(
                     'آفلاین هستید: نمایش از حافظهٔ محلی است و تغییرها بعداً همگام می‌شوند.',
                   ),
-            snapshot.pending > 0
-              ? h.p
-                  .attr('role', 'status')
-                  .attr('aria-live', 'polite')
-                  .class('m-0 text-[0.78rem] leading-6 text-base-content/70')
-                  .children(
-                    `${localizeDigits(snapshot.pending, display.digits)} تغییر در صف همگام‌سازی است.`,
-                  )
-              : undefined,
             snapshot.status === 'failed'
               ? InlineAlert(
                   h,
@@ -5281,30 +5288,37 @@ export const TodayPageNoDeps = TodayPageDef.make({
                   quickAdd(h, model, board),
                   nextUp(h, model, board),
                   isEmpty && board.isToday
-                    ? EmptyState(h, {
-                        title: 'امروز در دست توست.',
-                        description:
-                          'هنوز چیزی برای امروز ثبت نشده. از کادر بالا شروع کن.',
-                        icon: todayIcon(h, 'size-6'),
-                        action: h.div
-                          .class(
-                            'flex flex-wrap items-center justify-center gap-2',
-                          )
-                          .children(
-                            h.a
-                              .attr('href', AppRoute.Tasks.href())
-                              .class('btn btn-outline btn-sm')
-                              .children('یک کار'),
+                    ? h.section.class('day-empty').children(
+                        h.div.class('grid justify-items-start gap-2').children(
+                          h.h2
+                            .class('m-0 text-xl font-bold')
+                            .children('امروز در دست توست.'),
+                          h.p
+                            .class('m-0 text-sm leading-7 text-base-content/75')
+                            .children(
+                              'هنوز چیزی برای امروز ثبت نشده. از کجا شروع کنیم؟',
+                            ),
+                          h.div.class('mt-2 flex flex-wrap gap-2').children(
+                            actionButton(h, {
+                              size: 'sm',
+                              onClick: TodayMessage.PickedCreateKind({
+                                kind: 'task',
+                              }),
+                            }).children(plusIcon(h, 'size-4'), 'یک کار'),
+                            actionButton(h, {
+                              variant: 'outline',
+                              size: 'sm',
+                              onClick: TodayMessage.PickedCreateKind({
+                                kind: 'habit',
+                              }),
+                            }).children('یک عادت'),
                             h.a
                               .attr('href', AppRoute.Reminders.href())
                               .class('btn btn-outline btn-sm')
                               .children('یک یادآور'),
-                            h.a
-                              .attr('href', AppRoute.Habits.href())
-                              .class('btn btn-outline btn-sm')
-                              .children('یک عادت'),
                           ),
-                      })
+                        ),
+                      )
                     : panels,
                 ),
                 hasRail ? rail(h, board) : undefined,

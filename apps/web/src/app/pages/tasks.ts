@@ -19,7 +19,6 @@ import {
   Dialog,
   Field,
   Form,
-  Input,
   Menu,
   RadioGroup,
   Select,
@@ -86,9 +85,16 @@ import { actionButton } from '../ui/button'
 import { ConfirmDialog } from '../ui/confirm'
 import { EmptyState, InlineAlert } from '../ui/feedback'
 import { textAreaField, textField } from '../ui/field'
-import { checkIcon, chevronDownIcon, plusIcon } from '../ui/icons'
+import {
+  calendarIcon,
+  tasksIcon,
+  todayIcon,
+  checkIcon,
+  chevronDownIcon,
+} from '../ui/icons'
 import { PageHeader } from '../ui/page'
 import { JalaliPicker, pickerDisplayValue, pickerTrigger } from '../ui/picker'
+import { dueShortcuts, focusEntry, quickEntry } from '../ui/quick-entry'
 
 /**
  * `/tasks`, the mirror-first board, ported from the Foldkit
@@ -135,11 +141,20 @@ const TaskSelectKey = Schema.Literals([
 
 type TaskSelectKey = typeof TaskSelectKey.Type
 
-const TaskDateTarget = Schema.Literals(['create', 'edit'])
+const TaskDateTarget = Schema.Literals(['create', 'edit', 'quick'])
 
 type TaskDateTarget = typeof TaskDateTarget.Type
 
-const TaskMenuAction = Schema.Literals(['edit', 'start', 'stop', 'delete'])
+const TaskMenuAction = Schema.Literals([
+  'edit',
+  'start',
+  'stop',
+  'today',
+  'tomorrow',
+  'nextWeek',
+  'undated',
+  'delete',
+])
 
 type TaskMenuAction = typeof TaskMenuAction.Type
 
@@ -180,6 +195,7 @@ export const TasksMessage = UiSchema.TaggedEnum({
   SelectedCreatePriority: { value: Schema.String },
   SelectedCreateProject: { value: Schema.String },
   ToggledCreateTags: { tagIds: Schema.Array(Schema.String) },
+  RequestedQuickDate: {},
   RequestedCreateDate: {},
   RequestedEditDate: {},
   RequestedCloseTaskDate: {},
@@ -252,6 +268,7 @@ export const TasksMessage = UiSchema.TaggedEnum({
   CompletedDeleteTask: { title: Schema.String },
   FailedDeleteTask: { message: Schema.String },
 
+  ToggledFilters: {},
   ToggledHistory: { open: Schema.Boolean },
 
   CompletedSaveTaskView: {},
@@ -624,7 +641,10 @@ const TasksModel = Schema.Struct({
   sort: TaskSort,
   maybeOpenSelect: Schema.Option(TaskSelectKey),
   quickTitle: Schema.String,
+  // None follows today across midnight. An empty picker value means no date.
+  quickDue: Schema.Option(Schema.String),
   isQuickCreating: Schema.Boolean,
+  maybeCreatedId: Schema.Option(Schema.String),
   isCreateOpen: Schema.Boolean,
   createTitle: Schema.String,
   createDueDate: Schema.String,
@@ -647,6 +667,7 @@ const TasksModel = Schema.Struct({
   maybeTaskDateTarget: Schema.Option(TaskDateTarget),
   maybePendingDelete: Schema.Option(PendingDelete),
   maybeLastCompleted: Schema.Option(CompletedTask),
+  filtersOpen: Schema.Boolean,
   isHistoryOpen: Schema.Boolean,
   maybeError: Schema.Option(Schema.String),
   announcement: Schema.String,
@@ -674,6 +695,10 @@ const TASK_MENU_LABELS: Readonly<Record<TaskMenuAction, string>> = {
   edit: 'ویرایش',
   start: 'شروع',
   stop: 'توقف',
+  today: 'انتقال به امروز',
+  tomorrow: 'انتقال به فردا',
+  nextWeek: 'انتقال به هفتهٔ بعد',
+  undated: 'حذف موعد',
   delete: 'حذف',
 }
 
@@ -731,8 +756,40 @@ const todayOf = (model: TasksModel): string =>
     onSome: now => boundsFor(model.timeZone, now).today,
   })
 
+const dateChange = (
+  model: TasksModel,
+  target: TaskDateTarget,
+  value: string,
+) => {
+  const maybeTaskDateTarget = Option.none<TaskDateTarget>()
+
+  if (target === 'quick') {
+    return {
+      maybeTaskDateTarget,
+      quickDue:
+        value === todayOf(model) ? Option.none<string>() : Option.some(value),
+    }
+  }
+
+  return target === 'create'
+    ? { maybeTaskDateTarget, createDueDate: value }
+    : { maybeTaskDateTarget, editDueDate: value }
+}
+
+const quickDueOf = (model: TasksModel) =>
+  Option.getOrElse(model.quickDue, () => todayOf(model))
+
+const scheduleActions = (bounds: TaskBucketBounds) =>
+  [
+    { value: 'today', date: bounds.today },
+    { value: 'tomorrow', date: bounds.tomorrow },
+    { value: 'nextWeek', date: shiftLocalDate(bounds.today, 7) },
+    { value: 'undated', date: null },
+  ] as const
+
 const taskMenuItems = (
   task: TaskRow,
+  bounds: TaskBucketBounds,
 ): ReadonlyArray<{
   readonly value: TaskMenuAction
   readonly label: string
@@ -741,12 +798,16 @@ const taskMenuItems = (
   task.status === 'doing'
     ? { value: 'stop', label: TASK_MENU_LABELS.stop }
     : { value: 'start', label: TASK_MENU_LABELS.start },
+  ...scheduleActions(bounds)
+    .filter(item => item.date !== task.dueDate)
+    .map(({ value }) => ({ value, label: TASK_MENU_LABELS[value] })),
   { value: 'delete', label: TASK_MENU_LABELS.delete },
 ]
 
 const taskActionMessage = (
   task: TaskRow,
   action: TaskMenuAction,
+  bounds: TaskBucketBounds,
 ): TasksMessage => {
   if (action === 'edit') {
     return TasksMessage.RequestedOpenEdit({
@@ -775,9 +836,21 @@ const taskActionMessage = (
     })
   }
 
-  return TasksMessage.ClickedDeleteTask({
+  if (action === 'delete') {
+    return TasksMessage.ClickedDeleteTask({
+      taskId: task.id,
+      title: task.title,
+    })
+  }
+
+  const destination = scheduleActions(bounds).find(
+    item => item.value === action,
+  )
+
+  return TasksMessage.ClickedMoveTask({
     taskId: task.id,
     title: task.title,
+    maybeDueDate: Option.fromNullishOr(destination?.date),
   })
 }
 
@@ -787,7 +860,6 @@ const CHIP_CLASS: string = [
   'inline-flex max-w-full items-center gap-1 rounded-full border border-base-300 bg-base-200 px-2 py-0.5 text-[0.7rem] leading-6 text-base-content/70 wrap-anywhere',
   'data-[tone=overdue]:border-warning/35 data-[tone=overdue]:bg-warning/12 data-[tone=overdue]:text-warning',
   'data-[tone=high]:border-error/30 data-[tone=high]:bg-error/10 data-[tone=high]:text-error',
-  'data-[tone=pending]:border-warning/30 data-[tone=pending]:bg-warning/12 data-[tone=pending]:text-warning',
   'data-[tone=error]:border-error/35 data-[tone=error]:bg-error/12 data-[tone=error]:text-error',
 ].join(' ')
 
@@ -798,11 +870,6 @@ const TAG_CLASS: string = [
   'text-[color:color-mix(in_oklch,var(--tag-color)_70%,var(--color-base-content))]',
   'data-[checked]:bg-[color:color-mix(in_oklch,var(--tag-color)_30%,var(--color-base-100))]',
   'data-[checked]:font-semibold',
-].join(' ')
-
-const MOVE_BUTTON_CLASS: string = [
-  'inline-flex min-h-8 items-center rounded-full border border-base-300 bg-base-100 px-2.5 text-[0.68rem] text-base-content/70 transition-colors',
-  'hover:border-primary hover:bg-primary/8 hover:text-primary',
 ].join(' ')
 
 const QUIET_CLASS = 'm-0 text-[0.78rem] leading-7 text-base-content/70'
@@ -1038,51 +1105,43 @@ const taskMeta = (
   task: TaskRow,
   projects: ReadonlyArray<ProjectRow>,
   tags: ReadonlyArray<TagRow>,
-  isPending: boolean,
 ) => {
   const project = projectOf(projects, task.projectId)
 
-  return h.div.class('flex min-w-0 flex-wrap items-center gap-1').children(
-    dueChip(h, model, view, task),
-    task.priority === 'high'
-      ? chip(h, `اولویت: ${priorityLabel(task.priority)}`, 'high')
-      : undefined,
-    task.status === 'doing' ? chip(h, 'در حال انجام') : undefined,
-    project === undefined ? undefined : chip(h, project.title),
-    tagsOfTask(tags, task.tagIds).map(tag =>
-      h.span
-        .key(tag.id)
-        .class(TAG_CLASS)
-        .attr('style', `--tag-color: ${tagColor(tag)}`)
-        .children(tag.name),
-    ),
-    isPending ? chip(h, 'در صف', 'pending', 'در انتظار همگام‌سازی') : undefined,
-    task.hasSyncError
-      ? chip(h, 'خطای همگام‌سازی', 'error', 'ذخیره در سرور ناموفق بود')
-      : undefined,
-  )
+  return h.div
+    .class('ms-10 flex min-w-0 flex-wrap items-center gap-1 empty:hidden')
+    .children(
+      task.dueAt !== null ||
+        (task.dueDate !== null &&
+          task.dueDate !== view.bounds.today &&
+          task.dueDate !== view.bounds.tomorrow)
+        ? dueChip(h, model, view, task)
+        : undefined,
+      task.priority === 'high'
+        ? chip(h, `اولویت: ${priorityLabel(task.priority)}`, 'high')
+        : undefined,
+      task.status === 'doing' ? chip(h, 'در حال انجام') : undefined,
+      project === undefined ? undefined : chip(h, project.title),
+      tagsOfTask(tags, task.tagIds).map(tag =>
+        h.span
+          .key(tag.id)
+          .class(TAG_CLASS)
+          .attr('style', `--tag-color: ${tagColor(tag)}`)
+          .children(tag.name),
+      ),
+      task.hasSyncError
+        ? chip(h, 'خطای همگام‌سازی', 'error', 'ذخیره در سرور ناموفق بود')
+        : undefined,
+    )
 }
 
-const moveAction = (
+const taskMenu = (
   h: Html.H<TasksMessage>,
   task: TaskRow,
-  label: string,
-  maybeDueDate: Option.Option<string>,
-) =>
-  actionButton(h, {
-    variant: 'outline',
-    size: 'xs',
-    ariaLabel: label,
-    class: MOVE_BUTTON_CLASS,
-    onClick: TasksMessage.ClickedMoveTask({
-      taskId: task.id,
-      title: task.title,
-      maybeDueDate,
-    }),
-  }).children(label)
-
-const taskMenu = (h: Html.H<TasksMessage>, task: TaskRow, isOpen: boolean) => {
-  const items = taskMenuItems(task)
+  isOpen: boolean,
+  bounds: TaskBucketBounds,
+) => {
+  const items = taskMenuItems(task, bounds)
 
   return Menu(h, {
     key: `${task.id}-actions`,
@@ -1094,7 +1153,7 @@ const taskMenu = (h: Html.H<TasksMessage>, task: TaskRow, isOpen: boolean) => {
       Picked: ({ value }) =>
         Option.match(decodeMenuAction(value), {
           onNone: () => undefined,
-          onSome: action => taskActionMessage(task, action),
+          onSome: action => taskActionMessage(task, action, bounds),
         }),
       Highlighted: () => undefined,
       RequestedQuery: () => undefined,
@@ -1135,8 +1194,9 @@ const taskRow = (
 ) =>
   h.li
     .key(task.id)
+    .attr('id', `task-${task.id}`)
     .class(
-      'grid min-w-0 gap-2 rounded-2xl border border-base-300/80 bg-base-100 p-3 shadow-xs transition-colors hover:border-base-300',
+      'task-line grid min-w-0 scroll-mt-24 gap-1 border-t border-base-300/80 py-2 last:pb-0 target:bg-primary/10',
     )
     .children(
       h.div.class('flex min-w-0 items-start gap-2.5').children(
@@ -1147,7 +1207,7 @@ const taskRow = (
           ariaLabel: `انجام دادن: ${task.title}`,
           title: 'انجام دادن',
           class:
-            'relative mt-0.5 size-5 flex-none rounded-md border-[1.5px] border-base-300 p-0 text-[0.62rem] leading-none text-transparent hover:border-primary hover:text-primary before:absolute before:-inset-2 before:content-[""]',
+            'task-check relative flex-none before:absolute before:-inset-1 before:content-[""]',
           onClick: TasksMessage.ClickedCompleteTask({
             taskId: task.id,
             title: task.title,
@@ -1158,7 +1218,7 @@ const taskRow = (
           variant: 'ghost',
           size: 'sm',
           class:
-            'min-h-0 min-w-0 flex-1 justify-start p-0 text-start text-[0.9rem] leading-7 font-semibold hover:text-primary',
+            'task-title min-w-0 flex-1 text-start text-[0.95rem] leading-7 font-semibold hover:text-primary',
           onClick: TasksMessage.RequestedOpenEdit({
             taskId: task.id,
             title: task.title,
@@ -1170,37 +1230,30 @@ const taskRow = (
             tagIds: task.tagIds,
           }),
         }).children(task.title),
-        taskMenu(h, task, Option.contains(model.maybeOpenTaskMenu, task.id)),
+        pendingIds.has(task.id)
+          ? h.span
+              .attr('role', 'img')
+              .attr('aria-label', 'در انتظار همگام‌سازی')
+              .attr('title', 'در انتظار همگام‌سازی')
+              .class(
+                'size-1.5 flex-none self-center rounded-full bg-warning/65',
+              )
+          : undefined,
+        taskMenu(
+          h,
+          task,
+          Option.contains(model.maybeOpenTaskMenu, task.id),
+          view.bounds,
+        ),
       ),
       task.description === null || task.description === ''
         ? undefined
         : h.p
             .class(
-              'm-0 text-[0.8rem] leading-6 text-base-content/70 wrap-anywhere',
+              'm-0 ms-10 line-clamp-2 text-[0.8rem] leading-6 text-base-content/70 wrap-anywhere',
             )
             .children(task.description),
-      taskMeta(h, model, view, task, projects, tags, pendingIds.has(task.id)),
-      h.div
-        .attr('role', 'group')
-        .attr('aria-label', `جابه‌جایی ${task.title}`)
-        .class('flex flex-wrap gap-1')
-        .children(
-          task.dueDate === view.bounds.today
-            ? undefined
-            : moveAction(h, task, 'امروز', Option.some(view.bounds.today)),
-          task.dueDate === view.bounds.tomorrow
-            ? undefined
-            : moveAction(h, task, 'فردا', Option.some(view.bounds.tomorrow)),
-          moveAction(
-            h,
-            task,
-            'هفتهٔ بعد',
-            Option.some(shiftLocalDate(view.bounds.today, 7)),
-          ),
-          task.dueDate === null
-            ? undefined
-            : moveAction(h, task, 'بدون تاریخ', Option.none()),
-        ),
+      taskMeta(h, model, view, task, projects, tags),
     )
 
 const boardSection = (
@@ -1212,22 +1265,29 @@ const boardSection = (
   tags: ReadonlyArray<TagRow>,
   pendingIds: ReadonlySet<string>,
 ) => {
+  const boardIcon = {
+    today: todayIcon,
+    upcoming: calendarIcon,
+    inbox: tasksIcon,
+  }[board.key]
+
   const copy = BOARD_COPY[board.key]
   const headingId = `tasks-board-${board.key}`
   const groups = Array.filter(board.groups, group => group.tasks.length > 0)
 
   return h.section
     .key(board.key)
+    .attr('data-empty', board.count === 0 ? 'true' : 'false')
     .attr('aria-labelledby', headingId)
     .class(
-      'grid min-w-0 content-start gap-2 rounded-3xl border border-base-300/70 bg-base-100/60 p-3 shadow-soft',
+      'panel grid min-w-0 content-start gap-2 p-4 max-md:data-[empty=true]:order-last',
     )
     .children(
       h.div.class('flex flex-wrap items-center justify-between gap-2').children(
         h.h2
           .attr('id', headingId)
-          .class('m-0 text-sm font-semibold tracking-tight')
-          .children(copy.title),
+          .class('m-0 flex items-center gap-2 text-base font-bold')
+          .children(boardIcon(h, 'size-5 text-primary'), copy.title),
         h.span
           .attr(
             'aria-label',
@@ -1239,10 +1299,20 @@ const boardSection = (
           .children(localizeDigits(board.count, model.digits)),
       ),
       h.p
-        .class('m-0 text-[0.76rem] leading-6 text-base-content/70')
+        .class(
+          'm-0 hidden text-[0.76rem] leading-6 text-base-content/70 md:block',
+        )
         .children(copy.subtitle),
       board.count === 0
-        ? EmptyState(h, copy.empty)
+        ? h.p
+            .class(
+              'm-0 grid text-sm leading-7 text-base-content/70 md:min-h-24 md:place-items-center md:rounded-xl md:bg-base-200/70 md:px-3 md:text-center',
+            )
+            .children(
+              activeFilterCount(model.filters) > 0
+                ? 'کاری با این فیلترها پیدا نشد.'
+                : copy.empty,
+            )
         : h.div.class('grid min-w-0 gap-2').children(
             groups.map(group =>
               h.div
@@ -1292,98 +1362,106 @@ const filterPanel = (
   const isOpen = (key: TaskSelectKey) =>
     Option.contains(model.maybeOpenSelect, key)
 
-  return h.div.class('grid min-w-0 gap-3').children(
-    h.header
-      .class('grid gap-0.5')
-      .children(
-        h.h2.class('m-0 text-[0.95rem] font-bold').children('فیلتر و مرتب‌سازی'),
-        h.p
-          .class(QUIET_CLASS)
-          .children(
-            `${localizeDigits(view.total, model.digits)} کار · امروز ${localizeDigits(
-              view.counts.today,
-              model.digits,
-            )} · آینده ${localizeDigits(
-              view.counts.upcoming,
-              model.digits,
-            )} · بدون تاریخ ${localizeDigits(view.counts.inbox, model.digits)}`,
-          ),
-      ),
-    taskSelect(h, {
-      key: 'filter-project',
-      label: 'پروژه',
-      value: projectFilterValue(model.filters.project),
-      items: filterProjectItems(projects, counts, model.digits),
-      isOpen: isOpen('filter-project'),
-      onPick: value => TasksMessage.SelectedProjectFilter({ value }),
-    }),
-    taskSelect(h, {
-      key: 'filter-priority',
-      label: 'اولویت',
-      value: model.filters.priority,
-      items: PRIORITY_OPTIONS,
-      isOpen: isOpen('filter-priority'),
-      onPick: value => TasksMessage.SelectedPriorityFilter({ value }),
-    }),
-    segmentedField(h, {
-      key: 'filter-status',
-      label: 'وضعیت',
-      value: model.filters.status,
-      items: STATUS_OPTIONS,
-      onPick: value => TasksMessage.SelectedStatusFilter({ value }),
-    }),
-    taskSelect(h, {
-      key: 'filter-date',
-      label: 'زمان',
-      value: model.filters.date,
-      items: DATE_OPTIONS,
-      isOpen: isOpen('filter-date'),
-      onPick: value => TasksMessage.SelectedDateFilter({ value }),
-    }),
-    tagList(h, {
-      key: 'filter-tags',
-      label:
-        model.filters.tagIds.length > 0
-          ? `برچسب‌ها (${localizeDigits(
-              model.filters.tagIds.length,
-              model.digits,
-            )})`
-          : 'برچسب‌ها',
-      tags: snapshot.mirror.tags,
-      selectedIds: model.filters.tagIds,
-      onChange: tagIds => TasksMessage.ToggledFilterTags({ tagIds }),
-    }),
-    h.div.class('grid grid-cols-[minmax(0,1fr)_auto] items-end gap-1').children(
+  return h.div
+    .class('grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-3')
+    .children(
+      h.header
+        .class('col-span-full grid gap-0.5')
+        .children(
+          h.h2
+            .class('m-0 text-[0.95rem] font-bold')
+            .children('فیلتر و مرتب‌سازی'),
+          h.p
+            .class(QUIET_CLASS)
+            .children(
+              `${localizeDigits(view.total, model.digits)} کار · امروز ${localizeDigits(
+                view.counts.today,
+                model.digits,
+              )} · آینده ${localizeDigits(
+                view.counts.upcoming,
+                model.digits,
+              )} · بدون تاریخ ${localizeDigits(view.counts.inbox, model.digits)}`,
+            ),
+        ),
       taskSelect(h, {
-        key: 'filter-sort',
-        label: 'مرتب‌سازی',
-        value: model.sort.by,
-        items: SORT_ITEMS,
-        isOpen: isOpen('filter-sort'),
-        onPick: value => TasksMessage.SelectedSortField({ value }),
+        key: 'filter-project',
+        label: 'پروژه',
+        value: projectFilterValue(model.filters.project),
+        items: filterProjectItems(projects, counts, model.digits),
+        isOpen: isOpen('filter-project'),
+        onPick: value => TasksMessage.SelectedProjectFilter({ value }),
       }),
-      actionButton(h, {
-        variant: 'outline',
-        size: 'sm',
-        ariaLabel:
-          model.sort.direction === 'asc' ? 'مرتب‌سازی صعودی' : 'مرتب‌سازی نزولی',
-        title: model.sort.direction === 'asc' ? 'صعودی' : 'نزولی',
-        onClick: TasksMessage.ToggledSortDirection(),
-      }).children(model.sort.direction === 'asc' ? '↑' : '↓'),
-    ),
-    active > 0
-      ? actionButton(h, {
-          variant: 'ghost',
-          size: 'sm',
-          onClick: TasksMessage.ClickedClearFilters(),
-        }).children(
-          `پاک کردن فیلترها (${localizeDigits(active, model.digits)})`,
-        )
-      : undefined,
-    h.p
-      .class('m-0 text-[0.72rem] leading-6 text-base-content/70')
-      .children('فیلترها و مرتب‌سازی روی همین دستگاه ذخیره می‌شوند.'),
-  )
+      taskSelect(h, {
+        key: 'filter-priority',
+        label: 'اولویت',
+        value: model.filters.priority,
+        items: PRIORITY_OPTIONS,
+        isOpen: isOpen('filter-priority'),
+        onPick: value => TasksMessage.SelectedPriorityFilter({ value }),
+      }),
+      segmentedField(h, {
+        key: 'filter-status',
+        label: 'وضعیت',
+        value: model.filters.status,
+        items: STATUS_OPTIONS,
+        onPick: value => TasksMessage.SelectedStatusFilter({ value }),
+      }),
+      taskSelect(h, {
+        key: 'filter-date',
+        label: 'زمان',
+        value: model.filters.date,
+        items: DATE_OPTIONS,
+        isOpen: isOpen('filter-date'),
+        onPick: value => TasksMessage.SelectedDateFilter({ value }),
+      }),
+      tagList(h, {
+        key: 'filter-tags',
+        label:
+          model.filters.tagIds.length > 0
+            ? `برچسب‌ها (${localizeDigits(
+                model.filters.tagIds.length,
+                model.digits,
+              )})`
+            : 'برچسب‌ها',
+        tags: snapshot.mirror.tags,
+        selectedIds: model.filters.tagIds,
+        onChange: tagIds => TasksMessage.ToggledFilterTags({ tagIds }),
+      }),
+      h.div
+        .class('grid grid-cols-[minmax(0,1fr)_auto] items-end gap-1')
+        .children(
+          taskSelect(h, {
+            key: 'filter-sort',
+            label: 'مرتب‌سازی',
+            value: model.sort.by,
+            items: SORT_ITEMS,
+            isOpen: isOpen('filter-sort'),
+            onPick: value => TasksMessage.SelectedSortField({ value }),
+          }),
+          actionButton(h, {
+            variant: 'outline',
+            size: 'sm',
+            ariaLabel:
+              model.sort.direction === 'asc'
+                ? 'مرتب‌سازی صعودی'
+                : 'مرتب‌سازی نزولی',
+            title: model.sort.direction === 'asc' ? 'صعودی' : 'نزولی',
+            onClick: TasksMessage.ToggledSortDirection(),
+          }).children(model.sort.direction === 'asc' ? '↑' : '↓'),
+        ),
+      active > 0
+        ? actionButton(h, {
+            variant: 'ghost',
+            size: 'sm',
+            onClick: TasksMessage.ClickedClearFilters(),
+          }).children(
+            `پاک کردن فیلترها (${localizeDigits(active, model.digits)})`,
+          )
+        : undefined,
+      h.p
+        .class('m-0 text-[0.72rem] leading-6 text-base-content/70')
+        .children('فیلترها و مرتب‌سازی روی همین دستگاه ذخیره می‌شوند.'),
+    )
 }
 
 // -- Dialogs --
@@ -1656,7 +1734,11 @@ const taskDatePicker = (
         props: {
           open: true,
           mode: 'date',
-          value: target === 'create' ? model.createDueDate : model.editDueDate,
+          value: {
+            create: model.createDueDate,
+            edit: model.editDueDate,
+            quick: quickDueOf(model),
+          }[target],
           today: bounds.today,
           title: 'انتخاب تاریخ',
         },
@@ -1765,7 +1847,7 @@ const boards = (
   const pendingIds = pendingIdSetOf('task', snapshot.pendingKeys)
 
   return h.div
-    .class('grid min-w-0 gap-4 lg:grid-cols-3 lg:items-start')
+    .class('grid min-w-0 gap-4 md:grid-cols-3 md:items-start')
     .children(
       [view.today, view.upcoming, view.inbox].map(board =>
         boardSection(
@@ -1807,28 +1889,82 @@ const undoBanner = (h: Html.H<TasksMessage>, model: TasksModel) =>
         ),
   })
 
-const quickComposer = (h: Html.H<TasksMessage>, model: TasksModel) =>
+const quickComposer = (
+  h: Html.H<TasksMessage>,
+  model: TasksModel,
+  bounds: TaskBucketBounds,
+) =>
   h.form
-    .class('flex items-center gap-2')
+    .class('composer panel grid min-w-0 grid-cols-1 gap-2 p-3 sm:p-4')
     .on('submit', TasksMessage.SubmittedQuickTask())
     .children(
-      Input(h, {
-        props: { value: model.quickTitle, disabled: model.isQuickCreating },
-        onUpdate: ({ value }) => TasksMessage.UpdatedQuickTitle({ value }),
-      })
-        .class('field-input min-h-10 min-w-0 flex-1')
-        .attr('placeholder', 'کار تازه…')
-        .attr('aria-label', 'عنوان کار تازه')
-        .attr('autocomplete', 'off'),
-      actionButton(h, {
-        type: 'submit',
-        square: true,
-        loading: model.isQuickCreating,
-        disabled: model.isQuickCreating || model.quickTitle.trim() === '',
-        ariaLabel: 'افزودن کار',
-        class: 'size-10',
-      }).children(plusIcon(h, 'size-4')),
+      quickEntry(h, {
+        id: 'tasks-quick-title',
+        label: 'عنوان کار تازه',
+        placeholder: 'چه کاری باید انجام شود؟',
+        value: model.quickTitle,
+        busy: model.isQuickCreating,
+        submitLabel: 'افزودن کار',
+        onUpdate: value => TasksMessage.UpdatedQuickTitle({ value }),
+      }),
+      h.div.class('flex flex-wrap items-center justify-between gap-1').children(
+        dueShortcuts(h, {
+          due: quickDueOf(model),
+          choices: [
+            { label: 'امروز', value: bounds.today },
+            { label: 'فردا', value: bounds.tomorrow },
+            { label: 'بدون تاریخ', value: '' },
+          ],
+          onPick: value =>
+            TasksMessage.PickedTaskDate({ target: 'quick', value }),
+          onOpen: TasksMessage.RequestedQuickDate(),
+        }),
+        actionButton(h, {
+          variant: 'ghost',
+          size: 'sm',
+          disabled: model.isQuickCreating,
+          onClick: TasksMessage.RequestedOpenCreate(),
+          class: 'text-primary max-sm:px-1',
+        }).children('جزئیات', chevronDownIcon(h, 'size-4')),
+      ),
     )
+
+const filteredCreation = (
+  h: Html.H<TasksMessage>,
+  model: TasksModel,
+  snapshot: SyncSnapshot,
+  view: TaskView,
+) => {
+  const id = Option.getOrUndefined(model.maybeCreatedId)
+
+  if (id === undefined || view.visible.some(task => task.id === id)) {
+    return undefined
+  }
+
+  const created = snapshot.mirror.tasks.find(
+    task => task.id === id && task.status !== 'done',
+  )
+
+  if (created === undefined) {
+    return undefined
+  }
+
+  return h.div
+    .class('panel flex flex-wrap items-center justify-between gap-2 px-4 py-2')
+    .children(
+      h.p
+        .attr('role', 'status')
+        .class('m-0 text-sm wrap-anywhere')
+        .children(
+          `«${created.title}» ثبت شد و با فیلترهای فعلی نمایش داده نمی‌شود.`,
+        ),
+      actionButton(h, {
+        variant: 'soft',
+        size: 'sm',
+        onClick: TasksMessage.ClickedClearFilters(),
+      }).children('پاک کردن فیلترها'),
+    )
+}
 
 const loadingBoard = (h: Html.H<TasksMessage>) =>
   h.p
@@ -1854,7 +1990,7 @@ const tasksView = (
     }),
   }))
 
-  return h.div.class('page-wrap grid gap-4').children(
+  return h.div.class('page-wrap grid max-w-7xl gap-4').children(
     PageHeader(h, {
       title: 'کارها',
       subtitle: (() => {
@@ -1864,9 +2000,29 @@ const tasksView = (
 
         return `${localizeDigits(open, model.digits)} کار باز از ${localizeDigits(snapshot.mirror.tasks.length, model.digits)}`
       })(),
-      actions: actionButton(h, {
-        onClick: TasksMessage.RequestedOpenCreate(),
-      }).children(plusIcon(h, 'size-4'), 'کار تازه'),
+      actions: h.div.class('flex flex-wrap items-center gap-2').children(
+        Option.isNone(maybeBoard) || snapshot.status !== 'ready'
+          ? actionButton(h, {
+              onClick: TasksMessage.RequestedOpenCreate(),
+            }).children('کار تازه')
+          : undefined,
+        actionButton(h, {
+          variant: activeFilterCount(model.filters) > 0 ? 'soft' : 'outline',
+          onClick: TasksMessage.ToggledFilters(),
+        })
+          .attr('aria-expanded', model.filtersOpen ? 'true' : 'false')
+          .attr('aria-controls', 'task-filters')
+          .children(
+            'فیلتر و مرتب‌سازی',
+            activeFilterCount(model.filters) > 0
+              ? localizeDigits(activeFilterCount(model.filters), model.digits)
+              : undefined,
+            chevronDownIcon(
+              h,
+              model.filtersOpen ? 'size-4 rotate-180' : 'size-4',
+            ),
+          ),
+      ),
     }),
     snapshot.isOnline
       ? undefined
@@ -1876,43 +2032,28 @@ const tasksView = (
           .children(
             'آفلاین هستید: ساخت، جابه‌جایی و انجام‌دادن کار می‌کند و بعداً ارسال می‌شود.',
           ),
-    snapshot.pending > 0
-      ? h.p
-          .attr('role', 'status')
-          .attr('aria-live', 'polite')
-          .class('m-0 text-[0.78rem] leading-6 text-base-content/70')
-          .children(
-            `${localizeDigits(
-              snapshot.pending,
-              model.digits,
-            )} تغییر در صف همگام‌سازی است.`,
-          )
-      : undefined,
     InlineAlert(h, Option.getOrUndefined(model.maybeError)),
     undoBanner(h, model),
     Option.match(maybeBoard, {
       onNone: () => loadingBoard(h),
       onSome: board =>
         snapshot.status === 'ready'
-          ? h.div
-              .class(
-                'grid min-w-0 gap-4 lg:grid-cols-[264px_minmax(0,1fr)] lg:items-start',
-              )
-              .children(
-                h.aside
-                  .attr('aria-label', 'فیلتر کارها')
-                  .class(
-                    'grid min-w-0 gap-3 self-start rounded-3xl border border-base-300 bg-base-100 p-3.5 shadow-soft lg:sticky lg:top-16',
-                  )
-                  .children(filterPanel(h, model, board.view, snapshot)),
-                h.div
-                  .class('grid min-w-0 gap-4')
-                  .children(
-                    quickComposer(h, model),
-                    boards(h, model, snapshot, board.view),
-                    completionHistory(h, model, snapshot, board.now),
-                  ),
-              )
+          ? h.div.class('grid min-w-0 gap-4').children(
+              h.aside
+                .attr('id', 'task-filters')
+                .attr('hidden', model.filtersOpen ? undefined : '')
+                .attr('aria-label', 'فیلتر کارها')
+                .class('panel min-w-0 p-4')
+                .children(filterPanel(h, model, board.view, snapshot)),
+              h.div
+                .class('grid min-w-0 gap-4')
+                .children(
+                  quickComposer(h, model, board.view.bounds),
+                  filteredCreation(h, model, snapshot, board.view),
+                  boards(h, model, snapshot, board.view),
+                  completionHistory(h, model, snapshot, board.now),
+                ),
+            )
           : loadingBoard(h),
     }),
     createTaskDialog(h, model, snapshot),
@@ -1962,6 +2103,8 @@ export const TasksPageNoDeps = TasksPageDef.make({
       sort: view.sort,
       maybeOpenSelect: Option.none(),
       quickTitle: '',
+      quickDue: Option.none(),
+      maybeCreatedId: Option.none(),
       isQuickCreating: false,
       isCreateOpen: false,
       createTitle: '',
@@ -1985,6 +2128,7 @@ export const TasksPageNoDeps = TasksPageDef.make({
       maybeTaskDateTarget: Option.none(),
       maybePendingDelete: Option.none(),
       maybeLastCompleted: Option.none(),
+      filtersOpen: false,
       isHistoryOpen: false,
       maybeError: Option.none(),
       announcement: '',
@@ -2004,7 +2148,7 @@ export const TasksPageNoDeps = TasksPageDef.make({
         project: projectFilterOf(value),
       })
 
-      return $.evolve({ filters }).run(
+      return $.evolve({ filters, maybeCreatedId: Option.none() }).run(
         SaveTaskView.make({
           userId: $.props.userId,
           filters,
@@ -2019,7 +2163,7 @@ export const TasksPageNoDeps = TasksPageDef.make({
         priority: priorityFilterOf(value),
       })
 
-      return $.evolve({ filters }).run(
+      return $.evolve({ filters, maybeCreatedId: Option.none() }).run(
         SaveTaskView.make({
           userId: $.props.userId,
           filters,
@@ -2034,7 +2178,7 @@ export const TasksPageNoDeps = TasksPageDef.make({
         status: statusFilterOf(value),
       })
 
-      return $.evolve({ filters }).run(
+      return $.evolve({ filters, maybeCreatedId: Option.none() }).run(
         SaveTaskView.make({
           userId: $.props.userId,
           filters,
@@ -2049,7 +2193,7 @@ export const TasksPageNoDeps = TasksPageDef.make({
         date: dateFilterOf(value),
       })
 
-      return $.evolve({ filters }).run(
+      return $.evolve({ filters, maybeCreatedId: Option.none() }).run(
         SaveTaskView.make({
           userId: $.props.userId,
           filters,
@@ -2091,7 +2235,7 @@ export const TasksPageNoDeps = TasksPageDef.make({
     ToggledFilterTags: ($, { tagIds }) => {
       const filters = TaskFilters.make({ ...$.model.filters, tagIds })
 
-      return $.evolve({ filters }).run(
+      return $.evolve({ filters, maybeCreatedId: Option.none() }).run(
         SaveTaskView.make({
           userId: $.props.userId,
           filters,
@@ -2103,7 +2247,7 @@ export const TasksPageNoDeps = TasksPageDef.make({
     ClickedClearFilters: $ => {
       const filters = DEFAULT_TASK_VIEW.filters
 
-      return $.evolve({ filters }).run(
+      return $.evolve({ filters, maybeCreatedId: Option.none() }).run(
         SaveTaskView.make({
           userId: $.props.userId,
           filters,
@@ -2112,14 +2256,17 @@ export const TasksPageNoDeps = TasksPageDef.make({
       )
     },
 
-    UpdatedQuickTitle: ($, { value }) => $.evolve({ quickTitle: value }),
+    UpdatedQuickTitle: ($, { value }) =>
+      $.evolve({ quickTitle: value, maybeCreatedId: Option.none() }),
 
     SubmittedQuickTask: $ => {
       const title = $.model.quickTitle.trim()
 
-      if ($.model.isQuickCreating || title === '') {
+      if ($.model.isQuickCreating || $.model.isCreating || title === '') {
         return $.model
       }
+
+      const due = quickDueOf($.model)
 
       return $.evolve({
         isQuickCreating: true,
@@ -2127,7 +2274,7 @@ export const TasksPageNoDeps = TasksPageDef.make({
       }).run(
         CreateTask.make({
           title,
-          maybeDueDate: Option.none(),
+          maybeDueDate: due === '' ? Option.none() : Option.some(due),
           priority: 'medium',
           maybeProjectId: Option.none(),
           tagIds: [],
@@ -2139,8 +2286,8 @@ export const TasksPageNoDeps = TasksPageDef.make({
     RequestedOpenCreate: $ =>
       $.evolve({
         isCreateOpen: true,
-        createTitle: '',
-        createDueDate: todayOf($.model),
+        createTitle: $.model.quickTitle,
+        createDueDate: quickDueOf($.model),
         createPriority: 'medium',
         maybeCreateProjectId: Option.none(),
         createTagIds: [],
@@ -2162,6 +2309,9 @@ export const TasksPageNoDeps = TasksPageDef.make({
 
     ToggledCreateTags: ($, { tagIds }) => $.evolve({ createTagIds: tagIds }),
 
+    RequestedQuickDate: $ =>
+      $.evolve({ maybeTaskDateTarget: Option.some('quick') }),
+
     RequestedCreateDate: $ =>
       $.evolve({ maybeTaskDateTarget: Option.some('create') }),
 
@@ -2172,31 +2322,14 @@ export const TasksPageNoDeps = TasksPageDef.make({
       $.evolve({ maybeTaskDateTarget: Option.none() }),
 
     PickedTaskDate: ($, { target, value }) =>
-      target === 'create'
-        ? $.evolve({
-            maybeTaskDateTarget: Option.none(),
-            createDueDate: value,
-          })
-        : $.evolve({
-            maybeTaskDateTarget: Option.none(),
-            editDueDate: value,
-          }),
-
+      $.evolve(dateChange($.model, target, value)),
     ClearedTaskDate: ($, { target }) =>
-      target === 'create'
-        ? $.evolve({
-            maybeTaskDateTarget: Option.none(),
-            createDueDate: '',
-          })
-        : $.evolve({
-            maybeTaskDateTarget: Option.none(),
-            editDueDate: '',
-          }),
+      $.evolve(dateChange($.model, target, '')),
 
     SubmittedCreateTask: $ => {
       const title = $.model.createTitle.trim()
 
-      if ($.model.isCreating || title === '') {
+      if ($.model.isCreating || $.model.isQuickCreating || title === '') {
         return $.model
       }
 
@@ -2218,9 +2351,28 @@ export const TasksPageNoDeps = TasksPageDef.make({
       )
     },
 
-    CompletedCreateTask: ($, { title }) =>
-      $.evolve({
+    CompletedCreateTask: ($, { taskId, title }) => {
+      const maybeCreatedId =
+        activeFilterCount($.model.filters) > 0
+          ? Option.some(taskId)
+          : Option.none<string>()
+
+      if ($.model.isQuickCreating) {
+        const unchanged = $.model.quickTitle.trim() === title
+
+        const saved = $.evolve({
+          isQuickCreating: false,
+          maybeCreatedId,
+          quickTitle: unchanged ? '' : $.model.quickTitle,
+          announcement: `کار تازه: ${title}`,
+        })
+
+        return unchanged ? saved.run(focusEntry('tasks-quick-title')) : saved
+      }
+
+      return $.evolve({
         isCreating: false,
+        maybeCreatedId,
         isQuickCreating: false,
         quickTitle: '',
         isCreateOpen: false,
@@ -2232,7 +2384,8 @@ export const TasksPageNoDeps = TasksPageDef.make({
         maybeCreateError: Option.none(),
         maybeTaskDateTarget: Option.none(),
         announcement: `کار تازه: ${title}`,
-      }),
+      })
+    },
 
     FailedCreateTask: ($, { message }) =>
       $.evolve({
@@ -2441,6 +2594,7 @@ export const TasksPageNoDeps = TasksPageDef.make({
     FailedDeleteTask: ($, { message }) =>
       $.evolve({ maybeError: Option.some(message) }),
 
+    ToggledFilters: $ => $.evolve({ filtersOpen: !$.model.filtersOpen }),
     ToggledHistory: ($, { open }) => $.evolve({ isHistoryOpen: open }),
 
     CompletedSaveTaskView: $ => $.model,

@@ -1,6 +1,7 @@
 import { Effect, Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Component } from 'effect/ui'
+import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { RadioGroup, RadioGroupEvents } from 'effect/ui/kit'
 import { Story } from 'effect/ui/testing'
@@ -153,13 +154,14 @@ it.effect('creates a task from the floating create dialog', () =>
   Effect.gen(function* () {
     const story = yield* loadedStory
 
+    story.send(TodayMessage.TickedClock({ now: TODAY }))
     story.send(TodayMessage.PickedCreateKind({ kind: 'task' }))
     story.send(TodayMessage.UpdatedTaskTitle({ value: 'خرید نان' }))
 
     story.send(TodayMessage.SubmittedCreate()).expectExact(
       CreateTask.make({
         title: 'خرید نان',
-        dueDate: Option.none(),
+        dueDate: Option.some('2026-10-30'),
         priority: 'medium',
         projectId: Option.none(),
         timeZone: 'Asia/Tehran',
@@ -266,7 +268,7 @@ it.effect(
       )
 
       scene
-        .click(HtmlLocator.role('button', { name: 'موعد، اولویت و پروژه' }))
+        .click(HtmlLocator.role('button', { name: 'اولویت و پروژه' }))
         .expect(HtmlLocator.role('button', { name: 'اولویت متوسط' }))
       scene
         .click(HtmlLocator.role('button', { name: 'فرم کامل' }))
@@ -302,6 +304,7 @@ it.effect('quick-adds a task dated the day on screen', () =>
         }),
       )
       .resolve(NotifyCreated, Component.noop)
+      .resolve(HtmlCommand.Focus, { found: true })
 
     assert.strictEqual(story.model.quickText, '')
   }),
@@ -693,4 +696,26 @@ it.effect('counts the undo window down and dismisses it at zero', () =>
     story.send(TodayMessage.TickedUndo())
     assert.deepStrictEqual(story.model.maybeUndo, Option.none())
   }),
+)
+
+it.effect(
+  'carries title, priority and date from quick entry into the task dialog',
+  () =>
+    Effect.gen(function* () {
+      const story = yield* loadedStory
+      story
+        .send(TodayMessage.TickedClock({ now: TODAY }))
+        .send(TodayMessage.UpdatedQuickText({ value: 'رزرو قطار' }))
+        .send(TodayMessage.ClickedQuickDue({ value: '2026-11-03' }))
+        .send(TodayMessage.PickedTaskPriority({ priority: 'high' }))
+        .send(TodayMessage.PickedCreateKind({ kind: 'task' }))
+      assert.strictEqual(story.model.task.title, 'رزرو قطار')
+      assert.strictEqual(story.model.task.priority, 'high')
+      assert.deepStrictEqual(
+        story.model.task.dueDate,
+        Option.some('2026-11-03'),
+      )
+      story.send(TodayMessage.RequestedCloseCreate())
+      assert.strictEqual(story.model.quickText, 'رزرو قطار')
+    }),
 )

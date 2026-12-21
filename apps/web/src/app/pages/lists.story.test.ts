@@ -1,4 +1,5 @@
 import { Effect, Option } from 'effect'
+import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 
@@ -88,7 +89,8 @@ describe('ListsPage', () => {
       const story = yield* Story.make(ListsPageNoDeps, {})
       story.loaded('mirror', snapshotOf(mirrorSnapshot({ lists: [listRow()] })))
 
-      story.send(ListsMessage.RequestedOpenCreate())
+      story.send(ListsMessage.RequestedOpenCreate({ title: 'نمونه' }))
+      assert.strictEqual(story.model.indexTitle, 'نمونه')
       assert.strictEqual(story.model.isCreateOpen, true)
 
       story
@@ -189,10 +191,12 @@ describe('ListPage', () => {
         order: 3,
       })
 
-      story.resolve(
-        CreateItem,
-        ListDetailMessage.CompletedCreateItem({ name: 'ماست' }),
-      )
+      story
+        .resolve(
+          CreateItem,
+          ListDetailMessage.CompletedCreateItem({ name: 'ماست' }),
+        )
+        .resolve(HtmlCommand.Focus, { found: true })
       assert.strictEqual(story.model.itemDraft, '')
       assert.strictEqual(story.model.isAddingItem, false)
     }),

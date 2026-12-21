@@ -235,7 +235,7 @@ const RegisterForm = Html.component({
     return AuthCard(h, {
       title: 'ساخت حساب',
       subtitle:
-        'برای شروع، یک حساب بسازید؛ بعد خانه‌ی مشترک را می‌سازید یا به آن می‌پیوندید.',
+        'بعد از ثبت‌نام می‌توانید خانه بسازید یا با کد دعوت به خانه‌ای بپیوندید.',
       children: [
         Form(h, {
           key: 'register-form',

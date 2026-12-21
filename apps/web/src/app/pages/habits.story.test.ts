@@ -142,7 +142,8 @@ it.effect('creates a habit with the form preset and closes the dialog', () =>
   Effect.gen(function* () {
     const story = yield* loadedStory
 
-    story.send(HabitsMessage.RequestedOpenCreate())
+    story.send(HabitsMessage.RequestedOpenCreate({ title: 'نمونه' }))
+    assert.strictEqual(story.model.title, 'نمونه')
     assert.strictEqual(story.model.isFormOpen, true)
     assert.deepStrictEqual(story.model.maybeEditingId, Option.none())
 
