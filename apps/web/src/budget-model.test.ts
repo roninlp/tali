@@ -1140,7 +1140,6 @@ describe('budget mirror writes', () => {
           id: groupId,
           type: 'budgetGroup',
           ownerId: store.userId,
-          visibility: 'shared',
           name: 'خرید خواروبار',
           color: '#2e9d57',
           defaultAmount: 20_000_000,
@@ -1157,7 +1156,6 @@ describe('budget mirror writes', () => {
           id: snapshotId,
           type: 'budgetGroupMonth',
           ownerId: store.userId,
-          visibility: 'shared',
           groupId,
           monthKey: MONTH_KEY,
           name: 'خرید خواروبار',
@@ -1346,7 +1344,6 @@ describe('budget mirror writes', () => {
           name: 'خوراک',
           kind: 'expense',
           color: '#2e9d57',
-          visibility: 'shared',
           ownerId: store.userId,
           createdAt: NOW,
         },
@@ -1375,7 +1372,6 @@ describe('budget mirror writes', () => {
           name: 'ملی',
           color: null,
           archivedAt: null,
-          visibility: 'shared',
         },
       })
 
@@ -1400,7 +1396,6 @@ describe('budget mirror writes', () => {
             cardId,
             date: '2025-03-21',
             note: 'نان',
-            visibility: 'shared',
             ownerId: store.userId,
             createdAt: NOW,
           },
@@ -1439,7 +1434,6 @@ describe('budget mirror writes', () => {
           name: 'سفر',
           color: '#0369a1',
           archivedAt: null,
-          visibility: 'shared',
         },
       })
 
@@ -1465,11 +1459,72 @@ describe('budget mirror writes', () => {
           note: null,
           sourceMonthKey: null,
           sourceGroupId: null,
-          visibility: 'shared',
           ownerId: store.userId,
           createdAt: NOW,
         },
       })
+    })
+  })
+
+  it('does not send visibility for household budget aggregates', async () => {
+    await withStore(async store => {
+      const categoryId = await createBudgetCategoryInMirror(
+        store,
+        { name: 'خوراک', kind: 'expense' },
+        'cat-food',
+        NOW,
+      )
+
+      await createBudgetCardInMirror(store, { name: 'ملی' }, 'card-1', NOW)
+
+      await createBudgetGroupInMirror(
+        store,
+        { name: 'خانه', defaultAmount: 5_000_000, categoryIds: [categoryId] },
+        'group-home',
+        MONTH_KEY,
+        NOW,
+      )
+
+      await createBudgetTransactionInMirror(
+        store,
+        {
+          amount: 50_000,
+          categoryId,
+          cardId: 'card-1',
+          date: '2025-03-21',
+          note: null,
+        },
+        'tx-1',
+        NOW,
+      )
+
+      const potId = await createSavingsPotInMirror(
+        store,
+        { name: 'سفر' },
+        'pot-trip',
+        NOW,
+      )
+
+      await createSavingsEntryInMirror(
+        store,
+        {
+          potId,
+          amount: 2_000_000,
+          kind: 'deposit',
+          date: '2025-03-21',
+          note: null,
+        },
+        'entry-1',
+        NOW,
+      )
+
+      const pending = await store.pending()
+
+      expect(pending.length).toBeGreaterThan(0)
+
+      for (const entry of pending) {
+        expect(entry.patch).not.toHaveProperty('visibility')
+      }
     })
   })
 
