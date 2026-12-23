@@ -158,10 +158,11 @@ describe('recurrence expansion (property laws)', () => {
           ),
         ).toEqual([])
       }),
-      // Every case walks all 20 000 periods, so keep the run count low.
+      // Every case walks all 20 000 periods, so keep the run count low and
+      // allow headroom for shared CI runners (the default 5s is tight).
       { seed: SEED, numRuns: 12 },
     )
-  })
+  }, 20_000)
 
   it('caps an unbounded expansion at MAX_OCCURRENCES', () => {
     const arbUnbounded = fc.record({

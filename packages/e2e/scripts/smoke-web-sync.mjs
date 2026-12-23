@@ -36,28 +36,22 @@ const { browser, context, page, consoleErrors, pageErrors, close } =
   await launchApp(isExpectedNetworkNoise)
 
 const status = () => page.locator("header span[role='status']")
-const todayList = target => target.getByRole('list', { name: 'کارهای امروز' })
+const todayList = target => target.getByRole('region', { name: 'کارهای امروز' })
 const taskList = () => todayList(page)
 const waitForStatus = async text => {
   await status().filter({ hasText: text }).waitFor({ timeout: 30_000 })
 }
 
 /**
- * Today's quick-add, as the gate flow drives it: the floating «ساختن چیز تازه»
- * menu → «کار تازه», due «امروز», so the task lands in «کارهای امروز».
+ * Today's quick-add, as the gate flow drives it: type the title into the
+ * «افزودن سریع» box (due «امروز» by default) and submit, so the task lands in
+ * «کارهای امروز».
  */
 const addTask = async title => {
-  await page.getByRole('button', { name: 'ساختن چیز تازه' }).click()
-  await page.getByRole('menuitem', { name: 'کار تازه' }).click()
-  const dialog = page.getByRole('dialog', { name: 'کار تازه' })
-  await dialog.getByLabel('عنوان کار').fill(title)
-  await dialog.getByRole('button', { name: 'موعد' }).click()
-  const picker = page.getByRole('dialog', { name: 'انتخاب تاریخ موعد' })
-  await picker.getByRole('button', { name: 'امروز', exact: true }).click()
-  await picker.getByRole('button', { name: 'تأیید' }).click()
-  await expect(picker).toBeHidden()
-  await dialog.getByRole('button', { name: 'ساختن', exact: true }).click()
-  await expect(dialog).toBeHidden()
+  const input = page.getByRole('textbox', { name: 'افزودن سریع' })
+  await input.fill(title)
+  await page.getByRole('button', { name: 'افزودن', exact: true }).click()
+  await expect(input).toHaveValue('')
   await taskList().filter({ hasText: title }).waitFor({ timeout: 15_000 })
 }
 

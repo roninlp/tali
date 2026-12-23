@@ -846,7 +846,7 @@ const listCard = (
                 classNames(
                   'grid size-11 flex-none place-items-center rounded-2xl text-[1.15rem]',
                   list.color === null
-                    ? 'bg-base-200 text-base-content/60'
+                    ? 'bg-base-200 text-base-content/70'
                     : undefined,
                 ),
               )
@@ -872,7 +872,7 @@ const listCard = (
                   ),
                 h.p
                   .class(
-                    'm-0 text-[0.78rem] leading-6 break-words text-base-content/60',
+                    'm-0 text-[0.78rem] leading-6 break-words text-base-content/70',
                   )
                   .children(
                     `${localizeDigits(entry.open)} کار باز از ${localizeDigits(total)}`,
@@ -881,14 +881,14 @@ const listCard = (
                   ? undefined
                   : h.span
                       .class(
-                        'm-0 line-clamp-2 text-[0.78rem] leading-6 text-base-content/60',
+                        'm-0 line-clamp-2 text-[0.78rem] leading-6 text-base-content/70',
                       )
                       .children(entry.preview.join(' · ')),
               ),
           ),
         h.span
           .class(
-            'shrink-0 self-center text-xs tabular-nums text-base-content/60',
+            'shrink-0 self-center text-xs tabular-nums text-base-content/70',
           )
           .children(percent === null ? 'خالی' : `${localizeDigits(percent)}٪`),
       ),

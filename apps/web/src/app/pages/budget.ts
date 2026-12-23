@@ -1963,7 +1963,7 @@ const summaryCard = (
     .class('panel grid min-w-0 gap-1 p-3')
     .children(
       h.span
-        .class('text-[0.72rem] leading-5 text-base-content/60')
+        .class('text-[0.72rem] leading-5 text-base-content/70')
         .children(label),
       h.strong
         .class(classNames('truncate text-[0.94rem] tabular-nums', tone))
@@ -2331,7 +2331,7 @@ const groupCard = (
                   .children(group.name),
                 h.p
                   .class(
-                    'm-0 text-[0.7rem] leading-5 text-base-content/60 break-words',
+                    'm-0 text-[0.7rem] leading-5 text-base-content/70 break-words',
                   )
                   .children(
                     group.categoryIds.length === 0
@@ -2406,7 +2406,7 @@ const groupCard = (
         group.leftoverAmount > 0 &&
         group.leftoverEntryId !== null
         ? h.p
-            .class('m-0 text-[0.72rem] leading-6 text-base-content/60')
+            .class('m-0 text-[0.72rem] leading-6 text-base-content/70')
             .children('ماندهٔ این گروه پیش‌تر به پس‌انداز منتقل شده است.')
         : undefined,
       isPendingLeftover
@@ -2533,7 +2533,7 @@ const monthTab = (
               }).children('بازگشایی ماه'),
           isClosed
             ? h.span
-                .class('text-[0.72rem] leading-6 text-base-content/60')
+                .class('text-[0.72rem] leading-6 text-base-content/70')
                 .children(
                   'این ماه بسته است؛ مبالغ و تراکنش‌ها فقط‌خواندنی هستند.',
                 )
@@ -3044,7 +3044,7 @@ const setupCategoriesSection = (
                           .class(
                             classNames(
                               'min-w-0 truncate text-[0.86rem] font-medium',
-                              isArchived ? 'text-base-content/60' : undefined,
+                              isArchived ? 'text-base-content/70' : undefined,
                             ),
                           )
                           .children(category.name),
@@ -3141,7 +3141,7 @@ const setupCardsSection = (
                       .class(
                         classNames(
                           'min-w-0 truncate text-[0.86rem] font-medium',
-                          isArchived ? 'text-base-content/60' : undefined,
+                          isArchived ? 'text-base-content/70' : undefined,
                         ),
                       )
                       .children(card.name),
@@ -3252,7 +3252,7 @@ const setupGroupsSection = (
                                 classNames(
                                   'min-w-0 truncate text-[0.86rem] font-medium',
                                   isArchived
-                                    ? 'text-base-content/60'
+                                    ? 'text-base-content/70'
                                     : undefined,
                                 ),
                               )
@@ -3505,7 +3505,7 @@ const savingsTab = (
                                       ),
                                     h.p
                                       .class(
-                                        'm-0 text-[0.72rem] leading-5 text-base-content/60',
+                                        'm-0 text-[0.72rem] leading-5 text-base-content/70',
                                       )
                                       .children(
                                         shortDate(entry.date, model.digits),
@@ -3534,7 +3534,7 @@ const savingsTab = (
                                     }).children('حذف')
                                   : h.span
                                       .class(
-                                        'text-[0.68rem] leading-5 text-base-content/60',
+                                        'text-[0.68rem] leading-5 text-base-content/70',
                                       )
                                       .children('وابسته به تسویهٔ ماه'),
                               )
@@ -3921,7 +3921,7 @@ const categoryDialog = (h: Html.H<BudgetMessage>, model: BudgetModel) => {
                     isEditing
                       ? h.p
                           .class(
-                            'm-0 text-[0.72rem] leading-6 text-base-content/60',
+                            'm-0 text-[0.72rem] leading-6 text-base-content/70',
                           )
                           .children('نوع دسته هنگام ویرایش ثابت می‌ماند.')
                       : undefined,
@@ -4176,7 +4176,7 @@ const groupDialog = (
                           ),
                       h.p
                         .class(
-                          'm-0 text-[0.7rem] leading-6 text-base-content/60',
+                          'm-0 text-[0.7rem] leading-6 text-base-content/70',
                         )
                         .children(
                           'اگر دسته‌ای در گروه دیگری باشد، با ذخیره از آن گروه جدا و به این گروه منتقل می‌شود.',
@@ -4345,7 +4345,7 @@ const savingsEntryDialog = (
                     }),
                     h.p
                       .class(
-                        'm-0 text-[0.72rem] leading-6 text-base-content/60',
+                        'm-0 text-[0.72rem] leading-6 text-base-content/70',
                       )
                       .children(
                         `موجودی فعلی قلک: ${moneyLabel(selectedBalance, model.digits)}`,

@@ -202,7 +202,7 @@ export const passwordField = <Message>(
               )
               .attr('aria-pressed', config.isVisible ? 'true' : 'false')
               .class(
-                'absolute inset-y-0 end-0 flex w-10 cursor-pointer items-center justify-center rounded-e-xl text-base-content/60 transition-colors hover:text-base-content focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-primary/25',
+                'absolute inset-y-0 end-0 flex w-10 cursor-pointer items-center justify-center rounded-e-xl text-base-content/70 transition-colors hover:text-base-content focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-primary/25',
               )
               .on('click', config.onToggleVisibility())
               .children(

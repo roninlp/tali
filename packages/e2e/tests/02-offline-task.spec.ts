@@ -9,21 +9,14 @@ import {
 } from './support'
 
 /**
- * Today's quick-add: the floating «ساختن چیز تازه» menu → «کار تازه», due
- * «امروز», so the task belongs in the «کارهای امروز» list.
+ * Today's quick-add box: type the title (due «امروز» by default), submit, and
+ * the task lands in the «کارهای امروز» list.
  */
 const quickAddTask = async (page: Page, title: string) => {
-  await page.getByRole('button', { name: 'ساختن چیز تازه' }).click()
-  await page.getByRole('menuitem', { name: 'کار تازه' }).click()
-  const dialog = page.getByRole('dialog', { name: 'کار تازه' })
-  await dialog.getByLabel('عنوان کار').fill(title)
-  await dialog.getByRole('button', { name: 'موعد' }).click()
-  const picker = page.getByRole('dialog', { name: 'انتخاب تاریخ موعد' })
-  await picker.getByRole('button', { name: 'امروز', exact: true }).click()
-  await picker.getByRole('button', { name: 'تأیید' }).click()
-  await expect(picker).toBeHidden()
-  await dialog.getByRole('button', { name: 'ساختن', exact: true }).click()
-  await expect(dialog).toBeHidden()
+  const input = page.getByRole('textbox', { name: 'افزودن سریع' })
+  await input.fill(title)
+  await page.getByRole('button', { name: 'افزودن', exact: true }).click()
+  await expect(input).toHaveValue('')
 }
 
 /**
@@ -58,7 +51,7 @@ test('flow 2: offline quick-adds survive a reload and converge on both devices',
   await alicePage.goto('/today')
   await quickAddTask(alicePage, syncedTitle)
   await expect(
-    alicePage.getByRole('list', { name: 'کارهای امروز' }),
+    alicePage.getByRole('region', { name: 'کارهای امروز' }),
   ).toContainText(syncedTitle)
   await expect(syncStatus(alicePage)).not.toContainText('در انتظار ارسال')
 
@@ -86,13 +79,13 @@ test('flow 2: offline quick-adds survive a reload and converge on both devices',
   await expect(source).toContainText('آفلاین')
   // The acknowledged row survived because it was in IndexedDB, not memory.
   await expect(
-    alicePage.getByRole('list', { name: 'کارهای امروز' }),
+    alicePage.getByRole('region', { name: 'کارهای امروز' }),
   ).toContainText(syncedTitle)
 
   // ── A second task is queued while offline, then survives another reload ─
   await quickAddTask(alicePage, offlineTitle)
   await expect(
-    alicePage.getByRole('list', { name: 'کارهای امروز' }),
+    alicePage.getByRole('region', { name: 'کارهای امروز' }),
   ).toContainText(offlineTitle)
   // The pill reports the outage, not the queue depth: while offline it reads
   // "آفلاین", and the queued rows are proven by surviving the reload below.
@@ -100,10 +93,10 @@ test('flow 2: offline quick-adds survive a reload and converge on both devices',
 
   await alicePage.reload()
   await expect(
-    alicePage.getByRole('list', { name: 'کارهای امروز' }),
+    alicePage.getByRole('region', { name: 'کارهای امروز' }),
   ).toContainText(syncedTitle)
   await expect(
-    alicePage.getByRole('list', { name: 'کارهای امروز' }),
+    alicePage.getByRole('region', { name: 'کارهای امروز' }),
   ).toContainText(offlineTitle)
   await expect(syncStatus(alicePage)).toHaveText('آفلاین')
 

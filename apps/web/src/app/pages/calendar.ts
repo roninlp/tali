@@ -2310,7 +2310,7 @@ const weekView = (
   h.div.class('grid min-w-0 gap-3').children(
     h.div.class('flex flex-wrap items-center justify-between gap-2').children(
       h.p
-        .class('m-0 text-[0.72rem] leading-6 text-base-content/60')
+        .class('m-0 text-[0.72rem] leading-6 text-base-content/70')
         .children(
           `${localizeDigits(view.week.totals.tasks, digits)} کار · ${localizeDigits(view.week.totals.events, digits)} رویداد · ${localizeDigits(view.week.totals.occasions, digits)} مناسبت`,
         ),
@@ -2388,7 +2388,7 @@ const monthGrid = (
             h.div
               .key(day.key)
               .class(
-                'bg-base-200/50 py-2 text-center text-[11px] leading-5 text-base-content/60',
+                'bg-base-200/50 py-2 text-center text-[11px] leading-5 text-base-content/70',
               )
               .children(
                 h.span.attr('aria-hidden', 'true').children(day.shortWeekday),
@@ -2446,7 +2446,7 @@ const monthGrid = (
                   .attr('aria-label', parts.join(' — '))
                   .attr('aria-pressed', isSelected ? 'true' : 'false')
                   .class(
-                    'grid min-h-14 sm:min-h-20 w-full min-w-0 content-start justify-items-center gap-1 bg-base-100 px-1 py-2 text-base-content transition-colors hover:bg-primary/[0.04] data-[outside=true]:bg-base-200/60 data-[outside=true]:text-base-content/60 data-[today=true]:ring-2 data-[today=true]:ring-primary/50 data-[today=true]:ring-inset aria-pressed:bg-primary/[0.07] aria-pressed:text-primary aria-pressed:ring-1 aria-pressed:ring-primary/40',
+                    'grid min-h-14 sm:min-h-20 w-full min-w-0 content-start justify-items-center gap-1 bg-base-100 px-1 py-2 text-base-content transition-colors hover:bg-primary/[0.04] data-[outside=true]:bg-base-200/60 data-[outside=true]:text-base-content/70 data-[today=true]:ring-2 data-[today=true]:ring-primary/50 data-[today=true]:ring-inset aria-pressed:bg-primary/[0.07] aria-pressed:text-primary aria-pressed:ring-1 aria-pressed:ring-primary/40',
                   )
                   .children(
                     h.span

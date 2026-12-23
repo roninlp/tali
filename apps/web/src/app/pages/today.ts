@@ -1595,9 +1595,9 @@ const quickPickerChip = (
           : raw,
     }),
   }).children(
-    icon(h, 'size-3.5 text-base-content/60'),
+    icon(h, 'size-3.5 text-base-content/70'),
     h.span
-      .class(display === undefined ? 'text-base-content/60' : undefined)
+      .class(display === undefined ? 'text-base-content/70' : undefined)
       .children(display ?? config.label),
   )
 }
@@ -2637,7 +2637,7 @@ const dayProgress = (h: Html.H<TodayMessage>, board: DayBoard) => {
               )} کار انجام شده`,
             ),
           h.span
-            .class('tabular-nums text-base-content/60')
+            .class('tabular-nums text-base-content/70')
             .children(`${localizeDigits(percent, digits)}٪`),
         ),
       h.div
@@ -2654,7 +2654,7 @@ const dayProgress = (h: Html.H<TodayMessage>, board: DayBoard) => {
 }
 
 const STRIP_ARROW_CLASS =
-  'grid size-9 flex-none cursor-pointer place-items-center rounded-full text-base-content/60 transition-colors hover:bg-base-200 hover:text-base-content'
+  'grid size-9 flex-none cursor-pointer place-items-center rounded-full text-base-content/70 transition-colors hover:bg-base-200 hover:text-base-content'
 
 /** The week strip doubles as day navigation: one tap changes the board. */
 const dayStrip = (h: Html.H<TodayMessage>, board: DayBoard) =>
@@ -2686,52 +2686,65 @@ const dayStrip = (h: Html.H<TodayMessage>, board: DayBoard) =>
             board.display.timeZone,
           )
 
-          return h.button
-            .key(cell.key)
-            .attr('type', 'button')
-            .attr(
-              'aria-label',
-              count === 0
-                ? cell.label
-                : `${cell.label}، ${localizeDigits(count, digitsOf(board))} کار`,
-            )
-            .attr('aria-pressed', selected ? 'true' : 'false')
-            .attr('aria-current', cell.isToday ? 'date' : undefined)
-            .attr('data-selected', selected ? 'true' : 'false')
-            .attr('data-past', isPast ? 'true' : 'false')
-            .class(
-              classNames(
-                'relative grid cursor-pointer justify-items-center gap-0.5 rounded-2xl border border-transparent px-0 py-1.5 transition-colors',
-                selected
-                  ? 'border-primary bg-primary text-primary-content'
-                  : cell.isToday
-                    ? 'border-primary/50 bg-primary/10 text-primary hover:bg-primary/15'
-                    : 'hover:bg-base-200',
-                isPast && !selected ? 'opacity-60' : undefined,
-              ),
-            )
-            .on('click', TodayMessage.SelectedDay({ date: cell.key }))
-            .children(
-              h.span
-                .attr('aria-hidden', 'true')
-                .class('text-[0.7rem] leading-4 opacity-80')
-                .children(cell.shortWeekday),
-              h.span
-                .class('text-[0.95rem] font-bold leading-5 tabular-nums')
-                .children(cell.day),
-              h.span
-                .attr('aria-hidden', 'true')
-                .class(
-                  classNames(
-                    'size-1 rounded-full',
-                    count > 0
-                      ? selected
-                        ? 'bg-primary-content'
-                        : 'bg-primary/70'
-                      : 'bg-transparent',
-                  ),
+          const dayLabel =
+            count === 0
+              ? cell.label
+              : `${cell.label}، ${localizeDigits(count, digitsOf(board))} کار`
+
+          return (
+            h.button
+              .key(cell.key)
+              .attr('type', 'button')
+              // End the name with the visible short weekday and day number so
+              // the label matches what sighted users read (WCAG 2.5.3).
+              .attr(
+                'aria-label',
+                `${dayLabel} — ${cell.shortWeekday}${cell.day}`,
+              )
+              .attr('aria-pressed', selected ? 'true' : 'false')
+              .attr('aria-current', cell.isToday ? 'date' : undefined)
+              .attr('data-selected', selected ? 'true' : 'false')
+              .attr('data-past', isPast ? 'true' : 'false')
+              .class(
+                classNames(
+                  'relative grid cursor-pointer justify-items-center gap-0.5 rounded-2xl border border-transparent px-0 py-1.5 transition-colors',
+                  selected
+                    ? 'border-primary bg-primary text-primary-content'
+                    : cell.isToday
+                      ? 'border-primary/50 bg-primary/10 text-primary hover:bg-primary/15'
+                      : 'hover:bg-base-200',
                 ),
-            )
+              )
+              .on('click', TodayMessage.SelectedDay({ date: cell.key }))
+              .children(
+                h.span
+                  .attr('aria-hidden', 'true')
+                  .class('text-[0.7rem] leading-4 opacity-80')
+                  .children(cell.shortWeekday),
+                h.span
+                  .class(
+                    classNames(
+                      'text-[0.95rem] font-bold leading-5 tabular-nums',
+                      // Mute past days with a token that still clears 4.5:1
+                      // instead of a parent opacity.
+                      isPast && !selected ? 'text-base-content/70' : undefined,
+                    ),
+                  )
+                  .children(cell.day),
+                h.span
+                  .attr('aria-hidden', 'true')
+                  .class(
+                    classNames(
+                      'size-1 rounded-full',
+                      count > 0
+                        ? selected
+                          ? 'bg-primary-content'
+                          : 'bg-primary/70'
+                        : 'bg-transparent',
+                    ),
+                  ),
+              )
+          )
         }),
       ),
       h.button
@@ -2797,7 +2810,7 @@ const todayHero = (
                       ),
                 ),
               h.p
-                .class('m-0 text-sm leading-6 text-base-content/60')
+                .class('m-0 text-sm leading-6 text-base-content/70')
                 .children(
                   board.isToday
                     ? formatTodayHeading(
@@ -2814,7 +2827,7 @@ const todayHero = (
           'flex items-center gap-1.5 rounded-full bg-base-100 px-3 py-1.5 text-sm font-medium shadow-xs ring-1 ring-base-300/70',
         )
         .children(
-          clockIcon(h, 'size-3.5 text-base-content/60'),
+          clockIcon(h, 'size-3.5 text-base-content/70'),
           h.time
             .attr('datetime', new Date(board.now).toISOString())
             .class('tabular-nums')
@@ -2913,7 +2926,7 @@ const quickAdd = (
     .class('flex flex-wrap items-center gap-1.5')
     .children(
       h.span
-        .class('text-[0.78rem] font-medium text-base-content/60')
+        .class('text-[0.78rem] font-medium text-base-content/70')
         .children('اولویت'),
       priorityChoices.map(option =>
         chipButton(h, {
@@ -2983,7 +2996,7 @@ const quickAdd = (
   const habitFields = h.div.class('grid gap-2').children(
     h.div.class('flex flex-wrap items-center gap-1.5').children(
       h.span
-        .class('text-[0.78rem] font-medium text-base-content/60')
+        .class('text-[0.78rem] font-medium text-base-content/70')
         .children('تکرار'),
       habitModeChoices.map(choice =>
         chipButton(h, {
@@ -3000,7 +3013,7 @@ const quickAdd = (
     model.habit.mode === 'weekdays'
       ? h.div.class('flex flex-wrap items-center gap-1.5').children(
           h.span
-            .class('text-[0.78rem] font-medium text-base-content/60')
+            .class('text-[0.78rem] font-medium text-base-content/70')
             .children('روزها'),
           weekdayChoices.map(choice => {
             const selected = Array.contains(model.habit.weekdays, choice.day)
@@ -3026,7 +3039,7 @@ const quickAdd = (
     model.habit.mode === 'weekly'
       ? h.div.class('flex flex-wrap items-center gap-1.5').children(
           h.span
-            .class('text-[0.78rem] font-medium text-base-content/60')
+            .class('text-[0.78rem] font-medium text-base-content/70')
             .children('چند بار در هفته؟'),
           actionButton(h, {
             variant: 'outline',
@@ -3400,7 +3413,7 @@ const taskEditor = (h: Html.H<TodayMessage>, board: DayBoard, task: Task) => {
     .children(
       h.div.class('flex flex-wrap items-center gap-1.5').children(
         h.span
-          .class('text-[0.78rem] font-medium text-base-content/60')
+          .class('text-[0.78rem] font-medium text-base-content/70')
           .children('موعد'),
         dayChips.map(chip =>
           chipButton(h, {
@@ -3434,7 +3447,7 @@ const taskEditor = (h: Html.H<TodayMessage>, board: DayBoard, task: Task) => {
       ),
       h.div.class('flex flex-wrap items-center gap-1.5').children(
         h.span
-          .class('text-[0.78rem] font-medium text-base-content/60')
+          .class('text-[0.78rem] font-medium text-base-content/70')
           .children('اولویت'),
         PRIORITY_OPTIONS.filter(option => option.value !== 'all').map(option =>
           chipButton(h, {
@@ -3569,7 +3582,7 @@ const taskRow = (
               .children(task.title),
             h.span
               .class(
-                'flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[0.8rem] leading-5 text-base-content/60',
+                'flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[0.8rem] leading-5 text-base-content/70',
               )
               .children(meta),
           ),
@@ -3603,7 +3616,7 @@ const doneRow = (h: Html.H<TodayMessage>, board: DayBoard, task: Task) =>
         .children(
           h.span
             .class(
-              'text-[0.9rem] leading-6 break-words text-base-content/60 line-through',
+              'text-[0.9rem] leading-6 break-words text-base-content/70 line-through',
             )
             .children(task.title),
           task.completedAt === null
@@ -3676,7 +3689,7 @@ const tasksLane = (
     board.active.length === 0
       ? h.div.class('grid justify-items-start gap-2 px-3 py-4').children(
           h.p
-            .class('m-0 text-[0.85rem] leading-7 text-base-content/60')
+            .class('m-0 text-[0.85rem] leading-7 text-base-content/70')
             .children(
               board.done.length > 0
                 ? 'همهٔ کارهای این روز انجام شده‌اند.'
@@ -3704,7 +3717,7 @@ const tasksLane = (
             .attr('type', 'button')
             .attr('aria-expanded', model.isDoneOpen ? 'true' : 'false')
             .class(
-              'flex w-full items-center gap-2 px-3 py-1.5 text-[0.82rem] text-base-content/60 transition-colors hover:bg-base-content/[0.04]',
+              'flex w-full items-center gap-2 px-3 py-1.5 text-[0.82rem] text-base-content/70 transition-colors hover:bg-base-content/[0.04]',
             )
             .on('click', TodayMessage.ToggledDoneGroup())
             .children(
@@ -3757,7 +3770,7 @@ const notesLane = (h: Html.H<TodayMessage>, board: DayBoard) =>
                       ? undefined
                       : h.span
                           .class(
-                            'line-clamp-1 text-[0.78rem] leading-5 text-base-content/60',
+                            'line-clamp-1 text-[0.78rem] leading-5 text-base-content/70',
                           )
                           .children(note.excerpt),
                   ),
@@ -3915,7 +3928,7 @@ const habitTile = (
                   'rounded-full px-2 py-0.5 text-[0.72rem] leading-5 tabular-nums',
                   hasStreak
                     ? 'bg-warning/12 text-warning'
-                    : 'bg-base-200 text-base-content/60',
+                    : 'bg-base-200 text-base-content/70',
                 ),
               )
               .children(`🔥 ${habitBadgeLabel(stats, digitsOf(board))}`),
@@ -3928,7 +3941,7 @@ const habitTile = (
                 .children(habit.title),
               habitDots(h, board, habit),
               h.span
-                .class('text-[0.74rem] leading-5 text-base-content/60')
+                .class('text-[0.74rem] leading-5 text-base-content/70')
                 .children(
                   habitFrequencyLabel(habit.frequency, digitsOf(board)),
                 ),
@@ -4012,7 +4025,7 @@ const habitsLane = (
         )
         .children(
           h.p
-            .class('m-0 text-[0.85rem] leading-7 text-base-content/60')
+            .class('m-0 text-[0.85rem] leading-7 text-base-content/70')
             .children(
               'هنوز عادتی نساخته‌اید. یک عادت کوچک برای امروز کافی است.',
             ),
@@ -4083,7 +4096,7 @@ const eventsLane = (h: Html.H<TodayMessage>, board: DayBoard) => {
             .children(
               h.span
                 .class(
-                  'flex items-center justify-end gap-1 pt-0.5 text-end text-[0.7rem] leading-5 text-base-content/60 tabular-nums',
+                  'flex items-center justify-end gap-1 pt-0.5 text-end text-[0.7rem] leading-5 text-base-content/70 tabular-nums',
                 )
                 .children(timeLabelOf),
               h.span
@@ -4123,7 +4136,7 @@ const eventsLane = (h: Html.H<TodayMessage>, board: DayBoard) => {
                       event.recurring
                         ? h.span
                             .class(
-                              'rounded-full bg-base-200 px-2 py-0.5 text-[10px] text-base-content/60',
+                              'rounded-full bg-base-200 px-2 py-0.5 text-[10px] text-base-content/70',
                             )
                             .children('تکرار')
                         : undefined,
@@ -4133,7 +4146,7 @@ const eventsLane = (h: Html.H<TodayMessage>, board: DayBoard) => {
                     : h.span
                         .attr('dir', 'auto')
                         .class(
-                          'truncate text-xs leading-5 text-base-content/60',
+                          'truncate text-xs leading-5 text-base-content/70',
                         )
                         .children(event.location),
                 ),
@@ -4228,7 +4241,7 @@ const railSection = (
     .children(
       h.h2
         .class(
-          'm-0 mb-2 text-[0.72rem] font-bold uppercase tracking-wide text-base-content/60',
+          'm-0 mb-2 text-[0.72rem] font-bold uppercase tracking-wide text-base-content/70',
         )
         .children(title),
       body,
@@ -4279,7 +4292,7 @@ const rail = (h: Html.H<TodayMessage>, board: DayBoard) => {
                         .children(entry.list.title),
                       h.span
                         .class(
-                          'flex-none text-[0.72rem] tabular-nums text-base-content/60',
+                          'flex-none text-[0.72rem] tabular-nums text-base-content/70',
                         )
                         .children(
                           `${localizeDigits(entry.open, digitsOf(board))} باز`,
@@ -4304,7 +4317,7 @@ const rail = (h: Html.H<TodayMessage>, board: DayBoard) => {
                       .class('font-medium break-words')
                       .children(occasion.title),
                     h.span
-                      .class('text-[0.72rem] text-base-content/60')
+                      .class('text-[0.72rem] text-base-content/70')
                       .children(
                         occurrence === null
                           ? 'گذشته'
@@ -5265,6 +5278,7 @@ export const TodayPageNoDeps = TodayPageDef.make({
               ? undefined
               : h.p
                   .attr('role', 'status')
+                  .attr('data-offline', 'true')
                   .class('notice notice-warning m-0')
                   .children(
                     'آفلاین هستید: نمایش از حافظهٔ محلی است و تغییرها بعداً همگام می‌شوند.',

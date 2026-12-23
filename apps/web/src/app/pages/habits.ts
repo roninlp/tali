@@ -1281,7 +1281,7 @@ const habitCard = (
               .children(habit.title),
             h.p
               .class(
-                'm-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.76rem] leading-6 break-words text-base-content/60',
+                'm-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.76rem] leading-6 break-words text-base-content/70',
               )
               .children(
                 h.span
@@ -1368,7 +1368,7 @@ const habitCard = (
           .class('grid min-w-0 gap-1 text-start')
           .children(
             h.span
-              .class('text-[0.68rem] leading-5 text-base-content/60')
+              .class('text-[0.68rem] leading-5 text-base-content/70')
               .children(
                 `نرخ ${localizeDigits(model.windowDays, model.digits)} روزه`,
               ),

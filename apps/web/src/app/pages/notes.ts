@@ -652,7 +652,7 @@ const tagPicker = <M>(
                 ),
                 tags.length === 0
                   ? h.p
-                      .class('m-0 px-2 py-3 text-xs text-base-content/60')
+                      .class('m-0 px-2 py-3 text-xs text-base-content/70')
                       .children('برچسبی ساخته نشده است.')
                   : undefined,
               ),
@@ -790,7 +790,7 @@ const noteRow = <M>(
         ? undefined
         : h.p
             .class(
-              'm-0 line-clamp-2 text-sm leading-7 break-words text-base-content/60',
+              'm-0 line-clamp-2 text-sm leading-7 break-words text-base-content/70',
             )
             .children(note.excerpt),
       h.div.class('flex flex-wrap items-center gap-1').children(
@@ -843,10 +843,10 @@ const noteSection = <M>(
         .class('flex items-center justify-between gap-2 px-1')
         .children(
           h.h2
-            .class('m-0 text-sm font-medium text-base-content/60')
+            .class('m-0 text-sm font-medium text-base-content/70')
             .children(config.title),
           h.span
-            .class('text-xs tabular-nums text-base-content/60')
+            .class('text-xs tabular-nums text-base-content/70')
             .children(
               config.notes.length === 0
                 ? undefined
@@ -855,7 +855,7 @@ const noteSection = <M>(
         ),
       config.notes.length === 0
         ? h.p
-            .class('m-0 text-sm leading-7 text-base-content/60')
+            .class('m-0 text-sm leading-7 text-base-content/70')
             .children(config.emptyCopy)
         : h.ul.class('m-0 grid list-none gap-3 p-0 md:grid-cols-2').children(
             Array.map(config.notes, note =>

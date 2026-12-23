@@ -478,7 +478,7 @@ const row = <M>(
                     .children(item.title),
                   h.span
                     .class(
-                      'text-[0.72rem] leading-6 text-base-content/60 tabular-nums',
+                      'text-[0.72rem] leading-6 text-base-content/70 tabular-nums',
                     )
                     .children(
                       formatReminderInstant(item.dispatch.scheduledFor),
