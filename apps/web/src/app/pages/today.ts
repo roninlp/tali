@@ -137,7 +137,12 @@ import {
   pickerTrigger,
   type PickerMode,
 } from '../ui/picker'
-import { dueShortcuts, focusEntry, quickEntry } from '../ui/quick-entry'
+import {
+  dueShortcuts,
+  focusEntry,
+  quickEntry,
+  revealEntry,
+} from '../ui/quick-entry'
 /**
  * The `/today` dashboard, its day board and the floating create overlay,
  * ported to Effect UI.
@@ -1349,10 +1354,12 @@ const TaskRowRef = Html.ref('TodayTaskRow', 'button')
 
 /**
  * `c` keeps the page where it is; the floating button, pressed from the
- * bottom of a long list, brings the box into view first.
+ * bottom of a long list, centres the box below the sticky top bar first.
  */
 const focusQuickAdd = (preventScroll = true) =>
   focusEntry('today-quick-title', preventScroll)
+
+const revealQuickAdd = () => revealEntry('today-quick-title')
 
 const focusTaskRow = (taskId: string) =>
   HtmlCommand.Focus.make({
@@ -3361,7 +3368,7 @@ const undoBar = (h: Html.H<TodayMessage>, model: TodayModel) =>
         .attr('role', 'status')
         .attr('aria-live', 'polite')
         .class(
-          'fixed inset-x-3 bottom-20 z-50 grid gap-1.5 rounded-xl border border-success/40 bg-success/10 px-3 py-2 text-[0.85rem] shadow-lg backdrop-blur-xl lg:inset-x-auto lg:bottom-6 lg:end-6 lg:w-96',
+          'fixed inset-x-3 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-50 grid gap-1.5 rounded-xl border border-success/40 bg-success/10 px-3 py-2 text-[0.85rem] shadow-lg backdrop-blur-xl lg:inset-x-auto lg:bottom-6 lg:end-6 lg:w-96',
         )
         .on('pointerenter', TodayMessage.PausedUndo({ paused: true }))
         .on('pointerleave', TodayMessage.PausedUndo({ paused: false }))
@@ -4795,7 +4802,7 @@ export const TodayPageNoDeps = TodayPageDef.make({
     ToggledQuickDetails: $ =>
       $.evolve({ isQuickDetailsOpen: !$.model.isQuickDetailsOpen }),
 
-    ClickedQuickAddFab: $ => $.run(focusQuickAdd(false)),
+    ClickedQuickAddFab: $ => $.run(revealQuickAdd()).run(focusQuickAdd()),
 
     ClickedQuickDue: ($, { value }) =>
       $.evolve({ quickDue: Option.fromNullishOr(value) }),

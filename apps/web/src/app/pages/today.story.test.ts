@@ -310,6 +310,23 @@ it.effect('quick-adds a task dated the day on screen', () =>
   }),
 )
 
+it.effect('reveals the quick-add box from the floating button', () =>
+  Effect.gen(function* () {
+    const story = yield* loadedStory
+
+    story.send(TodayMessage.ClickedQuickAddFab())
+
+    assert.deepStrictEqual(
+      story.pending.map(entry => entry.command.name),
+      ['HtmlCommand.scrollIntoView', 'HtmlCommand.focus'],
+    )
+
+    story
+      .resolve(HtmlCommand.ScrollIntoView, { found: true })
+      .resolve(HtmlCommand.Focus, { found: true })
+  }),
+)
+
 it.effect('offers an undo after completing a task', () =>
   Effect.gen(function* () {
     const story = yield* loadedStory

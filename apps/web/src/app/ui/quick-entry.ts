@@ -14,6 +14,13 @@ export const focusEntry = (id: string, preventScroll = true) =>
     options: { preventScroll },
   }).pipe(Command.asNoop)
 
+/** Centres an entry in the viewport, clear of the fixed app chrome. */
+export const revealEntry = (id: string) =>
+  HtmlCommand.ScrollIntoView.make({
+    ref: EntryRef.at(id),
+    options: { block: 'center', inline: 'nearest' },
+  }).pipe(Command.asNoop)
+
 /** Keep the input mounted and focusable while the local write is in flight. */
 export const quickEntry = <M>(
   h: Html.H<M>,
