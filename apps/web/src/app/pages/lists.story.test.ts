@@ -412,6 +412,48 @@ describe('Lists Scene', () => {
     }),
   )
 
+  it.effect(
+    'renders separate progress and destinations for multiple lists',
+    () =>
+      Effect.gen(function* () {
+        const scene = yield* HtmlScene.make(ListsPageNoDeps, {})
+        scene
+          .loaded(
+            'mirror',
+            snapshotOf(
+              mirrorSnapshot({
+                lists: [
+                  listRow(),
+                  listRow({
+                    id: SECOND_LIST_ID,
+                    title: 'وسایل سفر',
+                    visibility: 'private',
+                  }),
+                ],
+                listItems: [
+                  itemRow(ITEM_A, 'نان', 1),
+                  {
+                    ...itemRow(ITEM_B, 'کتاب', 1),
+                    listId: SECOND_LIST_ID,
+                    done: true,
+                  },
+                ],
+              }),
+            ),
+          )
+          .expect(HtmlLocator.role('link', { name: 'خرید هفتگی' }))
+          .toExist()
+          .expect(HtmlLocator.role('link', { name: 'وسایل سفر' }))
+          .toExist()
+          .expect(Locator.text('خصوصی'))
+          .toExist()
+          .expect(Locator.text('۰ از ۱ انجام‌شده'))
+          .toExist()
+          .expect(Locator.text('۱ از ۱ انجام‌شده'))
+          .toExist()
+      }),
+  )
+
   it.effect('renders the detail rows and the add form', () =>
     Effect.gen(function* () {
       const scene = yield* HtmlScene.make(ListPageNoDeps, { listId: LIST_ID })

@@ -105,13 +105,13 @@ export const NAV_ITEMS: Readonly<Record<AppSection, NavItem>> = {
 
 export const DESKTOP_SECTIONS: ReadonlyArray<AppSection> = [
   'Today',
-  'Calendar',
-  'Budget',
   'Tasks',
-  'Habits',
+  'Calendar',
+  'Reminders',
   'Lists',
   'Notes',
-  'Reminders',
+  'Budget',
+  'Habits',
   'Capture',
   'Settings',
 ]

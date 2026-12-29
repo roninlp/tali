@@ -119,7 +119,14 @@ import { classNames } from '../ui/class-names'
 import { ConfirmDialog } from '../ui/confirm'
 import { InlineAlert } from '../ui/feedback'
 import { textField } from '../ui/field'
-import { chevronDownIcon, chevronLeftIcon, chevronRightIcon } from '../ui/icons'
+import {
+  calendarIcon,
+  chevronDownIcon,
+  chevronLeftIcon,
+  chevronRightIcon,
+  plusIcon,
+  repeatIcon,
+} from '../ui/icons'
 import { PageHeader } from '../ui/page'
 import {
   JalaliPicker,
@@ -1428,16 +1435,16 @@ const HOUR_HEIGHT = 40
 const MIN_BLOCK_MINUTES = 28
 
 const TASK_ROW_CLASS =
-  'grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-1.5 py-0.5'
+  'grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-1 py-0.5 xl:items-start xl:gap-1.5'
 
 const TASK_TITLE_CLASS =
-  'break-words text-[0.84rem] leading-6 group-data-[priority=high]:text-warning'
+  'text-[0.94rem] leading-7 font-medium wrap-anywhere group-data-[priority=high]:text-warning xl:py-2 xl:text-sm xl:leading-6'
 
 const TASK_BADGE_CLASS =
   'justify-self-start rounded-full border border-primary/25 bg-primary/10 px-1.5 text-[0.68rem] leading-5 text-primary'
 
 const TASK_CHECK_CLASS =
-  'relative grid size-5 flex-none place-items-center rounded-full border-[1.5px] border-base-300 bg-base-100 text-[0.62rem] text-base-content/70 transition-colors before:absolute before:-inset-2 before:content-[""] hover:border-secondary hover:text-secondary disabled:opacity-45'
+  'grid size-11 shrink-0 place-items-center rounded-xl text-base-content/50 transition-colors hover:bg-primary/5 hover:text-primary disabled:opacity-45 xl:h-10 xl:w-6'
 
 const NAV_BUTTON_CLASS = 'btn btn-sm btn-outline min-h-10 rounded-full px-3.5'
 
@@ -1499,7 +1506,7 @@ const viewTabs = (h: Html.H<CalendarMessage>, model: CalendarModel) =>
       group
         .root(
           h.div
-            .class('segmented grid w-40 grid-cols-2')
+            .class('segmented grid max-w-full grid-cols-2 sm:w-40')
             .attr('aria-label', 'نمای تقویم'),
         )
         .children(
@@ -1522,7 +1529,7 @@ const sourceHint = (
   showsSourceHint(isOnline, fetchState)
     ? h.p
         .attr('role', 'status')
-        .class('m-0 text-[0.72rem] leading-6 text-warning')
+        .class('m-0 text-xs leading-6 text-warning')
         .children(sourceText(isOnline, fetchState))
     : undefined
 
@@ -1533,57 +1540,81 @@ const calendarNav = (
   anchor: string,
   digits: Digits,
 ) =>
-  model.view === 'week'
-    ? h.div.class('flex items-center gap-2').children(
-        actionButton(h, {
-          size: 'sm',
-          variant: 'ghost',
-          square: true,
-          ariaLabel: 'هفتهٔ قبل',
-          onClick: CalendarMessage.PressedPreviousWeek(),
-        }).children(chevronRightIcon(h, 'size-4')),
-        h.span
-          .class('min-w-0 flex-1 truncate text-center text-sm font-medium')
-          .children(weekTitle(view.week.start, view.week.end, digits)),
-        actionButton(h, {
-          size: 'sm',
-          variant: 'ghost',
-          square: true,
-          ariaLabel: 'هفتهٔ بعد',
-          onClick: CalendarMessage.PressedNextWeek(),
-        }).children(chevronLeftIcon(h, 'size-4')),
-        actionButton(h, {
-          size: 'sm',
-          variant: 'outline',
-          class: 'rounded-full',
-          onClick: CalendarMessage.PressedTodayWeek(),
-        }).children('امروز'),
-      )
-    : h.div.class('flex items-center gap-2').children(
-        actionButton(h, {
-          size: 'sm',
-          variant: 'ghost',
-          square: true,
-          ariaLabel: 'ماه قبل',
-          onClick: CalendarMessage.PressedPreviousMonth(),
-        }).children(chevronRightIcon(h, 'size-4')),
-        h.span
-          .class('min-w-0 flex-1 truncate text-center text-sm font-medium')
-          .children(monthTitle(anchor, digits)),
-        actionButton(h, {
-          size: 'sm',
-          variant: 'ghost',
-          square: true,
-          ariaLabel: 'ماه بعد',
-          onClick: CalendarMessage.PressedNextMonth(),
-        }).children(chevronLeftIcon(h, 'size-4')),
-        actionButton(h, {
-          size: 'sm',
-          variant: 'outline',
-          class: 'rounded-full',
-          onClick: CalendarMessage.PressedTodayMonth(),
-        }).children('امروز'),
-      )
+  h.div
+    .class('flex min-w-0 flex-wrap items-center justify-between gap-2')
+    .children(
+      h.div
+        .class(
+          'flex min-w-0 flex-1 basis-36 items-center sm:flex-none sm:gap-2',
+        )
+        .children(
+          actionButton(h, {
+            variant: 'ghost',
+            square: true,
+            ariaLabel: model.view === 'week' ? 'هفتهٔ قبل' : 'ماه قبل',
+            onClick:
+              model.view === 'week'
+                ? CalendarMessage.PressedPreviousWeek()
+                : CalendarMessage.PressedPreviousMonth(),
+          }).children(chevronRightIcon(h, 'size-5')),
+          h.strong
+            .attr('aria-live', 'polite')
+            .class(
+              'min-w-0 flex-1 text-center text-sm leading-6 font-bold wrap-anywhere tabular-nums sm:min-w-36 sm:text-base',
+            )
+            .children(
+              model.view === 'week'
+                ? weekTitle(view.week.start, view.week.end, digits)
+                : monthTitle(anchor, digits),
+            ),
+          actionButton(h, {
+            variant: 'ghost',
+            square: true,
+            ariaLabel: model.view === 'week' ? 'هفتهٔ بعد' : 'ماه بعد',
+            onClick:
+              model.view === 'week'
+                ? CalendarMessage.PressedNextWeek()
+                : CalendarMessage.PressedNextMonth(),
+          }).children(chevronLeftIcon(h, 'size-5')),
+        ),
+      h.div
+        .class(
+          'ms-auto flex min-w-0 flex-wrap items-center justify-end gap-1 sm:gap-2',
+        )
+        .children(
+          actionButton(h, {
+            size: 'sm',
+            variant: 'soft',
+            class: 'min-h-10',
+            onClick:
+              model.view === 'week'
+                ? CalendarMessage.PressedTodayWeek()
+                : CalendarMessage.PressedTodayMonth(),
+          }).children(calendarIcon(h, 'hidden size-4 sm:block'), 'امروز'),
+          model.view === 'week'
+            ? actionButton(h, {
+                size: 'sm',
+                variant: 'outline',
+                onClick: CalendarMessage.ClickedTogglePlanning(),
+                class: 'min-h-10',
+                ariaLabel: model.planningOpen
+                  ? 'بستن برنامه‌ریزی هفته'
+                  : 'بازکردن برنامه‌ریزی هفته',
+              })
+                .attr('aria-expanded', model.planningOpen ? 'true' : 'false')
+                .children(
+                  h.span.class('hidden sm:inline').children('برنامه‌ریزی هفته'),
+                  h.span.class('sm:hidden').children('برنامه‌ریزی'),
+                  chevronDownIcon(
+                    h,
+                    model.planningOpen
+                      ? 'hidden size-4 rotate-180 sm:block'
+                      : 'hidden size-4 sm:block',
+                  ),
+                )
+            : undefined,
+        ),
+    )
 
 const headerView = (
   h: Html.H<CalendarMessage>,
@@ -1594,12 +1625,12 @@ const headerView = (
   anchor: string,
   digits: Digits,
 ) =>
-  h.div.class('grid gap-3').children(
+  h.div.class('grid grid-cols-1 gap-3').children(
     PageHeader(h, {
       title: 'تقویم',
       subtitle:
         model.view === 'week'
-          ? `${localizeDigits(view.week.totals.events, digits)} رویداد در این بازه`
+          ? `${localizeDigits(view.week.totals.tasks, digits)} کار · ${localizeDigits(view.week.totals.events, digits)} رویداد · ${localizeDigits(view.week.totals.occasions, digits)} مناسبت`
           : `${localizeDigits(
               view.month.days.reduce((sum, day) => sum + day.events, 0),
               digits,
@@ -1608,9 +1639,7 @@ const headerView = (
     }),
     sourceHint(h, snapshot.isOnline, fetchState),
     h.div
-      .class(
-        'grid gap-3 rounded-3xl border border-base-300/80 bg-base-100 p-3 shadow-soft',
-      )
+      .class('panel grid min-w-0 gap-3 p-2 sm:px-3')
       .children(calendarNav(h, model, view, anchor, digits)),
   )
 
@@ -1675,7 +1704,7 @@ const taskRow = (
         h.span
           .attr('aria-hidden', 'true')
           .class(TASK_CHECK_CLASS)
-          .children('↻'),
+          .children(repeatIcon(h, 'size-4 text-secondary')),
         body,
       )
   }
@@ -1703,7 +1732,13 @@ const taskRow = (
                 .attr('aria-label', `انجام ${item.title}`)
                 .class(TASK_CHECK_CLASS),
             )
-            .children('✓'),
+            .children(
+              checkbox.indicator(
+                h.span.class(
+                  'size-[21px] rounded-full border-[1.5px] border-current data-checked:bg-primary',
+                ),
+              ),
+            ),
           body,
         ),
   })
@@ -1742,7 +1777,7 @@ const taskQuickAdd = (
           size: 'sm',
           disabled: !isStoreReady || busy || value.trim() === '',
           ariaLabel: `افزودن کار برای ${label}`,
-        }).children('+'),
+        }).children(plusIcon(h, 'size-4')),
       ),
   })
 }
@@ -2084,10 +2119,10 @@ const eventQuickAdd = (
               h.button
                 .attr('aria-label', `رویداد تازه برای ${label}`)
                 .class(
-                  'inline-flex cursor-pointer list-none items-center gap-1 rounded-lg py-1 text-[0.7rem] leading-6 text-base-content/70 transition-colors hover:text-primary',
+                  'inline-flex min-h-10 cursor-pointer list-none items-center gap-1 rounded-lg px-1 text-sm leading-6 font-semibold text-secondary transition-colors hover:bg-secondary/5',
                 ),
             )
-            .children('+ رویداد'),
+            .children(plusIcon(h, 'size-4'), 'رویداد'),
           collapsible
             .panel(h.div.class('mt-1'))
             ?.children(eventQuickAddForm(h, model, date, label, isStoreReady)),
@@ -2133,24 +2168,28 @@ const weekDayCard = (
     .attr('aria-label', label)
     .class(
       (focused ? 'grid ' : 'hidden xl:grid ') +
-        'group min-w-0 scroll-mt-36 xl:scroll-mt-20 grid-cols-1 content-start gap-2 overflow-hidden rounded-2xl border border-base-300/80 bg-base-100 p-3 xl:p-2 shadow-panel data-[today=true]:border-primary data-[today=true]:ring-2 data-[today=true]:ring-primary/15',
+        'group panel min-w-0 scroll-mt-36 grid-cols-1 content-start gap-3 p-3 sm:p-4 xl:min-h-64 xl:scroll-mt-4 xl:gap-2 xl:rounded-none xl:border-0 xl:p-2.5 xl:shadow-none xl:data-[today=true]:shadow-[inset_0_3px_0_var(--color-primary)]',
     )
     .children(
       h.header
-        .class('flex items-baseline justify-between gap-1.5')
+        .class(
+          'flex flex-wrap items-center justify-between gap-1.5 border-b border-base-300/75 pb-2 xl:flex-col xl:justify-center xl:gap-1 xl:py-2',
+        )
         .children(
           h.span
-            .class('text-[0.78rem] leading-6 text-base-content/70')
+            .class(
+              'text-base leading-7 font-bold group-data-[today=true]:text-primary xl:text-sm',
+            )
             .children(weekdayOf(day.date)),
           h.span.children(
             h.span
               .class(
-                'text-base leading-5 font-bold group-data-[today=true]:text-primary',
+                'inline-grid min-h-8 min-w-8 place-items-center rounded-full text-base leading-5 font-bold tabular-nums group-data-[today=true]:bg-primary group-data-[today=true]:text-primary-content',
               )
               .children(jalaliDayNumber(day.date, digits)),
             ' ',
             h.span
-              .class('text-[0.68rem] text-base-content/70')
+              .class('text-sm text-base-content/75 xl:sr-only')
               .children(monthNameOf(day.date)),
           ),
         ),
@@ -2172,7 +2211,7 @@ const weekDayCard = (
       day.tasks.length > 0
         ? h.ul
             .attr('aria-label', tasksLabel)
-            .class('m-0 grid list-none gap-0.5 p-0')
+            .class('m-0 grid list-none divide-y divide-base-300/60 p-0')
             .children(
               day.tasks.map(item => taskRow(h, item, model, isStoreReady)),
             )
@@ -2182,7 +2221,9 @@ const weekDayCard = (
         day.events.length === 0 &&
         day.occasions.length === 0
         ? h.p
-            .class('m-0 py-1 text-[0.75rem] leading-6 text-base-content/70')
+            .class(
+              'm-0 py-5 text-center text-sm leading-6 text-base-content/75 xl:sr-only',
+            )
             .children(emptyDayCopy)
         : undefined,
       h.details
@@ -2190,9 +2231,9 @@ const weekDayCard = (
         .children(
           h.summary
             .class(
-              'flex min-h-11 cursor-pointer items-center justify-center rounded-xl bg-base-200 text-sm font-medium',
+              'flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-primary/8 text-sm font-semibold text-primary transition-colors hover:bg-primary/15 xl:bg-transparent',
             )
-            .children('＋ افزودن'),
+            .children(plusIcon(h, 'size-4'), 'افزودن'),
           h.div
             .class('grid gap-2 pt-2')
             .children(
@@ -2356,56 +2397,55 @@ const weekView = (
   },
 ) =>
   h.div.class('grid min-w-0 gap-3').children(
-    h.div.class('flex flex-wrap items-center justify-between gap-2').children(
-      h.p
-        .class('m-0 text-[0.72rem] leading-6 text-base-content/70')
-        .children(
-          `${localizeDigits(view.week.totals.tasks, digits)} کار · ${localizeDigits(view.week.totals.events, digits)} رویداد · ${localizeDigits(view.week.totals.occasions, digits)} مناسبت`,
-        ),
-      actionButton(h, {
-        size: 'sm',
-        variant: 'outline',
-        disabled: false,
-        onClick: CalendarMessage.ClickedTogglePlanning(),
-        class: 'rounded-full',
-        ariaLabel: model.planningOpen
-          ? 'بستن برنامه‌ریزی هفته'
-          : 'بازکردن برنامه‌ریزی هفته',
-      }).children('برنامه‌ریزی هفته'),
-    ),
     model.planningOpen
       ? planningPanel(h, view, digits, snapshot.status === 'ready')
       : undefined,
     h.nav
       .attr('aria-label', 'پرش به روز هفته')
       .class(
-        'panel sticky top-14 z-10 grid grid-cols-7 gap-1 p-1 sm:top-16 xl:hidden',
+        'panel sticky top-14 z-10 grid grid-cols-7 gap-0.5 p-1.5 sm:gap-1 lg:top-2 xl:hidden',
       )
       .children(
         view.week.days.map(day =>
-          Button(h, {
-            onPress: CalendarMessage.OpenedDayInWeek({ date: day.date }),
-          })
+          h.div
             .key(day.date)
-            .attr('aria-label', dayLabel(day.date, digits))
-            .attr(
-              'aria-current',
-              day.date === (model.anchor || view.today) ? 'date' : undefined,
-            )
-            .class(
-              'grid place-items-center rounded-xl py-2 text-sm font-bold hover:bg-base-200 aria-[current=date]:bg-primary aria-[current=date]:text-primary-content',
-            )
+            .class('relative min-w-0')
             .children(
+              Button(h, {
+                onPress: CalendarMessage.OpenedDayInWeek({ date: day.date }),
+              })
+                .attr('aria-label', dayLabel(day.date, digits))
+                .attr(
+                  'aria-current',
+                  day.date === view.today ? 'date' : undefined,
+                )
+                .attr(
+                  'aria-pressed',
+                  day.date === (model.anchor || view.today) ? 'true' : 'false',
+                )
+                .class(
+                  'peer grid w-full place-items-center rounded-xl pt-7 pb-2 text-base font-bold tabular-nums transition-colors aria-[current=date]:ring-1 aria-[current=date]:ring-primary aria-[current=date]:ring-inset aria-pressed:bg-primary aria-pressed:text-primary-content hover:aria-[pressed=false]:bg-base-200',
+                )
+                .children(jalaliDayNumber(day.date, digits)),
               h.span
-                .class('text-xs font-normal')
-                .children(weekdayOf(day.date).slice(0, 1)),
-              jalaliDayNumber(day.date, digits),
+                .attr('aria-hidden', 'true')
+                .class(
+                  'pointer-events-none absolute inset-x-0 top-1.5 text-center text-xs text-base-content/75 peer-aria-pressed:text-primary-content',
+                )
+                .children(
+                  h.span
+                    .class('sm:hidden')
+                    .children(weekdayOf(day.date).slice(0, 1)),
+                  h.span
+                    .class('hidden sm:inline')
+                    .children(weekdayOf(day.date)),
+                ),
             ),
         ),
       ),
     h.div
       .class(
-        'week-agenda grid min-w-0 gap-3 md:grid-cols-2 xl:grid-cols-7 xl:gap-2',
+        'week-agenda grid min-w-0 grid-cols-1 xl:grid-cols-7 xl:gap-px xl:overflow-hidden xl:rounded-[var(--radius-box)] xl:border xl:border-base-300 xl:bg-base-300 xl:shadow-panel',
       )
       .children(
         view.week.days.map(day =>
@@ -2430,23 +2470,26 @@ const monthGrid = (
   // The weekday header is decorative; each day button names its full date.
   return h.div
     .class(
-      'overflow-hidden rounded-3xl border border-base-300 bg-base-300/60 shadow-soft',
+      'min-w-0 overflow-hidden rounded-[var(--radius-box)] border border-base-300 bg-base-300/70 shadow-panel',
     )
     .children(
-      h.div
-        .class('grid grid-cols-7 gap-px border-b border-base-300')
-        .children(
-          weekdays.map(day =>
-            h.div
-              .key(day.key)
-              .class(
-                'bg-base-200/50 py-2 text-center text-[11px] leading-5 text-base-content/70',
-              )
-              .children(
-                h.span.attr('aria-hidden', 'true').children(day.shortWeekday),
-              ),
-          ),
+      h.div.class('grid grid-cols-7 gap-px border-b border-base-300').children(
+        weekdays.map(day =>
+          h.div
+            .key(day.key)
+            .class(
+              'bg-base-100 py-3 text-center text-xs leading-5 font-semibold text-base-content/80',
+            )
+            .children(
+              h.span
+                .attr('aria-hidden', 'true')
+                .children(
+                  h.span.class('sm:hidden').children(day.shortWeekday),
+                  h.span.class('hidden sm:inline').children(day.weekday),
+                ),
+            ),
         ),
+      ),
       h.ol
         .attr('aria-label', monthTitle(anchor, digits))
         .class('m-0 grid min-w-0 list-none grid-cols-7 gap-px p-0')
@@ -2498,11 +2541,18 @@ const monthGrid = (
                   .attr('aria-label', parts.join(' — '))
                   .attr('aria-pressed', isSelected ? 'true' : 'false')
                   .class(
-                    'grid min-h-14 sm:min-h-20 w-full min-w-0 content-start justify-items-center gap-1 bg-base-100 px-1 py-2 text-base-content transition-colors hover:bg-primary/[0.04] data-[outside=true]:bg-base-200/60 data-[outside=true]:text-base-content/70 data-[today=true]:ring-2 data-[today=true]:ring-primary/50 data-[today=true]:ring-inset aria-pressed:bg-primary/[0.07] aria-pressed:text-primary aria-pressed:ring-1 aria-pressed:ring-primary/40',
+                    'grid h-full min-h-14 w-full min-w-0 content-start justify-items-center gap-1 bg-base-100 px-1 py-2 text-base-content transition-colors hover:bg-base-200 data-[outside=true]:bg-base-200 data-[outside=true]:text-base-content/70 aria-pressed:bg-base-200 aria-pressed:ring-2 aria-pressed:ring-primary aria-pressed:ring-inset sm:min-h-20',
                   )
                   .children(
                     h.span
-                      .class('text-[0.8rem] leading-5')
+                      .class(
+                        classNames(
+                          'grid min-h-7 min-w-7 place-items-center rounded-full text-sm leading-5 font-semibold tabular-nums',
+                          cell.date === view.today
+                            ? 'bg-primary text-primary-content'
+                            : undefined,
+                        ),
+                      )
                       .children(jalaliDayNumber(cell.date, digits)),
                     h.span
                       .attr('aria-hidden', 'true')
@@ -2622,13 +2672,13 @@ const dayDetail = (
 
   if (detail === null) {
     return h.div
-      .class(
-        'panel grid gap-1 p-4 text-[0.8rem] leading-7 text-base-content/70',
-      )
+      .class('panel grid gap-2 p-5 text-sm leading-7 text-base-content/75')
       .children(
         h.p
-          .class('m-0 font-semibold text-base-content/70')
-          .children('جزئیات روز'),
+          .class(
+            'm-0 flex items-center gap-2 text-base font-bold text-base-content',
+          )
+          .children(calendarIcon(h, 'size-5 text-secondary'), 'جزئیات روز'),
         h.p
           .class('m-0')
           .children(
@@ -2692,7 +2742,7 @@ const dayDetail = (
       detail.events.length > 0
         ? h.ul
             .attr('aria-label', `رویدادهای ${label}`)
-            .class('m-0 grid list-none gap-0.5 p-0')
+            .class('m-0 grid list-none divide-y divide-base-300/60 p-0')
             .children(
               detail.events.map(occurrence =>
                 eventRow(h, occurrence, digits, view.month.timeZone),
@@ -2702,7 +2752,7 @@ const dayDetail = (
       detail.tasks.length > 0
         ? h.ul
             .attr('aria-label', `کارهای ${label}`)
-            .class('m-0 grid list-none gap-0.5 p-0')
+            .class('m-0 grid list-none divide-y divide-base-300/60 p-0')
             .children(
               detail.tasks.map(item => taskRow(h, item, model, isStoreReady)),
             )
@@ -2726,7 +2776,9 @@ const monthView = (
   digits: Digits,
 ) =>
   h.div
-    .class('grid min-w-0 gap-3')
+    .class(
+      'grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]',
+    )
     .children(
       monthGrid(h, model, view, anchor, digits),
       dayDetail(h, model, snapshot, view, digits),
@@ -3011,7 +3063,9 @@ const occasionsPanel = (
       h.header
         .class('flex flex-wrap items-center justify-between gap-2')
         .children(
-          h.h2.class('m-0 text-base font-semibold').children('مناسبت‌ها'),
+          h.h2
+            .class('m-0 flex items-center gap-2 text-base font-bold')
+            .children(repeatIcon(h, 'size-5 text-secondary'), 'مناسبت‌ها'),
           Option.isSome(model.occasionEditingId)
             ? undefined
             : actionButton(h, {
@@ -3463,7 +3517,7 @@ const pageBody = (
     .attr('data-source', view.source)
     .attr('dir', 'rtl')
     .attr('lang', 'fa')
-    .class('page-wrap grid max-w-7xl grid-cols-1 gap-4 overflow-x-clip')
+    .class('page-wrap grid max-w-7xl grid-cols-1 gap-4')
     .children(
       headerView(h, model, snapshot, fetchState, view, anchor, digits),
       model.view === 'week'

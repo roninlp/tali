@@ -43,6 +43,8 @@ import {
   alarmIcon,
   checkIcon,
   chevronDownIcon,
+  clockIcon,
+  lockIcon,
   remindersIcon,
 } from '../ui/icons'
 import { PageHeader } from '../ui/page'
@@ -322,14 +324,15 @@ const snoozePicker = <M>(
     view: select =>
       h.div.class('flex items-center gap-2').children(
         select
-          .label(h.div.class('text-xs text-base-content/70'))
+          .label(h.div.class('text-sm font-medium text-base-content/75'))
           .children('مدت تعویق'),
         h.div.children(
           select
             .trigger(
-              h.button.attr('type', 'button').class('btn btn-sm btn-outline'),
+              h.button.attr('type', 'button').class('btn btn-outline min-h-11'),
             )
             .children(
+              clockIcon(h, 'size-4 text-secondary'),
               select.value(h.span),
               select.icon(h.span).children(chevronDownIcon(h, 'size-4')),
             ),
@@ -389,37 +392,40 @@ const metadata = <M>(
   const maybeBadge = criticalBadge(item.tier)
   const maybeNote = optionalNote(item.note)
 
-  return h.div.class('flex flex-wrap items-center gap-1.5').children(
-    h.span
-      .class('badge badge-ghost badge-sm')
-      .children(reminderKindLabel(item.kind)),
-    h.span
-      .class(
-        visibility === 'shared'
-          ? 'badge badge-secondary badge-sm'
-          : 'badge badge-ghost badge-sm',
-      )
-      .children(visibility === 'shared' ? 'مشترک با خانه' : 'فقط خودم'),
-    Option.match(maybeBadge, {
-      onNone: () => undefined,
-      onSome: badge =>
-        h.span.class('badge badge-error badge-sm').children(badge),
-    }),
-    Option.match(maybeNote, {
-      onNone: () => undefined,
-      onSome: note =>
-        h.span
-          .class('text-[0.78rem] leading-6 text-base-content/70')
-          .children(note),
-    }),
-  )
+  return h.div
+    .class(
+      'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[0.8125rem] text-base-content/75',
+    )
+    .children(
+      Option.match(maybeBadge, {
+        onNone: () =>
+          h.span.class('font-medium').children(reminderKindLabel(item.kind)),
+        onSome: badge =>
+          h.span.class('badge badge-error badge-sm').children(`مهم · ${badge}`),
+      }),
+      h.span
+        .class('inline-flex items-center gap-1')
+        .children(
+          visibility === 'shared' ? undefined : lockIcon(h, 'size-3.5'),
+          visibility === 'shared' ? 'مشترک با خانه' : 'فقط خودم',
+        ),
+      Option.match(maybeNote, {
+        onNone: () => undefined,
+        onSome: note =>
+          h.span
+            .class(
+              'mt-1 basis-full text-sm leading-7 whitespace-pre-line text-base-content/80 wrap-anywhere',
+            )
+            .children(note),
+      }),
+    )
 }
 
 const VISIBILITY_SWITCH_CLASS =
-  'inline-flex h-5 w-9 flex-none items-center justify-start rounded-full border border-base-300 bg-base-200 p-0.5 transition-colors data-[checked]:justify-end data-[checked]:border-primary data-[checked]:bg-primary data-[disabled]:opacity-55'
+  'inline-flex h-6 w-[2.625rem] flex-none cursor-pointer items-center justify-start rounded-full border border-base-content/45 bg-base-content/55 p-0.5 transition-colors data-[checked]:justify-end data-[checked]:border-primary data-[checked]:bg-primary data-[disabled]:opacity-55'
 
 const VISIBILITY_THUMB_CLASS =
-  'size-4 rounded-full bg-base-100 shadow-sm transition-colors data-[checked]:bg-primary-content'
+  'size-[1.125rem] rounded-full bg-base-100 shadow-sm transition-colors data-[checked]:bg-primary-content'
 
 const visibilityControl = <M>(
   h: Html.H<M>,
@@ -433,7 +439,7 @@ const visibilityControl = <M>(
     view: parts =>
       h.label
         .class(
-          'flex w-fit cursor-pointer items-center gap-2 text-xs text-base-content/70',
+          'flex min-h-11 w-fit cursor-pointer items-center gap-2 text-[0.8125rem] font-medium text-base-content/80',
         )
         .children(
           parts
@@ -449,6 +455,7 @@ const row = <M>(
   visibility: ReminderVisibility,
   isBusy: boolean,
   isHistory: boolean,
+  isResponding: boolean,
   handlers: {
     readonly onRespond: (response: DispatchResponse) => M
     readonly onToggleVisibility: (visibility: ReminderVisibility) => M
@@ -456,65 +463,79 @@ const row = <M>(
 ) =>
   h.li
     .key(item.dispatch.id)
-    .class('panel grid gap-3 p-4 sm:p-5')
+    .class('panel grid min-w-0 grid-cols-1 gap-3 p-4 sm:p-5')
     .children(
+      h.div.class('flex items-start gap-3').children(
+        h.span
+          .attr('aria-hidden', 'true')
+          .class(
+            item.tier === 'critical'
+              ? 'grid size-10 flex-none place-items-center rounded-2xl bg-error/10 text-error'
+              : 'grid size-10 flex-none place-items-center rounded-2xl bg-secondary/10 text-secondary',
+          )
+          .children(alarmIcon(h, 'size-5')),
+        h.div
+          .class('grid min-w-0 flex-1 grid-cols-1 gap-1.5')
+          .children(
+            h.div
+              .class(
+                'flex flex-wrap items-center justify-between gap-x-3 gap-y-1',
+              )
+              .children(
+                h.h2
+                  .class(
+                    'm-0 text-[1.0625rem] leading-7 font-bold wrap-anywhere',
+                  )
+                  .children(item.title),
+                h.time
+                  .attr('datetime', item.dispatch.scheduledFor)
+                  .class(
+                    'text-sm font-medium text-base-content/75 tabular-nums',
+                  )
+                  .children(formatReminderInstant(item.dispatch.scheduledFor)),
+              ),
+            metadata(h, item, visibility),
+          ),
+      ),
       h.div
-        .class('flex items-start gap-3')
+        .class(
+          'flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-base-300/75 pt-2',
+        )
         .children(
-          h.span
-            .attr('aria-hidden', 'true')
-            .class(
-              'grid size-10 flex-none place-items-center rounded-2xl bg-primary/10 text-primary',
-            )
-            .children(alarmIcon(h, 'size-5')),
-          h.div
-            .class('grid min-w-0 flex-1 gap-1.5')
-            .children(
-              h.div
-                .class('flex flex-wrap items-start justify-between gap-2')
+          isHistory
+            ? h.p
+                .class(
+                  'm-0 flex flex-wrap items-center gap-x-2 text-sm leading-7',
+                )
                 .children(
-                  h.h2
-                    .class('m-0 text-[0.95rem] font-semibold leading-7')
-                    .children(item.title),
                   h.span
-                    .class(
-                      'text-[0.72rem] leading-6 text-base-content/70 tabular-nums',
-                    )
-                    .children(
-                      formatReminderInstant(item.dispatch.scheduledFor),
-                    ),
-                ),
-              metadata(h, item, visibility),
-            ),
+                    .class('font-semibold text-primary')
+                    .children(responseCopy(item.dispatch.response)),
+                  h.span
+                    .class('text-base-content/75 tabular-nums')
+                    .children(formatRespondedAt(item.dispatch.respondedAt)),
+                )
+            : h.div.class('flex flex-wrap items-center gap-1.5').children(
+                actionButton(h, {
+                  onClick: handlers.onRespond('done'),
+                  class: 'min-h-11 px-2.5',
+                  disabled: isResponding,
+                }).children(isBusy ? 'در حال ثبت…' : 'انجام شد'),
+                actionButton(h, {
+                  onClick: handlers.onRespond('snooze'),
+                  variant: 'outline',
+                  class: 'min-h-11 px-2.5',
+                  disabled: isResponding,
+                }).children('به تعویق'),
+                actionButton(h, {
+                  onClick: handlers.onRespond('dismiss'),
+                  variant: 'ghost',
+                  class: 'min-h-11 px-2.5',
+                  disabled: isResponding,
+                }).children('کنار گذاشتن'),
+              ),
+          visibilityControl(h, visibility, isBusy, handlers.onToggleVisibility),
         ),
-      visibilityControl(h, visibility, isBusy, handlers.onToggleVisibility),
-      isHistory
-        ? h.p
-            .class('m-0 text-sm leading-7 text-base-content/70')
-            .children(
-              `${responseCopy(item.dispatch.response)} · ${formatRespondedAt(item.dispatch.respondedAt)}`,
-            )
-        : h.div
-            .class('flex flex-wrap gap-2 border-t border-base-300 pt-3')
-            .children(
-              actionButton(h, {
-                onClick: handlers.onRespond('done'),
-                size: 'sm',
-                disabled: isBusy,
-              }).children(isBusy ? 'در حال ثبت…' : 'انجام شد'),
-              actionButton(h, {
-                onClick: handlers.onRespond('snooze'),
-                size: 'sm',
-                variant: 'secondary',
-                disabled: isBusy,
-              }).children('به تعویق'),
-              actionButton(h, {
-                onClick: handlers.onRespond('dismiss'),
-                size: 'sm',
-                variant: 'ghost',
-                disabled: isBusy,
-              }).children('کنار گذاشتن'),
-            ),
     )
 
 export const RemindersPageNoDeps = RemindersPageDef.make({
@@ -529,7 +550,7 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
 
   update: {
     ToggledView: ($, { value }) =>
-      $.evolve({ isHistory: value.includes('history') }),
+      $.evolve({ isHistory: value.includes('history'), isSnoozeOpen: false }),
 
     RequestedOpenSnooze: $ => $.evolve({ isSnoozeOpen: true }),
     RequestedCloseSnooze: $ => $.evolve({ isSnoozeOpen: false }),
@@ -600,76 +621,74 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
   head: () => [Head.title('یادآورها | تالی')],
 
   view: (h, model) => {
-    return h.div.class('page-wrap grid max-w-5xl gap-5').children(
+    return h.div.class('page-wrap grid max-w-4xl grid-cols-1 gap-5').children(
       PageHeader(h, {
-        title: model.isHistory ? 'تاریخچه‌ی یادآوری‌ها' : 'یادآورهای ازدست‌رفته',
-        subtitle: model.isHistory
-          ? 'پاسخ‌های پیشین شما به یادآورها.'
-          : 'یادآورهایی که هنوز پاسخ نداده‌اید.',
-        actions: h.div.class('flex flex-wrap items-center gap-2').children(
-          RadioGroup(h, {
-            key: 'reminders-view',
-            props: {
-              value: model.isHistory ? 'history' : 'inbox',
-              items: VIEW_ITEMS,
-            },
-            onEmit: {
-              Picked: ({ value }) =>
-                RemindersMessage.ToggledView({ value: [value] }),
-            },
-            view: group =>
-              group
-                .root(h.div.class('segmented'))
-                .attr('aria-label', 'نمای یادآوری‌ها')
-                .children(
-                  VIEW_ITEMS.map(item =>
-                    group
-                      .radio({
-                        element: h.button.class(SEGMENTED_OPTION_CLASS),
-                        value: item.value,
-                      })
-                      .children(item.label),
-                  ),
+        title: model.isHistory ? 'تاریخچه‌ی یادآوری‌ها' : 'یادآورها',
+        subtitle: model.isHistory ? 'پاسخ‌های پیشین شما' : 'در انتظار پاسخ شما',
+        actions: RadioGroup(h, {
+          key: 'reminders-view',
+          props: {
+            value: model.isHistory ? 'history' : 'inbox',
+            items: VIEW_ITEMS,
+          },
+          onEmit: {
+            Picked: ({ value }) =>
+              RemindersMessage.ToggledView({ value: [value] }),
+          },
+          view: group =>
+            group
+              .root(h.div.class('segmented'))
+              .attr('aria-label', 'نمای یادآوری‌ها')
+              .children(
+                VIEW_ITEMS.map(item =>
+                  group
+                    .radio({
+                      element: h.button.class(SEGMENTED_OPTION_CLASS),
+                      value: item.value,
+                    })
+                    .children(item.label),
                 ),
-          }),
-          model.isHistory
-            ? undefined
-            : snoozePicker(h, model, {
-                onOpen: RemindersMessage.RequestedOpenSnooze(),
-                onClose: RemindersMessage.RequestedCloseSnooze(),
-                onPick: minutes =>
-                  RemindersMessage.PickedSnoozeMinutes({ minutes }),
-              }),
-        ),
+              ),
+        }),
       }),
       InlineAlert(h, Option.getOrUndefined(model.maybeActionError)),
       AsyncResult.match(h.queries.inbox, {
         onInitial: () =>
           h.p
             .class(
-              'm-0 flex items-center gap-2 text-sm leading-7 text-base-content/70',
+              'panel m-0 flex items-center justify-center gap-2 p-8 text-sm leading-7 text-base-content/75',
             )
+            .attr('role', 'status')
             .children(
               h.span.class('spinner spinner-sm'),
-              'در حال خواندن دفتر ارسال…',
+              'در حال دریافت یادآورها…',
             ),
         onFailure: () =>
           h.div
             .class(
-              'panel flex flex-wrap items-center justify-between gap-3 p-4',
+              'panel grid justify-items-center gap-3 px-5 py-10 text-center sm:py-14',
             )
             .children(
+              h.span
+                .attr('aria-hidden', 'true')
+                .class(
+                  'grid size-12 place-items-center rounded-2xl bg-warning/10 text-warning',
+                )
+                .children(remindersIcon(h, 'size-6')),
               h.p
                 .attr('role', 'alert')
-                .class('m-0 text-sm text-error')
+                .class('m-0 text-base font-semibold leading-7')
                 .children(
                   model.isHistory
                     ? 'خواندن تاریخچهٔ یادآورها ممکن نشد.'
                     : 'فهرست یادآورهای بی‌پاسخ بارگیری نشد.',
                 ),
+              h.p
+                .class('m-0 text-sm leading-7 text-base-content/75')
+                .children('اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.'),
               actionButton(h, {
                 variant: 'outline',
-                size: 'sm',
+                class: 'mt-1 min-h-11',
                 onClick: RemindersMessage.ClickedRetryInbox(),
               }).children('تلاش دوباره'),
             ),
@@ -681,34 +700,54 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
                   : 'یادآوری بی‌پاسخی نیست',
                 description: model.isHistory
                   ? 'پاسخ‌های ثبت‌شده به یادآوری‌ها اینجا می‌آیند.'
-                  : 'یادآوری‌هایی که مرورگر نبیند، اینجا برای پاسخ‌دادن می‌مانند.',
+                  : 'اگر یادآوری را از دست بدهید، می‌توانید اینجا به آن پاسخ دهید.',
                 icon: remindersIcon(h, 'size-6'),
               })
-            : h.ul.class('grid list-none gap-3 p-0').children(
-                value.map(item =>
-                  row(
-                    h,
-                    item,
-                    visibilityOf(model.visibilityOverrides, item),
-                    Option.contains(
-                      model.maybeBusyDispatchId,
-                      item.dispatch.id,
-                    ),
-                    model.isHistory,
-                    {
-                      onRespond: response =>
-                        RemindersMessage.ClickedRespond({
-                          dispatchId: item.dispatch.id,
-                          response,
+            : h.div.class('grid min-w-0 grid-cols-1 gap-3').children(
+                h.div
+                  .class('flex flex-wrap items-center justify-between gap-2')
+                  .children(
+                    h.p
+                      .class('m-0 text-sm font-medium text-base-content/75')
+                      .children(`${localizeDigits(value.length)} یادآور`),
+                    model.isHistory
+                      ? undefined
+                      : snoozePicker(h, model, {
+                          onOpen: RemindersMessage.RequestedOpenSnooze(),
+                          onClose: RemindersMessage.RequestedCloseSnooze(),
+                          onPick: minutes =>
+                            RemindersMessage.PickedSnoozeMinutes({ minutes }),
                         }),
-                      onToggleVisibility: visibility =>
-                        RemindersMessage.ToggledReminderVisibility({
-                          reminderId: item.reminderId,
-                          visibility,
-                        }),
-                    },
                   ),
-                ),
+                h.ul
+                  .class('m-0 grid min-w-0 grid-cols-1 list-none gap-3 p-0')
+                  .children(
+                    value.map(item =>
+                      row(
+                        h,
+                        item,
+                        visibilityOf(model.visibilityOverrides, item),
+                        Option.contains(
+                          model.maybeBusyDispatchId,
+                          item.dispatch.id,
+                        ),
+                        model.isHistory,
+                        Option.isSome(model.maybeBusyDispatchId),
+                        {
+                          onRespond: response =>
+                            RemindersMessage.ClickedRespond({
+                              dispatchId: item.dispatch.id,
+                              response,
+                            }),
+                          onToggleVisibility: visibility =>
+                            RemindersMessage.ToggledReminderVisibility({
+                              reminderId: item.reminderId,
+                              visibility,
+                            }),
+                        },
+                      ),
+                    ),
+                  ),
               ),
       }),
     )

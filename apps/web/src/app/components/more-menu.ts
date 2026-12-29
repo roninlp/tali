@@ -31,7 +31,9 @@ export const MoreMenu = <M>(
       sideOffset: 8,
     },
     onEmit: {
-      RequestedOpen: () => options.onOpen,
+      // A dismissed sheet can leave the pointer over the bottom bar.
+      RequestedOpen: ({ reason }) =>
+        reason === 'trigger-hover' ? undefined : options.onOpen,
       RequestedClose: () => options.onClose,
       Settled: () => undefined,
     },
@@ -46,7 +48,7 @@ export const MoreMenu = <M>(
               .attr('href', item.href)
               .class(
                 classNames(
-                  'flex items-center gap-2 rounded-lg px-3 py-2 text-sm',
+                  'flex min-h-12 items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium',
                   active
                     ? 'bg-primary/10 text-primary'
                     : 'text-base-content/80 hover:bg-base-content/5',
@@ -55,7 +57,7 @@ export const MoreMenu = <M>(
             active,
             closeOnClick: true,
           })
-          .children(item.icon(h, 'size-4'), item.label)
+          .children(item.icon(h, 'size-5'), item.label)
       }
 
       const isActive =
@@ -73,7 +75,7 @@ export const MoreMenu = <M>(
                     .attr('type', 'button')
                     .class(
                       classNames(
-                        'flex min-h-[3.25rem] w-full min-w-0 cursor-pointer flex-col wrap-anywhere items-center justify-center gap-0.5 py-2.5 text-[0.68rem] font-medium',
+                        'flex min-h-16 w-full min-w-0 cursor-pointer flex-col wrap-anywhere items-center justify-center gap-0.5 py-2.5 text-xs font-medium',
                         isActive ? 'text-primary' : 'text-base-content/70',
                       ),
                     ),
@@ -87,7 +89,7 @@ export const MoreMenu = <M>(
                         isActive ? 'bg-primary/10 text-primary' : undefined,
                       ),
                     )
-                    .children(moreIcon(h, 'size-5')),
+                    .children(moreIcon(h, 'size-[1.35rem]')),
                   'بیشتر',
                 ),
             ),
@@ -96,7 +98,9 @@ export const MoreMenu = <M>(
             navigation.positioner(h.div).children(
               navigation
                 .popup(h.div)
-                .class('float-card z-[55] w-52 max-w-[90vw] p-1.5')
+                .class(
+                  'float-card z-[55] max-h-[70dvh] w-60 max-w-[90vw] overflow-y-auto p-2',
+                )
                 .children(
                   navigation
                     .viewport(h.div.class('grid gap-0.5'))

@@ -3,6 +3,7 @@ import type { Html } from 'effect/ui/html'
 
 import type { PushPermission } from '../../lib/push/service-worker'
 import type { PushSnapshot } from '../data/push'
+import { chevronDownIcon } from './icons'
 
 /**
  * The diagnostic rows shared by `/settings` and `/push-health`.
@@ -114,11 +115,20 @@ export const PushDiagnosticsRows = <M>(
             : 'اعلان‌های این دستگاه فعال است.'
 
   return h.div.class('grid gap-2').children(
-    h.p.class('m-0 text-sm leading-7').children(firstStep),
-    h.details.children(
+    h.p
+      .class(
+        'm-0 rounded-xl bg-primary/5 px-4 py-3 text-sm font-medium leading-7',
+      )
+      .children(firstStep),
+    h.details.class('group').children(
       h.summary
-        .class('flex min-h-11 cursor-pointer items-center text-sm text-primary')
-        .children('جزئیات فنی'),
+        .class(
+          'flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold text-primary',
+        )
+        .children(
+          'جزئیات فنی',
+          chevronDownIcon(h, 'size-4 group-open:rotate-180'),
+        ),
       statusRow(
         h,
         'پشتیبانی مرورگر',
@@ -162,7 +172,7 @@ export const PushDiagnosticsRows = <M>(
         isConfigured ? 'ok' : 'bad',
         isConfigured
           ? undefined
-          : 'کلید عمومی از سرور خوانده می‌شود (GET /push/vapid). اگر تنظیم نشده باشد، VAPID_* را در محیط API بگذارید (docs/web-push-local.md).',
+          : 'کلید عمومی برای ثبت اعلان‌ها در دسترس نیست. پس از اتصال، وضعیت را تازه کنید.',
       ),
       Option.match(snapshot.maybeLastAction, {
         onNone: () => undefined,

@@ -19,7 +19,7 @@ import {
   recoverNoteEdit,
 } from '../../lib/note-draft'
 import { noteJournal } from '../../lib/note-journal'
-import { formatSelection, toggleChecklist } from '../../lib/note-markdown'
+import { toggleChecklist } from '../../lib/note-markdown'
 import {
   clearNoteDraft,
   createNoteInMirror,
@@ -36,10 +36,12 @@ import { actionButton } from '../ui/button'
 import { ConfirmDialog } from '../ui/confirm'
 import { InlineAlert } from '../ui/feedback'
 import { textField } from '../ui/field'
-import { chevronRightIcon, pinIcon } from '../ui/icons'
+import { chevronRightIcon, pinIcon, lockIcon, eyeIcon } from '../ui/icons'
 import { QuickCapture } from '../ui/quick-capture'
 import {
   STORE_NOT_READY,
+  Format,
+  FormatBody,
   RESTORE_OFFLINE_MESSAGE,
   storeWriteError,
   withNoteStore,
@@ -57,6 +59,7 @@ import {
   tagPicker,
   tagChips,
   noteMenu,
+  noteToolbar,
   ContextProps,
 } from './note-controls'
 import { noteReader } from './note-reader'
@@ -81,16 +84,6 @@ type NoteDetail = typeof NoteDetail.Type
 
 const optionalHousehold = (householdId: string | undefined) =>
   householdId ? { householdId } : {}
-
-const Format = Schema.Literals([
-  'bold',
-  'italic',
-  'link',
-  'bullet',
-  'ordered',
-  'heading',
-  'check',
-])
 
 const NoteFields = Schema.Struct({ title: Schema.String, text: Schema.String })
 const BodyRef = Html.ref('NoteBody', 'textarea')
@@ -498,35 +491,6 @@ const ReadSelection = Command.make('notes/ReadSelection', { args: {} }, () =>
       body?.value.slice(body.selectionStart, body.selectionEnd).trim() ?? ''
     )
   }),
-)
-
-const FormatBody = Command.make(
-  'notes/Format',
-  { args: { format: Format } },
-  ({ format }) =>
-    Effect.sync(() => {
-      const body = selection()
-
-      if (body === undefined) return
-
-      const range = formatSelection(
-        body.value,
-        body.selectionStart,
-        body.selectionEnd,
-        format,
-      )
-
-      body.focus({ preventScroll: true })
-      body.setSelectionRange(range.start, range.end)
-
-      // Browser insertText integrates with the textarea's native undo stack.
-      if (!document.execCommand?.('insertText', false, range.value)) {
-        body.setRangeText(range.value, range.start, range.end)
-        body.dispatchEvent(new Event('input', { bubbles: true }))
-      }
-
-      body.setSelectionRange(range.from, range.to)
-    }),
 )
 
 const pageHideEvents = (): Stream.Stream<NotePageMessage> => {
@@ -965,7 +929,7 @@ export const NotePageNoDeps = NotePageDef.make({
         ? $.evolve({ editing: false })
         : $.evolve({ editing: true }).run(focusBody),
     ClickedFormat: ($, { format }) =>
-      $.run(FormatBody.make({ format }).pipe(Command.asNoop)),
+      $.run(FormatBody.make({ format, id: 'note-body' }).pipe(Command.asNoop)),
     ClickedCheck: ($, { index }) => {
       const model = $.model
 
@@ -1303,25 +1267,11 @@ export const NotePageNoDeps = NotePageDef.make({
       conflict !== undefined,
     )
 
-    const tools: ReadonlyArray<{
-      format: typeof Format.Type
-      label: string
-      symbol: string
-    }> = [
-      { format: 'heading', label: 'تیتر', symbol: 'H' },
-      { format: 'bold', label: 'پررنگ', symbol: 'B' },
-      { format: 'italic', label: 'مورب', symbol: 'I' },
-      { format: 'link', label: 'پیوند', symbol: '↗' },
-      { format: 'bullet', label: 'فهرست', symbol: '• ≡' },
-      { format: 'ordered', label: 'فهرست شماره‌دار', symbol: '۱ ≡' },
-      { format: 'check', label: 'چک‌لیست', symbol: '☑' },
-    ]
-
     return h.section
-      .class('grid min-w-0 content-start gap-3')
+      .class('note-document')
       .attr('aria-label', 'یادداشت')
       .children(
-        h.header.class('flex min-w-0 flex-wrap items-center gap-1').children(
+        h.header.class('note-bar').children(
           h.a
             .attr('href', AppRoute.Notes.href())
             .class('btn btn-ghost min-h-11 gap-1 px-2')
@@ -1331,7 +1281,10 @@ export const NotePageNoDeps = NotePageDef.make({
                 variant: 'soft',
                 class: 'ms-auto min-h-11 px-3',
                 onClick: NotePageMessage.ClickedMode(),
-              }).children(editing ? 'خواندن' : 'ویرایش')
+              }).children(
+                editing ? eyeIcon(h, 'size-4') : undefined,
+                editing ? 'خواندن' : 'ویرایش',
+              )
             : undefined,
           editable
             ? Toggle(h, {
@@ -1400,33 +1353,38 @@ export const NotePageNoDeps = NotePageDef.make({
               })
             : undefined,
           ready
-            ? h.div
-                .class(
-                  'flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-2 text-xs leading-6 text-base-content/75',
-                )
-                .children(
-                  h.span
-                    .class('font-medium text-base-content')
-                    .children(
-                      model.visibility === 'shared' ? 'مشترک با خانه' : 'خصوصی',
-                    ),
-                  model.isArchived ? h.span.children('آرشیو') : undefined,
-                  h.span
-                    .attr('role', 'status')
-                    .class(
-                      model.saveState === 'error' || maybeSyncError
-                        ? 'text-error'
-                        : '',
-                    )
-                    .children(status),
-                  tagChips(h, tags, model.tagIds),
-                )
+            ? h.div.class('note-meta').children(
+                h.span
+                  .class('note-privacy')
+                  .children(
+                    model.visibility === 'private'
+                      ? lockIcon(h, 'size-4')
+                      : undefined,
+                    model.visibility === 'shared' ? 'مشترک با خانه' : 'خصوصی',
+                  ),
+                model.isArchived ? h.span.children('آرشیو') : undefined,
+                h.span
+                  .attr('role', 'status')
+                  .class(
+                    model.saveState === 'error' || maybeSyncError
+                      ? 'text-error'
+                      : '',
+                  )
+                  .children(status),
+                tagChips(h, tags, model.tagIds),
+              )
             : undefined,
         ),
         !ready
           ? h.p
               .attr('role', 'status')
+              .class('note-wait')
               .children(
+                model.loadState === 'loading'
+                  ? h.span
+                      .class('spinner spinner-sm')
+                      .attr('aria-hidden', 'true')
+                  : undefined,
                 Option.getOrElse(
                   model.maybeLoadHint,
                   () => 'در حال باز کردن یادداشت…',
@@ -1615,143 +1573,106 @@ export const NotePageNoDeps = NotePageDef.make({
                       ),
                   )
                 : undefined,
-              h.div
-                .class('note-paper panel grid min-w-0 gap-2 p-3 sm:p-6')
-                .children(
-                  h.div
-                    .key('editor')
-                    .class(editing ? 'grid min-w-0 gap-1' : 'hidden')
-                    .children(
-                      textField(h, {
-                        key: 'note-title',
-                        id: 'note-title',
-                        label: 'عنوان',
-                        dir: 'auto',
-                        value: model.title,
-                        placeholder: 'عنوان اختیاری',
-                        disabled,
-                        class: 'min-w-0 [&>label]:sr-only',
-                        onUpdate: title =>
-                          NotePageMessage.UpdatedNoteTitle({ title }),
-                      }),
-                      h.div
-                        .attr('role', 'group')
-                        .attr('aria-label', 'قالب‌بندی نوشته')
-                        .class(
-                          'flex min-w-0 flex-wrap items-center border-y border-base-200',
-                        )
-                        .children(
-                          tools.map(tool =>
-                            actionButton(h, {
-                              variant: 'ghost',
-                              class: 'size-11 p-0',
-                              ariaLabel:
-                                tool.format === 'ordered'
-                                  ? tool.label + ' ' + tool.symbol
-                                  : tool.label,
-                              title: tool.label,
-                              onClick: NotePageMessage.ClickedFormat({
-                                format: tool.format,
-                              }),
-                            }).children(
-                              h.span
-                                .attr('aria-hidden', 'true')
-                                .class(
-                                  tool.format === 'bold'
-                                    ? 'font-extrabold'
-                                    : '',
-                                )
-                                .class(tool.format === 'italic' ? 'italic' : '')
-                                .children(tool.symbol),
-                            ),
-                          ),
-                          h.props.preferences
-                            ? actionButton(h, {
-                                variant: 'ghost',
-                                class: 'min-h-11 px-2',
-                                onClick: NotePageMessage.ClickedConvert(),
-                              }).children('تبدیل انتخاب…')
-                            : undefined,
-                        ),
-                      model.captureText && h.props.preferences && h.props.today
-                        ? h.div.class('grid min-w-0 gap-2 py-2').children(
-                            h.div
-                              .class('flex items-center justify-between')
-                              .children(
-                                h.strong.children('افزودن متن انتخاب‌شده'),
-                                actionButton(h, {
-                                  variant: 'ghost',
-                                  onClick: NotePageMessage.ClosedCapture(),
-                                }).children('بستن'),
-                              ),
-                            QuickCapture(h, {
-                              key: 'selection',
-                              props: {
-                                initialText: model.captureText,
-                                today: h.props.today,
-                                preferences: h.props.preferences,
-                                ...optionalHousehold(h.props.householdId),
-                              },
-                            }),
-                          )
+              h.div.class('note-sheet').children(
+                h.div
+                  .key('editor')
+                  .class(editing ? 'note-write' : 'hidden')
+                  .children(
+                    textField(h, {
+                      key: 'note-title',
+                      id: 'note-title',
+                      label: 'عنوان',
+                      dir: model.title ? 'auto' : 'rtl',
+                      value: model.title,
+                      placeholder: 'عنوان اختیاری',
+                      disabled,
+                      class: 'min-w-0 [&>label]:sr-only',
+                      onUpdate: title =>
+                        NotePageMessage.UpdatedNoteTitle({ title }),
+                    }),
+                    noteToolbar(h, {
+                      onFormat: format =>
+                        NotePageMessage.ClickedFormat({ format }),
+                      onConvert: h.props.preferences
+                        ? NotePageMessage.ClickedConvert()
                         : undefined,
-                      Field(h, {
-                        key: 'note-body-field',
-                        props: { id: 'note-body', disabled },
-                        view: field =>
-                          field.root(h.div.class('grid min-w-0')).children(
-                            field
-                              .label(h.label.class('sr-only'))
-                              .children('متن یادداشت'),
-                            field
-                              .control(h.textarea)
-                              .ref(BodyRef)
-                              .value(model.text)
-                              .attr('dir', 'auto')
-                              .attr('placeholder', 'از همین‌جا شروع کنید…')
-                              .attr('rows', '5')
-                              .class(
-                                'field-input min-w-0 [field-sizing:content] [unicode-bidi:plaintext]',
-                              )
-                              .on(
-                                'input',
-                                ({ value }: { readonly value: string }) =>
-                                  NotePageMessage.UpdatedNoteText({
-                                    text: value,
-                                  }),
-                              ),
-                          ),
-                      }),
-                    ),
-                  editing
-                    ? undefined
-                    : h.div
-                        .key('reader')
-                        .class('grid min-w-0 gap-3')
-                        .children(
-                          model.title
-                            ? h.h2
-                                .class(
-                                  'm-0 text-2xl leading-10 font-bold [overflow-wrap:anywhere]',
-                                )
-                                .attr('dir', 'auto')
-                                .children(model.title)
-                            : undefined,
-                          noteReader(
-                            h,
-                            model.text,
-                            disabled || model.rich,
-                            index => NotePageMessage.ClickedCheck({ index }),
-                          ),
-                          Option.isSome(model.checkUndo)
-                            ? actionButton(h, {
+                      disabled,
+                    }),
+                    model.captureText && h.props.preferences && h.props.today
+                      ? h.div.class('grid min-w-0 gap-2 py-2').children(
+                          h.div
+                            .class('flex items-center justify-between')
+                            .children(
+                              h.strong.children('افزودن متن انتخاب‌شده'),
+                              actionButton(h, {
                                 variant: 'ghost',
-                                class: 'w-fit',
-                                onClick: NotePageMessage.ClickedUndoCheck(),
-                              }).children('واگرد تیک')
-                            : undefined,
+                                onClick: NotePageMessage.ClosedCapture(),
+                              }).children('بستن'),
+                            ),
+                          QuickCapture(h, {
+                            key: 'selection',
+                            props: {
+                              initialText: model.captureText,
+                              today: h.props.today,
+                              preferences: h.props.preferences,
+                              ...optionalHousehold(h.props.householdId),
+                            },
+                          }),
+                        )
+                      : undefined,
+                    Field(h, {
+                      key: 'note-body-field',
+                      props: { id: 'note-body', disabled },
+                      view: field =>
+                        field.root(h.div.class('grid min-w-0')).children(
+                          field
+                            .label(h.label.class('sr-only'))
+                            .children('متن یادداشت'),
+                          field
+                            .control(h.textarea)
+                            .ref(BodyRef)
+                            .value(model.text)
+                            .attr('dir', model.text ? 'auto' : 'rtl')
+                            .attr('placeholder', 'از همین‌جا شروع کنید…')
+                            .attr('rows', '5')
+                            .class('field-input note-text')
+                            .on(
+                              'input',
+                              ({ value }: { readonly value: string }) =>
+                                NotePageMessage.UpdatedNoteText({
+                                  text: value,
+                                }),
+                            ),
                         ),
-                ),
+                    }),
+                  ),
+                editing
+                  ? undefined
+                  : h.div
+                      .key('reader')
+                      .class('grid min-w-0 gap-3')
+                      .children(
+                        model.title
+                          ? h.h2
+                              .class('note-title')
+                              .attr('dir', 'auto')
+                              .children(model.title)
+                          : undefined,
+                        noteReader(
+                          h,
+                          model.text,
+                          disabled || model.rich,
+                          index => NotePageMessage.ClickedCheck({ index }),
+                        ),
+                        Option.isSome(model.checkUndo)
+                          ? actionButton(h, {
+                              variant: 'ghost',
+                              class: 'w-fit',
+                              onClick: NotePageMessage.ClickedUndoCheck(),
+                            }).children('واگرد تیک')
+                          : undefined,
+                      ),
+              ),
               ConfirmDialog(h, {
                 key: 'note-trash-confirm',
                 props: {

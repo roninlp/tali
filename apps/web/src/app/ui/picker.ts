@@ -26,7 +26,13 @@ import {
   chevronRightIcon,
   closeIcon,
 } from './icons'
-import { TimePicker } from './time-picker'
+import {
+  TimePicker,
+  TimePart,
+  clockValue,
+  focusTimePart,
+  selectTimePart,
+} from './time-picker'
 
 /**
  * The shared Jalali date and time picker, ported from the Foldkit tree.
@@ -94,8 +100,13 @@ export const PickerMessage = UiSchema.TaggedEnum({
   BlurredDay: {},
   ResetFromProps: {},
   PressedDayKey: { move: PickerDayMove },
-  /** A new `HH:mm` from the time field or one of its steppers. */
-  UpdatedTime: { value: Schema.String },
+  /** May include an empty hour or minute until the user finishes editing. */
+  UpdatedTime: {
+    value: Schema.String,
+    advance: Schema.optional(Schema.Boolean),
+  },
+  RequestedTimeFocus: { part: TimePart },
+  SelectedTimePart: { part: TimePart },
   ClickedToday: {},
   ClickedClear: {},
   ClickedConfirm: {},
@@ -115,37 +126,10 @@ export type PickerEvents = typeof PickerEvents.Type
 // HELPERS
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
-const CLOCK_TIME = /^(\d{1,2}):(\d{2})$/
-const LOCAL_DATETIME = /^(\d{4}-\d{2}-\d{2})T(\d{1,2}):(\d{2})$/
-
-const pad2 = (value: number): string => String(value).padStart(2, '0')
-
-const clamp = (value: number, minimum: number, maximum: number): number =>
-  Math.min(maximum, Math.max(minimum, value))
+const LOCAL_DATETIME = /^(\d{4}-\d{2}-\d{2})T(\d{1,2}:\d{2})$/
 
 const isValidIsoDate = (value: string): boolean =>
   ISO_DATE.test(value) && !Number.isNaN(Date.parse(value))
-
-const isValidClockTime = (value: string): boolean => CLOCK_TIME.test(value)
-
-const clockParts = (value: string) => {
-  const match = CLOCK_TIME.exec(value)
-
-  if (match === null) {
-    return { hour: 9, minute: 0 }
-  }
-
-  const hour = Number.parseInt(match[1] ?? '0', 10)
-  const minute = Number.parseInt(match[2] ?? '0', 10)
-
-  return {
-    hour: Number.isNaN(hour) ? 9 : clamp(hour, 0, 23),
-    minute: Number.isNaN(minute) ? 0 : clamp(minute, 0, 59),
-  }
-}
-
-const timeOf = (hour: number, minute: number): string =>
-  `${pad2(hour)}:${pad2(minute)}`
 
 const jalaliMonthOf = (isoDate: string) => {
   if (!isValidIsoDate(isoDate)) {
@@ -170,7 +154,7 @@ const seedValues = (props: JalaliPickerProps) => {
   if (props.mode === 'time') {
     return {
       dateValue: maybeToday,
-      timeValue: isValidClockTime(props.value) ? props.value : '09:00',
+      timeValue: clockValue(props.value) ?? '09:00',
     }
   }
 
@@ -183,29 +167,20 @@ const seedValues = (props: JalaliPickerProps) => {
 
   return {
     dateValue: isValidIsoDate(datePart) ? datePart : maybeToday,
-    timeValue: timeOf(
-      clamp(Number.parseInt(match[2] ?? '9', 10), 0, 23),
-      clamp(Number.parseInt(match[3] ?? '0', 10), 0, 59),
-    ),
+    timeValue: clockValue(match[2] ?? '') ?? '09:00',
   }
 }
 
 const valueOf = (model: JalaliPickerModel, mode: PickerMode): string => {
-  if (mode === 'date') {
-    return model.dateValue
-  }
+  if (mode === 'date') return model.dateValue
 
-  if (mode === 'time') {
-    return model.timeValue
-  }
+  const time = clockValue(model.timeValue)
 
-  if (model.dateValue === '') {
-    return ''
-  }
+  if (!time) return ''
 
-  const parts = clockParts(model.timeValue)
+  if (mode === 'time') return time
 
-  return `${model.dateValue}T${timeOf(parts.hour, parts.minute)}`
+  return model.dateValue === '' ? '' : `${model.dateValue}T${time}`
 }
 
 /** The value the trigger shows: a Jalali date, a localized time, or both. */
@@ -220,7 +195,9 @@ export const pickerDisplayValue = (
   }
 
   if (mode === 'time') {
-    return isValidClockTime(value) ? localizeDigits(value) : undefined
+    const time = clockValue(value)
+
+    return time ? localizeDigits(time) : undefined
   }
 
   const match = LOCAL_DATETIME.exec(value)
@@ -230,10 +207,11 @@ export const pickerDisplayValue = (
     return undefined
   }
 
-  const hour = clamp(Number.parseInt(match?.[2] ?? '9', 10), 0, 23)
-  const minute = clamp(Number.parseInt(match?.[3] ?? '0', 10), 0, 59)
+  const time = clockValue(match?.[2] ?? '')
 
-  return `${formatJalaliDate(toJalaliDate(datePart), { style: 'medium' })}، ${localizeDigits(timeOf(hour, minute))}`
+  return time
+    ? `${formatJalaliDate(toJalaliDate(datePart), { style: 'medium' })}، ${localizeDigits(time)}`
+    : undefined
 }
 
 const shiftedMonth = (model: JalaliPickerModel, delta: number) => {
@@ -360,7 +338,7 @@ const shiftedMonthState = (model: JalaliPickerModel, delta: number) => ({
 // VIEW
 
 const PANEL_CLASS =
-  'app-dialog-popup app-dialog-sheet float-card grid w-full max-w-[23.5rem] max-h-[calc(100dvh-2rem)] gap-3 overflow-y-auto rounded-b-none rounded-t-3xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:rounded-2xl'
+  'app-dialog-popup app-dialog-sheet float-card grid w-full sm:max-w-[23.5rem] max-h-[calc(100dvh-2rem)] gap-3 overflow-y-auto rounded-b-none rounded-t-3xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:rounded-2xl'
 
 const NAV_BUTTON_CLASS = 'text-base-content/70'
 
@@ -376,7 +354,7 @@ const dayClass = (
   inMonth: boolean,
 ): string =>
   classNames(
-    'grid size-10 place-items-center rounded-full text-[0.82rem] leading-none tabular-nums transition-colors',
+    'mx-auto grid aspect-square w-full max-w-10 place-items-center rounded-full text-[0.82rem] leading-none tabular-nums transition-colors',
     isSelected
       ? 'bg-primary font-bold text-primary-content shadow-sm'
       : inMonth
@@ -468,7 +446,9 @@ const monthGridView = (
   return h.table
     .attr('role', 'grid')
     .attr('aria-labelledby', MONTH_TITLE_ID)
-    .class('w-full border-separate border-spacing-1')
+    .class(
+      'w-full table-fixed border-separate border-spacing-x-0 border-spacing-y-1',
+    )
     .children(weekdayHeaders(h), h.tbody(weeks))
 }
 
@@ -497,36 +477,50 @@ const monthNavView = (h: Html.H<PickerMessage>, model: JalaliPickerModel) =>
     }).children(chevronLeftIcon(h, 'size-4')),
   )
 
-const timeView = (h: Html.H<PickerMessage>, model: JalaliPickerModel) =>
+const timeView = (
+  h: Html.H<PickerMessage>,
+  model: JalaliPickerModel,
+  autoFocus: boolean,
+) =>
   TimePicker(h, {
-    key: 'picker-time',
     value: model.timeValue,
-    onUpdate: value => PickerMessage.UpdatedTime({ value }),
+    autoFocus,
+    onUpdate: (value, advance) => PickerMessage.UpdatedTime({ value, advance }),
+    onFocus: part => PickerMessage.RequestedTimeFocus({ part }),
+    onSelect: part => PickerMessage.SelectedTimePart({ part }),
+    onConfirm: PickerMessage.ClickedConfirm(),
   })
 
-const footer = (h: Html.H<PickerMessage>, mode: PickerMode) =>
-  h.div.class('flex items-center justify-between gap-2 pt-1').children(
-    h.div.class('flex items-center gap-1').children(
-      mode === 'time'
-        ? undefined
-        : actionButton(h, {
-            variant: 'ghost',
-            size: 'sm',
-            onClick: PickerMessage.ClickedToday(),
-          }).children('امروز'),
+const footer = (
+  h: Html.H<PickerMessage>,
+  mode: PickerMode,
+  canConfirm: boolean,
+) =>
+  h.div
+    .class('flex flex-wrap items-center justify-between gap-2 pt-1')
+    .children(
+      h.div.class('flex flex-wrap items-center gap-1').children(
+        mode === 'time'
+          ? undefined
+          : actionButton(h, {
+              variant: 'ghost',
+              size: 'sm',
+              onClick: PickerMessage.ClickedToday(),
+            }).children('امروز'),
+        actionButton(h, {
+          variant: 'ghost',
+          size: 'sm',
+          class: 'min-h-11 text-base-content/70',
+          onClick: PickerMessage.ClickedClear(),
+        }).children('پاک کردن'),
+      ),
       actionButton(h, {
-        variant: 'ghost',
-        size: 'sm',
-        class: 'text-base-content/70',
-        onClick: PickerMessage.ClickedClear(),
-      }).children('پاک کردن'),
-    ),
-    actionButton(h, {
-      variant: 'primary',
-      size: 'sm',
-      onClick: PickerMessage.ClickedConfirm(),
-    }).children('تأیید'),
-  )
+        variant: 'primary',
+        class: 'min-h-11 min-w-24',
+        disabled: !canConfirm,
+        onClick: PickerMessage.ClickedConfirm(),
+      }).children('تأیید'),
+    )
 
 const JalaliPickerDef = Html.component({
   name: 'JalaliPicker',
@@ -623,15 +617,14 @@ export const JalaliPicker = JalaliPickerDef.make({
       }).run(focusDayCommand(target))
     },
 
-    UpdatedTime: ($, { value }) => {
-      if (!isValidClockTime(value)) {
-        return $.model
-      }
+    UpdatedTime: ($, { value, advance }) => {
+      const next = $.evolve({ timeValue: value })
 
-      const current = clockParts(value)
-
-      return $.evolve({ timeValue: timeOf(current.hour, current.minute) })
+      return advance ? next.run(focusTimePart('minute')) : next
     },
+
+    RequestedTimeFocus: ($, { part }) => $.run(focusTimePart(part)),
+    SelectedTimePart: ($, { part }) => $.run(selectTimePart(part)),
 
     ClickedToday: $ => {
       if (!isValidIsoDate($.props.today)) {
@@ -710,8 +703,8 @@ export const JalaliPicker = JalaliPickerDef.make({
                   isTimeMode
                     ? undefined
                     : monthGridView(h, model, h.props.today),
-                  isDateMode ? undefined : timeView(h, model),
-                  footer(h, h.props.mode),
+                  isDateMode ? undefined : timeView(h, model, isTimeMode),
+                  footer(h, h.props.mode, valueOf(model, h.props.mode) !== ''),
                 ),
               ),
           ),

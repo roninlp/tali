@@ -25,7 +25,17 @@ import {
 } from './capture-state'
 import { InlineAlert } from './feedback'
 import { textField } from './field'
-import { checkIcon, chevronDownIcon, plusIcon } from './icons'
+import {
+  calendarIcon,
+  checkIcon,
+  chevronDownIcon,
+  plusIcon,
+  notesIcon,
+  tasksIcon,
+  shoppingIcon,
+  walletIcon,
+  lockIcon,
+} from './icons'
 import { JalaliPicker } from './picker'
 import { dueShortcuts } from './quick-entry'
 
@@ -43,6 +53,13 @@ const labels = {
   listItem: 'خرید',
   budgetTransaction: 'هزینه',
   note: 'یادداشت',
+}
+
+const modeIcons = {
+  task: tasksIcon,
+  listItem: shoppingIcon,
+  budgetTransaction: walletIcon,
+  note: notesIcon,
 }
 
 const prompts = {
@@ -144,8 +161,11 @@ const taskOptions = (
       )
       .children(
         h.span
-          .class('ps-1')
+          .class('inline-flex min-w-0 items-center gap-1.5 ps-1 text-[0.83rem]')
           .children(
+            draft.visibility === 'private'
+              ? lockIcon(h, 'size-4 shrink-0')
+              : calendarIcon(h, 'size-4 shrink-0'),
             dateLabel(due, props),
             draft.time
               ? ' · ' + localizeDigits(draft.time, props.preferences.digits)
@@ -518,7 +538,7 @@ const status = (h: H, model: CaptureModel, snapshot: SyncSnapshot) => {
       }).children('بازیابی پس از خالی شدن کادر'),
     )
 
-  if (!receipt) return undefined
+  if (!receipt || receipt.kind !== model.kind) return undefined
 
   const queued = snapshot.pendingKeys.includes(
     entityKey(receipt.kind, receipt.id),
@@ -530,18 +550,18 @@ const status = (h: H, model: CaptureModel, snapshot: SyncSnapshot) => {
     .key(receipt.id)
     .attr('role', refused ? 'alert' : 'status')
     .class(
-      'flex flex-wrap items-center gap-x-3 border-t border-base-300 text-sm',
+      'flex flex-wrap items-center gap-x-2 rounded-xl bg-primary/5 px-2 text-[0.8125rem] text-base-content/85',
     )
     .children(
       h.span
-        .class('min-w-0 flex-1 wrap-anywhere')
+        .class('min-w-0 flex-1 wrap-anywhere py-1')
         .children(
           receipt.destination,
           refused
             ? ' · ارسال نشد. در مقصد بررسی کنید.'
             : queued
-              ? ' · ذخیره روی دستگاه، در صف ارسال'
-              : ' · ذخیره روی دستگاه',
+              ? ' · در صف ارسال'
+              : ' · ذخیره شد',
         ),
       h.a
         .attr('href', receiptHref(receipt))
@@ -564,7 +584,7 @@ export const captureForm = (
   props: CaptureProps,
   snapshot: SyncSnapshot,
 ) => {
-  const { kind, drafts, expanded, sheet } = model
+  const { kind, drafts, sheet } = model
   const value = drafts[kind].text
   const prompt = prompts[kind]
   const mirror = snapshot.mirror
@@ -573,30 +593,36 @@ export const captureForm = (
 
   return h.div
     .class(
-      'panel @container/capture grid min-w-0 grid-cols-1 gap-1 p-2 focus-within:border-primary/60 sm:px-3',
+      'panel composer @container/capture relative grid min-w-0 grid-cols-1 gap-2 p-2.5 transition-[box-shadow,border-color] sm:gap-3 sm:p-4',
     )
     .children(
-      expanded
-        ? h.div
-            .attr('role', 'group')
-            .attr('aria-label', 'نوع ثبت')
-            .class(
-              inline
-                ? 'entry-dates grid grid-cols-2 gap-1'
-                : 'entry-dates grid grid-cols-4 gap-1 @max-[14rem]/capture:grid-cols-2',
-            )
-            .children(
-              modesShown.map(mode =>
-                h.button
-                  .key(mode)
-                  .attr('type', 'button')
-                  .attr('aria-pressed', mode === kind ? 'true' : 'false')
-                  .class('min-h-11! min-w-0 px-0! wrap-anywhere')
-                  .on('click', Message.PickedKind({ kind: mode }))
-                  .children(labels[mode]),
+      h.div
+        .attr('role', 'group')
+        .attr('aria-label', 'نوع ثبت')
+        .class(
+          inline
+            ? 'capture-modes grid grid-cols-2'
+            : 'capture-modes grid grid-cols-4 @max-[14rem]/capture:grid-cols-2',
+        )
+        .children(
+          modesShown.map(mode =>
+            h.button
+              .key(mode)
+              .attr('type', 'button')
+              .attr('aria-pressed', mode === kind ? 'true' : 'false')
+              .class(
+                'flex min-h-11 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-xl text-sm font-medium wrap-anywhere transition-colors @min-[26rem]/capture:gap-2 @min-[26rem]/capture:text-[0.95rem]',
+              )
+              .on('click', Message.PickedKind({ kind: mode }))
+              .children(
+                modeIcons[mode](
+                  h,
+                  'size-[1.15rem] shrink-0 @max-[19rem]/capture:hidden',
+                ),
+                labels[mode],
               ),
-            )
-        : undefined,
+          ),
+        ),
       Form(h, {
         key: 'capture',
         onEmit: () => Message.Submitted(),
@@ -604,19 +630,10 @@ export const captureForm = (
           form
             .root(
               h.form.class(
-                'entry-line flex min-w-0 items-center gap-1 @max-[14rem]/capture:flex-wrap',
+                'entry-line flex min-w-0 items-center gap-2 rounded-xl border border-base-300 p-1.5 transition-colors focus-within:border-primary @max-[14rem]/capture:flex-wrap',
               ),
             )
             .children(
-              !expanded
-                ? actionButton(h, {
-                    variant: 'ghost',
-                    size: 'sm',
-                    class: 'min-h-11',
-                    ariaLabel: 'نوع ثبت، ' + labels[kind],
-                    onClick: Message.RequestedEntry(),
-                  }).children(labels[kind], chevronDownIcon(h, 'size-4'))
-                : undefined,
               kind === 'note'
                 ? h.textarea
                     .ref(NoteRef)
@@ -630,7 +647,6 @@ export const captureForm = (
                     )
                     .value(value)
                     .on('input', ({ value }) => Message.UpdatedValue({ value }))
-                    .on('focus', Message.FocusedEntry())
                     .on(
                       'keydown',
                       HtmlKeyboard.shortcuts([
@@ -659,13 +675,13 @@ export const captureForm = (
                       kind === 'budgetTransaction' ? 'numeric' : 'text',
                     )
                     .attr('enterkeyhint', 'done')
-                    .on('focus', Message.FocusedEntry())
                     .class(
                       'field-input min-h-11 min-w-0 flex-1 text-base @max-[14rem]/capture:flex-auto @max-[14rem]/capture:basis-full',
                     ),
               actionButton(h, {
                 type: 'submit',
-                class: 'ms-auto min-h-11 min-w-11 px-2',
+                class:
+                  'ms-auto min-h-11 min-w-11 rounded-[0.65rem] px-2 @min-[30rem]/capture:px-4',
                 disabled:
                   !value.trim() ||
                   !!model.pending ||
@@ -673,7 +689,14 @@ export const captureForm = (
                   model.undoing,
                 loading: !!model.pending,
                 ariaLabel: kind === 'note' ? 'ذخیره یادداشت' : 'افزودن',
-              }).children(kind === 'note' ? 'ذخیره' : plusIcon(h, 'size-5')),
+              }).children(
+                kind === 'note' ? 'ذخیره' : plusIcon(h, 'size-5'),
+                kind !== 'note'
+                  ? h.span
+                      .class('hidden @min-[30rem]/capture:inline')
+                      .children('افزودن')
+                  : undefined,
+              ),
             ),
       }),
       Match.value(kind).pipe(
@@ -684,8 +707,17 @@ export const captureForm = (
         ),
         Match.when('note', () =>
           h.span
-            .class('px-1 text-sm text-base-content/75')
-            .children('خصوصی · ذخیره با Ctrl یا ⌘ و Enter'),
+            .class(
+              'flex min-h-11 items-center gap-2 px-1 text-sm text-base-content/75',
+            )
+            .children(
+              lockIcon(h, 'size-4'),
+              'خصوصی',
+              h.kbd
+                .attr('dir', 'ltr')
+                .class('ms-auto hidden text-xs pointer-fine:sm:block')
+                .children('Ctrl / ⌘ + Enter'),
+            ),
         ),
         Match.exhaustive,
       ),

@@ -215,7 +215,8 @@ it.effect('moves focus one week on ArrowDown', () =>
 
 // SCENE: the time field and its five-minute steppers
 
-const timeInput = HtmlLocator.role('textbox', { name: 'ساعت' })
+const hourInput = HtmlLocator.role('textbox', { name: 'ساعت' })
+const minuteInput = HtmlLocator.role('textbox', { name: 'دقیقه' })
 const confirmButton = HtmlLocator.role('button', { name: 'تأیید' })
 
 it.effect('steps five minutes back across midnight', () =>
@@ -228,8 +229,9 @@ it.effect('steps five minutes back across midnight', () =>
 
     scene
       .click(HtmlLocator.role('button', { name: '۵ دقیقه قبل' }))
-      .expect(timeInput)
-      .toHaveValue('۲۳:۵۵')
+      .expect(hourInput)
+      .toHaveValue('۲۳')
+    scene.expect(minuteInput).toHaveValue('۵۵')
     scene
       .click(confirmButton)
       .emitted(PickerEvents.PickedValue({ value: '23:55' }))
@@ -246,8 +248,9 @@ it.effect('steps five minutes forward across midnight', () =>
 
     scene
       .click(HtmlLocator.role('button', { name: '۵ دقیقه بعد' }))
-      .expect(timeInput)
-      .toHaveValue('۰:۰۰')
+      .expect(hourInput)
+      .toHaveValue('۰۰')
+    scene.expect(minuteInput).toHaveValue('۰۰')
     scene
       .click(confirmButton)
       .emitted(PickerEvents.PickedValue({ value: '00:00' }))
@@ -262,11 +265,12 @@ it.effect('shows the time in Persian digits', () =>
       value: '09:30',
     })
 
-    scene.expect(Locator.text('۰۹:۳۰')).toHaveText('۰۹:۳۰')
+    scene.expect(hourInput).toHaveValue('۰۹')
+    scene.expect(minuteInput).toHaveValue('۳۰')
   }),
 )
 
-// PLAY: typing goes through the headless field, which a Scene never updates
+// PLAY: the dialog owns the draft even before the focused segment blurs.
 
 const committedAt = (value: string) => [PickerEvents.PickedValue({ value })]
 
@@ -279,17 +283,17 @@ it.layer(TestHost.layer(), { buildPerTest: true })('JalaliPicker time', it => {
         value: '2026-12-02T14:30',
       })
 
-      yield* play.focus(timeInput)
-      yield* play.type(timeInput, '08:05')
-      yield* play.blur(timeInput)
-      yield* play.expect(timeInput).toHaveValue('۸:۰۵')
+      yield* play.focus(hourInput)
+      yield* play.type(hourInput, '08')
+      yield* play.type(minuteInput, '۰۵')
+      yield* play.expect(minuteInput).toHaveValue('۰۵')
       yield* play.click(confirmButton)
 
       assert.deepStrictEqual(play.root.emitted, committedAt('2026-12-02T08:05'))
     }),
   )
 
-  it.effect('keeps the draft when the text is not a time', () =>
+  it.effect('blocks invalid edits instead of saving the previous time', () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(JalaliPicker, {
         ...dateProps,
@@ -297,13 +301,17 @@ it.layer(TestHost.layer(), { buildPerTest: true })('JalaliPicker time', it => {
         value: '2026-12-02T14:30',
       })
 
-      yield* play.focus(timeInput)
-      yield* play.type(timeInput, '25:00')
-      yield* play.blur(timeInput)
-      yield* play.expect(timeInput).toHaveValue('۱۴:۳۰')
-      yield* play.click(confirmButton)
+      yield* play.focus(hourInput)
+      yield* play.type(hourInput, '25')
+      yield* play.blur(hourInput)
+      yield* play.expect(hourInput).toHaveValue('۲۵')
+      yield* play.expect(hourInput).toHaveAttribute('aria-invalid', 'true')
+      yield* play.keydown(minuteInput, 'Enter')
+      assert.deepStrictEqual(play.root.emitted, [])
 
-      assert.deepStrictEqual(play.root.emitted, committedAt('2026-12-02T14:30'))
+      yield* play.type(hourInput, '۲۳')
+      yield* play.click(confirmButton)
+      assert.deepStrictEqual(play.root.emitted, committedAt('2026-12-02T23:30'))
     }),
   )
 })

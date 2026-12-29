@@ -426,6 +426,26 @@ describe('TasksPage', () => {
   )
 })
 
+it.effect(
+  'targets an empty board without discarding the quick entry draft',
+  () =>
+    Effect.gen(function* () {
+      const story = yield* Story.make(TasksPageNoDeps, props)
+      story
+        .loaded('mirror', snapshotOf(mirror))
+        .send(
+          TasksMessage.TickedClock({ now: Date.parse('2026-10-30T09:00:00Z') }),
+        )
+        .send(TasksMessage.UpdatedQuickTitle({ value: 'رزرو قطار' }))
+        .send(TasksMessage.ClickedAddToBoard({ due: '2026-10-31' }))
+        .expectExact(HtmlCommand.Focus)
+        .resolve(HtmlCommand.Focus, { found: true })
+
+      assert.deepStrictEqual(story.model.quickDue, Option.some('2026-10-31'))
+      assert.strictEqual(story.model.quickTitle, 'رزرو قطار')
+    }),
+)
+
 describe('Tasks Scene', () => {
   it.effect('opens the create dialog before the board has a clock tick', () =>
     Effect.gen(function* () {

@@ -7,6 +7,7 @@ import { PushQuery, PushService } from '../data/push'
 import { AppRoute } from '../routes'
 import { actionButton } from '../ui/button'
 import { InlineAlert } from '../ui/feedback'
+import { remindersIcon, chevronRightIcon } from '../ui/icons'
 import { PageHeader } from '../ui/page'
 import { PushDiagnosticsRows } from '../ui/push-diagnostics'
 
@@ -95,14 +96,14 @@ const PushHealthPageDef = Html.component({
   head: () => [Head.title('وضعیت اعلان‌ها | تالی')],
 
   view: h =>
-    h.div.class('page-wrap grid max-w-4xl gap-5').children(
+    h.div.class('page-wrap grid max-w-3xl grid-cols-1 gap-5').children(
       PageHeader(h, {
         title: 'وضعیت اعلان‌ها',
         subtitle: 'آمادگی این دستگاه برای دریافت یادآورها.',
         actions: h.a
           .attr('href', AppRoute.Settings.href())
-          .class('btn btn-outline btn-sm')
-          .children('بازگشت به تنظیمات'),
+          .class('btn btn-ghost min-h-11')
+          .children(chevronRightIcon(h, 'size-4'), 'بازگشت به تنظیمات'),
       }),
       AsyncResult.match(h.queries.push, {
         onInitial: () =>
@@ -132,12 +133,17 @@ const PushHealthPageDef = Html.component({
 
           return h.section
             .attr('aria-labelledby', 'push-health-title')
-            .class('panel grid grid-cols-1 gap-4 p-4 sm:p-5')
+            .class('panel grid grid-cols-1 gap-4 p-5 sm:p-8')
             .children(
-              h.header.class('grid gap-1.5').children(
+              h.header.class('grid gap-2').children(
+                h.span
+                  .class(
+                    'mb-1 grid size-12 place-items-center rounded-2xl bg-primary/10 text-primary',
+                  )
+                  .children(remindersIcon(h, 'size-6')),
                 h.h2
                   .attr('id', 'push-health-title')
-                  .class('m-0 text-[0.95rem] font-semibold')
+                  .class('m-0 text-lg font-bold')
                   .children(
                     isSubscribed
                       ? 'اشتراک این دستگاه فعال است'
@@ -145,9 +151,7 @@ const PushHealthPageDef = Html.component({
                   ),
                 h.p
                   .class('m-0 text-sm leading-7 text-base-content/70')
-                  .children(
-                    'یادآورها از طریق Web Push به همین دستگاه می‌رسند. این بخش آمادگی دستگاه را نشان می‌دهد.',
-                  ),
+                  .children('برای هر دستگاه، اعلان‌ها را جداگانه تنظیم کنید.'),
               ),
               PushDiagnosticsRows(h, value),
               InlineAlert(h, Option.getOrUndefined(value.maybeError)),
@@ -172,12 +176,6 @@ const PushHealthPageDef = Html.component({
                     }).children('لغو اشتراک این دستگاه')
                   : undefined,
               ),
-              h.p
-                .class('m-0 text-[0.72rem] leading-6 text-base-content/70')
-                .children(
-                  'راهنمای ارسال یک اعلان آزمایشی روی همین دستگاه: ',
-                  h.code.attr('dir', 'ltr').children('docs/web-push-local.md'),
-                ),
             )
         },
       }),

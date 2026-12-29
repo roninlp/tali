@@ -140,6 +140,18 @@ it.effect('logs today with a tap and clears the busy row', () =>
   }),
 )
 
+it.effect(
+  'prefills the suggested icon and keeps it editable for a new habit',
+  () =>
+    Effect.gen(function* () {
+      const story = yield* loadedStory
+      story.send(HabitsMessage.RequestedOpenCreate({ title: 'مطالعه' }))
+      assert.strictEqual(story.model.icon, '📚')
+      story.send(HabitsMessage.SelectedHabitIcon({ icon: '✍️' }))
+      assert.strictEqual(story.model.icon, '✍️')
+    }),
+)
+
 it.effect('creates a habit with the form preset and closes the dialog', () =>
   Effect.gen(function* () {
     const story = yield* loadedStory

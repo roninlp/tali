@@ -13,36 +13,20 @@ import {
   type AppSection,
 } from './nav'
 
-/**
- * The app chrome, rebuilt on `effect/ui/kit`'s `NavigationLinks`.
- *
- * Both landmarks keep the Foldkit app's markup: the desktop sidebar with its
- * icon-rail collapse, and the phone tab bar with four primary destinations
- * plus the caller's "more" popover. `NavigationLinks` writes the
- * `aria-current="page"` marker; the classes stay here.
- */
-
 const brand = <M>(h: Html.H<M>, isCollapsed: boolean) =>
   h.a
     .attr('href', AppRoute.Today.href())
     .attr('aria-label', 'تالی — امروز')
     .class(
-      classNames(
-        'flex min-w-0 shrink-0 items-center gap-2 rounded-xl px-1 py-1',
-        isCollapsed ? 'justify-center' : undefined,
-      ),
+      'inline-flex min-w-0 items-center gap-2.5 rounded-xl text-2xl font-black',
     )
     .children(
       h.span
-        .class(
-          'grid size-[min(2rem,40px)] flex-none place-items-center rounded-xl bg-primary text-sm font-black text-primary-content',
-        )
-        .children('ت'),
+        .attr('aria-hidden', 'true')
+        .class('brand-mark size-[min(2.25rem,40px)] lg:size-10'),
       isCollapsed
         ? undefined
-        : h.span
-            .class('hidden truncate text-xl font-bold tracking-tight sm:inline')
-            .children('تالی'),
+        : h.span.class('max-[340px]:hidden').children('تالی'),
     )
 
 const desktopNav = <M>(
@@ -60,8 +44,8 @@ const desktopNav = <M>(
             .attr('aria-label', 'بخش‌های تالی')
             .class(
               classNames(
-                'min-h-0 flex-1 overflow-y-auto py-3',
-                isCollapsed ? 'px-2' : 'px-2.5',
+                'min-h-0 flex-1 overflow-y-auto py-4',
+                isCollapsed ? 'px-2' : 'px-4',
               ),
             ),
         )
@@ -76,7 +60,7 @@ const desktopNav = <M>(
                   h.li
                     .key(section)
                     .class(
-                      section === 'Lists' || section === 'Settings'
+                      section === 'Lists' || section === 'Capture'
                         ? 'mt-3 border-t border-base-300/70 pt-4'
                         : '',
                     ),
@@ -93,19 +77,19 @@ const desktopNav = <M>(
                         .attr('title', isCollapsed ? item.label : undefined)
                         .class(
                           classNames(
-                            'flex min-h-10 items-center rounded-lg text-sm font-medium transition-colors',
+                            'flex min-h-11 items-center rounded-xl text-[0.95rem] font-medium transition-colors',
                             isCollapsed
                               ? 'justify-center px-0'
-                              : 'gap-2.5 px-3',
+                              : 'gap-3 px-3.5',
                             active
                               ? 'bg-primary/10 font-bold text-primary'
-                              : 'text-base-content/70 hover:bg-base-content/[0.04] hover:text-base-content',
+                              : 'text-base-content/80 hover:bg-base-content/[0.04] hover:text-base-content',
                           ),
                         ),
                       active,
                     })
                     .children(
-                      item.icon(h, 'size-[1.15rem] flex-none'),
+                      item.icon(h, 'size-5 flex-none'),
                       isCollapsed ? undefined : item.label,
                     ),
                 )
@@ -121,20 +105,15 @@ const sidebar = <M, RA, RC, RM, RF>(
   h.aside
     .attr('id', 'app-sidebar')
     .attr('aria-label', 'نوار کنار تالی')
-    .class(
-      classNames(
-        'hidden shrink-0 flex-col border-e border-base-300/70 bg-base-100 transition-[width] duration-200 lg:sticky lg:top-0 lg:flex lg:h-dvh',
-        config.isSidebarCollapsed ? 'lg:w-[4.5rem]' : 'lg:w-[14rem]',
-      ),
-    )
+    .class('hidden min-h-0 flex-1 flex-col lg:flex')
     .children(
       h.div
         .class(
           classNames(
-            'flex flex-none items-center border-b border-base-300/60 px-3',
+            'flex flex-none items-center px-4',
             config.isSidebarCollapsed
               ? 'min-h-16 flex-col justify-center gap-1.5 py-2'
-              : 'h-16 justify-between gap-2',
+              : 'h-20 justify-between gap-2 ps-7',
           ),
         )
         .children(
@@ -142,7 +121,7 @@ const sidebar = <M, RA, RC, RM, RF>(
           actionButton(h, {
             onClick: config.onToggleSidebar,
             variant: 'ghost',
-            size: 'sm',
+            size: 'md',
             square: true,
             ariaLabel: config.isSidebarCollapsed
               ? 'باز کردن نوار کنار'
@@ -172,7 +151,7 @@ const mobileTabBar = <M, RA, RC, RM, RF>(
           h.nav
             .attr('aria-label', 'نوار پایین تالی')
             .class(
-              'fixed inset-x-0 bottom-0 z-40 border-t border-base-300/70 bg-base-100/95 pb-[env(safe-area-inset-bottom)] ps-[env(safe-area-inset-left)] pe-[env(safe-area-inset-right)] backdrop-blur-xl lg:hidden',
+              'phone-tabs fixed inset-x-0 bottom-0 z-40 border-t border-base-300 bg-base-100/95 pb-[env(safe-area-inset-bottom)] ps-[env(safe-area-inset-right)] pe-[env(safe-area-inset-left)] backdrop-blur-xl lg:hidden',
             ),
         )
         .children(
@@ -185,41 +164,33 @@ const mobileTabBar = <M, RA, RC, RM, RF>(
                 const item = NAV_ITEMS[section]
                 const active = config.activeSection === section
 
-                return navigation
-                  .item(
-                    h.li
-                      .key(section)
-                      .class(
-                        section === 'Lists' || section === 'Settings'
-                          ? 'mt-3 border-t border-base-300/70 pt-4'
-                          : '',
-                      ),
-                  )
-                  .children(
-                    navigation
-                      .link({
-                        element: h.a
-                          .attr('href', item.href)
-                          .class(
-                            classNames(
-                              'flex min-h-[3.25rem] min-w-0 flex-col text-center wrap-anywhere leading-snug items-center justify-center gap-0.5 py-2.5 text-[0.68rem] font-medium',
-                              active ? 'text-primary' : 'text-base-content/70',
-                            ),
+                return navigation.item(h.li.key(section)).children(
+                  navigation
+                    .link({
+                      element: h.a
+                        .attr('href', item.href)
+                        .class(
+                          classNames(
+                            'flex min-h-16 min-w-0 flex-col text-center wrap-anywhere leading-snug items-center justify-center gap-0.5 py-2.5 text-xs font-medium',
+                            active
+                              ? 'font-bold text-primary'
+                              : 'text-base-content/75',
                           ),
-                        active,
-                      })
-                      .children(
-                        h.span
-                          .class(
-                            classNames(
-                              'flex h-7 w-12 max-w-full items-center justify-center rounded-full transition-colors',
-                              active ? 'bg-primary/10 text-primary' : undefined,
-                            ),
-                          )
-                          .children(item.icon(h, 'size-5')),
-                        item.label,
-                      ),
-                  )
+                        ),
+                      active,
+                    })
+                    .children(
+                      h.span
+                        .class(
+                          classNames(
+                            'flex h-7 w-12 max-w-full items-center justify-center rounded-full transition-colors',
+                            active ? 'bg-primary/10 text-primary' : undefined,
+                          ),
+                        )
+                        .children(item.icon(h, 'size-[1.35rem]')),
+                      item.label,
+                    ),
+                )
               }),
               h.li.class('w-full').key('more').children(config.moreMenu),
             ),
@@ -259,41 +230,36 @@ export const Shell = <M, RA, RC, RM, RF = never>(
               'sr-only focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-[60] focus:rounded-lg focus:bg-base-100 focus:px-3 focus:py-2 focus:text-sm',
             )
             .children('پرش به محتوا'),
-          sidebar(h, config),
           h.div
             .class(
-              'grid min-h-dvh min-w-0 grid-cols-1 grid-rows-[auto_1fr] lg:min-h-dvh lg:flex-1',
+              classNames(
+                'contents lg:sticky lg:top-0 lg:flex lg:h-dvh lg:shrink-0 lg:flex-col lg:border-e lg:border-base-300 lg:bg-base-100 lg:transition-[width]',
+                config.isSidebarCollapsed ? 'lg:w-20' : 'lg:w-60',
+              ),
             )
             .children(
+              sidebar(h, config),
               h.header
                 .class(
-                  'sticky inset-x-0 top-0 z-40 border-b border-base-300/70 bg-base-100/80 backdrop-blur-xl',
+                  'shell-actions sticky top-0 z-40 flex min-h-14 items-center justify-between gap-1 border-b border-base-300 bg-base-100/95 px-3 backdrop-blur-xl lg:static lg:justify-center lg:border-t lg:border-b-0 lg:px-2 lg:py-4',
                 )
                 .children(
+                  h.div.class('lg:hidden').children(brand(h, false)),
                   h.div
                     .class(
-                      'mx-auto flex min-h-14 w-full min-w-0 max-w-7xl items-center gap-1 px-[clamp(6px,3vw,12px)] sm:min-h-16 sm:px-8',
+                      classNames(
+                        'min-w-0',
+                        config.isSidebarCollapsed
+                          ? 'lg:[&>div]:flex-col lg:[&>div]:text-center'
+                          : 'lg:w-full lg:[&>div]:justify-around',
+                      ),
                     )
-                    .children(
-                      h.div.class('lg:hidden').children(brand(h, false)),
-                      config.activeSection === undefined
-                        ? undefined
-                        : h.span
-                            .class(
-                              'hidden items-center gap-2 text-sm font-semibold text-base-content/75 lg:flex',
-                            )
-                            .children(
-                              NAV_ITEMS[config.activeSection].icon(
-                                h,
-                                'size-4 text-primary',
-                              ),
-                              NAV_ITEMS[config.activeSection].label,
-                            ),
-                      h.div
-                        .class('ms-auto flex min-w-0 items-center gap-1')
-                        .children(config.actions),
-                    ),
+                    .children(config.actions),
                 ),
+            ),
+          h.div
+            .class('min-w-0 lg:flex-1')
+            .children(
               h.main
                 .attr('id', 'app-main')
                 .attr('tabindex', '-1')
@@ -321,7 +287,7 @@ export const Standalone = <M, RA, RC>(
     view: () =>
       h.main
         .class(
-          'relative grid min-h-dvh place-items-center bg-base-200 px-4 py-14',
+          'welcome-screen relative grid min-h-dvh place-items-center bg-base-200 px-4 py-16',
         )
         .children(
           h.div.class('absolute end-4 top-4 z-10').children(config.actions),

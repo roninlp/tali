@@ -1,6 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#2f5fe0"/>
-  <circle cx="384" cy="128" r="36" fill="#39c2b2"/>
-  <text x="256" y="356" font-family="DejaVu Sans, sans-serif" font-size="300" font-weight="700"
-        text-anchor="middle" fill="#ffffff" direction="rtl">ت</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="18" fill="#056960"/>
+  <path fill="#f3fffb" d="M12 50V29a20 20 0 0 1 40 0v21Z"/>
+  <circle cx="37" cy="24" r="7" fill="#ffad52"/>
+  <path fill="#5ac6ad" d="M12 30q20 0 40 20H12Z"/>
+  <path fill="#00796e" d="M52 32Q28 33 12 50h40Z"/>
+  <path fill="#f3fffb" d="M52 39Q34 42 23 50h12q4-6 17-11"/>
 </svg>

@@ -1,5 +1,6 @@
 import { Effect, Option, Stream } from 'effect'
 import { Component } from 'effect/ui'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 
 import { assert, it } from '@effect/vitest'
@@ -225,4 +226,24 @@ it.effect('retries the inbox without changing the selected view', () =>
       .resolve(RefreshReminderInbox, Component.noop)
     assert.strictEqual(story.model.isHistory, true)
   }),
+)
+
+it.effect(
+  'keeps reminder actions and privacy in reach on a populated inbox',
+  () =>
+    Effect.gen(function* () {
+      const scene = yield* HtmlScene.make(RemindersPageNoDeps, {})
+      scene
+        .loaded('inbox', [item])
+        .expect(HtmlLocator.role('heading', { name: item.title }))
+        .toExist()
+        .expect(HtmlLocator.role('button', { name: 'انجام شد' }))
+        .toExist()
+        .expect(HtmlLocator.role('button', { name: 'به تعویق' }))
+        .toExist()
+        .expect(HtmlLocator.role('button', { name: 'کنار گذاشتن' }))
+        .toExist()
+        .expect(HtmlLocator.role('switch'))
+        .toExist()
+    }),
 )

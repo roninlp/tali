@@ -37,6 +37,7 @@ import {
   type HabitHeatCell,
   clampHabitTimes,
   habitBadgeLabel,
+  habitStreakLabel,
   habitBestLabel,
   habitCountingPeriodLabel,
   habitEntryOn,
@@ -74,7 +75,16 @@ import { classNames } from '../ui/class-names'
 import { ConfirmDialog } from '../ui/confirm'
 import { EmptyState, InlineAlert } from '../ui/feedback'
 import { textAreaField, textField } from '../ui/field'
-import { habitsIcon, plusIcon } from '../ui/icons'
+import {
+  calendarIcon,
+  checkIcon,
+  chevronDownIcon,
+  chevronLeftIcon,
+  chevronRightIcon,
+  habitsIcon,
+  plusIcon,
+  repeatIcon,
+} from '../ui/icons'
 import { PageHeader } from '../ui/page'
 import { JalaliPicker, pickerDisplayValue, pickerTrigger } from '../ui/picker'
 
@@ -475,6 +485,12 @@ export class TapHabit extends Command.Service<TapHabit>()('habits/TapHabit', {
 
 // ── Model helpers ─────────────────────────────────────────────────────────
 
+const habitPresets = [
+  { title: 'پیاده‌روی', icon: '🏃' },
+  { title: 'مطالعه', icon: '📚' },
+  { title: 'نوشیدن آب', icon: '💧' },
+]
+
 const emptyForm = () => ({
   maybeEditingId: Option.none<string>(),
   title: '',
@@ -567,11 +583,10 @@ const DIALOG_POPUP_CLASS =
 const DIALOG_VIEWPORT_CLASS =
   'fixed inset-0 z-[80] grid place-items-end p-0 sm:place-items-center sm:p-4'
 
-const SEGMENTED_OPTION_CLASS =
-  'segmented-option aria-checked:bg-base-100 aria-checked:font-semibold aria-checked:text-base-content aria-checked:shadow-panel'
+const SEGMENTED_OPTION_CLASS = 'segmented-option min-h-10 min-w-0 px-2'
 
 const WEEKDAY_CLASS =
-  'grid size-10 place-items-center rounded-xl border border-base-300 bg-base-100 p-0 text-[0.8rem] text-base-content/70 transition-colors hover:border-base-content/20 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:font-bold aria-pressed:text-primary'
+  'grid min-h-11 min-w-0 place-items-center rounded-xl border border-base-300 bg-base-100 p-0 text-[0.8rem] text-base-content/70 transition-colors hover:border-base-content/20 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:font-bold aria-pressed:text-primary'
 
 const ICON_CHOICE_CLASS =
   'inline-flex size-10 flex-none items-center justify-center rounded-full border border-base-300 bg-base-100 p-0 text-[1.05rem] text-base-content/70 transition-colors hover:border-base-content/25 aria-checked:border-primary aria-checked:bg-primary/10 aria-checked:text-primary'
@@ -580,7 +595,7 @@ const SWATCH_CLASS =
   'size-9 flex-none cursor-pointer rounded-full border-2 border-transparent p-0 ring-1 ring-base-300 ring-inset transition-shadow aria-checked:border-base-content aria-checked:ring-2 aria-checked:ring-base-100 aria-checked:ring-inset'
 
 const HEAT_CELL_CLASS =
-  'grid aspect-square min-h-8 w-full place-items-center rounded-md border border-transparent bg-base-200 p-0 text-[0.68rem] text-base-content/70 transition-colors data-[status=done]:bg-success/75 data-[status=done]:text-success-content data-[status=partial]:bg-warning/60 data-[status=partial]:text-warning-content data-[status=missed]:bg-error/30 data-[status=missed]:text-error data-[outside=true]:opacity-35 aria-[current=date]:border-2 aria-[current=date]:border-primary'
+  'grid aspect-square min-h-8 w-full place-items-center rounded-lg border border-transparent bg-base-200 p-0 text-[0.82rem] font-semibold text-base-content/85 tabular-nums transition-colors data-[status=done]:bg-success data-[status=done]:text-success-content data-[status=partial]:bg-warning data-[status=partial]:text-warning-content data-[status=missed]:bg-error data-[status=missed]:text-error-content data-[outside=true]:border-dashed data-[outside=true]:border-base-content/40 data-[outside=true]:data-[status=blank]:bg-transparent data-[outside=true]:data-[status=blank]:font-normal aria-[current=date]:ring-2 aria-[current=date]:ring-primary aria-[current=date]:ring-offset-1 aria-[current=date]:ring-offset-base-100'
 
 const WEEKDAY_LABELS: ReadonlyArray<string> = HEAT_WEEKDAY_ORDER.map(day =>
   habitFrequencyLabel(HabitFrequency.weekdays({ days: [day] }), 'latin'),
@@ -682,7 +697,7 @@ const weekdaysField = (h: Html.H<HabitsMessage>, model: HabitsModel) => {
           .root(
             h.div
               .attr('aria-label', 'روزهای هفته')
-              .class('flex flex-wrap gap-1'),
+              .class('grid grid-cols-7 gap-1'),
           )
           .children(
             HEAT_WEEKDAY_ORDER.map(day =>
@@ -987,7 +1002,7 @@ const legendKey = (
 const heatLegend = (h: Html.H<HabitsMessage>) =>
   h.div
     .attr('aria-label', 'راهنمای نقشه')
-    .class('flex flex-wrap gap-2 text-[0.68rem] text-base-content/70')
+    .class('flex flex-wrap gap-x-3 gap-y-1 text-xs text-base-content/80')
     .children(
       legendKey(h, 'انجام شد', 'border-success bg-success'),
       legendKey(h, 'نیمه', 'border-warning bg-warning'),
@@ -1033,7 +1048,7 @@ const heatCell = (
               .attr('aria-label', label)
               .class(HEAT_CELL_CLASS),
           )
-          .children(localizeDigits(cell.day)),
+          .children(localizeDigits(cell.day, digits)),
         tooltip
           .positioner(h.div.class('z-[80]'))
           .children(
@@ -1075,7 +1090,7 @@ const heatmap = (
 
   return h.section
     .attr('aria-label', `نقشه ماه ${month.label}`)
-    .class('grid gap-2 border-t border-dashed border-base-300 pt-2.5')
+    .class('mx-auto grid w-full max-w-sm gap-3 border-t border-base-300 pt-3')
     .children(
       h.header.class('flex items-center justify-between gap-2').children(
         actionButton(h, {
@@ -1084,10 +1099,10 @@ const heatmap = (
           square: true,
           ariaLabel: 'ماه قبل',
           onClick: HabitsMessage.PressedPreviousHeatMonth(),
-        }).children('›'),
+        }).children(chevronRightIcon(h, 'size-5')),
         h.strong
           .attr('aria-live', 'polite')
-          .class('text-[0.82rem] font-semibold')
+          .class('text-sm font-bold')
           .children(month.label),
         actionButton(h, {
           variant: 'ghost',
@@ -1095,7 +1110,7 @@ const heatmap = (
           square: true,
           ariaLabel: 'ماه بعد',
           onClick: HabitsMessage.PressedNextHeatMonth(),
-        }).children('‹'),
+        }).children(chevronLeftIcon(h, 'size-5')),
       ),
       TooltipProvider(h, {
         key: `habit-heat-tooltips-${habit.id}`,
@@ -1115,7 +1130,7 @@ const heatmap = (
                       .key(`heat-weekday-${index}`)
                       .attr('role', 'columnheader')
                       .class(
-                        'text-center text-[0.62rem] leading-6 text-base-content/70',
+                        'text-center text-[0.7rem] leading-6 text-base-content/80',
                       )
                       .children(label),
                   ),
@@ -1142,9 +1157,9 @@ const heatmap = (
       }),
       heatLegend(h),
       h.p
-        .class('m-0 text-[0.66rem] leading-6 text-base-content/70')
+        .class('m-0 text-xs leading-6 text-base-content/75')
         .children(
-          'نقشه فقط ثبت خام هر روز را نشان می‌دهد؛ سهمیه و نرخ هفته را زنجیره حساب می‌کند. یک هفته ممکن است میان دو ماه شمسی بیفتد ولی یک‌بار شمرده می‌شود.',
+          'نقشه وضعیت ثبت‌شدهٔ هر روز را نشان می‌دهد. هفته‌ای که میان دو ماه است در زنجیره فقط یک بار حساب می‌شود.',
         ),
       isCurrentMonth
         ? undefined
@@ -1181,7 +1196,7 @@ const rateView = (
     },
     view: meter =>
       meter
-        .root(h.div.class('grid gap-1'))
+        .root(h.div.class('flex min-w-0 flex-1 items-center gap-3'))
         .attr('aria-label', `نرخ ${localizeDigits(windowDays, digits)} روزه`)
         .children(
           meter
@@ -1190,7 +1205,7 @@ const rateView = (
           meter
             .track(
               h.div.class(
-                'h-1.5 w-24 overflow-hidden rounded-full bg-base-200',
+                'h-2 min-w-10 flex-1 overflow-hidden rounded-full bg-base-300/70',
               ),
             )
             .children(
@@ -1210,8 +1225,8 @@ const rateView = (
 type HabitStatusTone = 'blank' | HabitEntryStatus
 
 const HABIT_TICK_CLASS: Readonly<Record<HabitStatusTone, string>> = {
-  blank: 'border-base-300 text-base-content/70',
-  done: 'border-success bg-success/15 text-success',
+  blank: 'border-base-content/45 text-base-content/70',
+  done: 'border-primary bg-primary text-primary-content hover:bg-primary',
   partial: 'border-warning bg-warning/15 text-warning',
   missed: 'border-error/50 bg-error/10 text-error',
 }
@@ -1278,43 +1293,36 @@ const habitCard = (
           .attr('aria-hidden', 'true')
           .attr('style', tileStyle)
           .class(
-            'grid size-10 flex-none place-items-center rounded-2xl text-[1.15rem]',
+            'grid size-11 flex-none place-items-center rounded-2xl text-xl',
           )
           .children(habit.icon ?? '•'),
         h.div
           .class('grid min-w-0 flex-1 gap-1')
           .children(
             h.h3
-              .class('m-0 text-[1rem] leading-7 font-semibold break-words')
+              .class('m-0 text-lg leading-7 font-bold wrap-anywhere')
               .children(habit.title),
             h.p
               .class(
-                'm-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.76rem] leading-6 break-words text-base-content/70',
+                'm-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.82rem] leading-6 text-base-content/75',
               )
               .children(
-                h.span
-                  .class('inline-flex items-center gap-1')
-                  .children(
-                    h.span.attr('aria-hidden', 'true').children('🔥'),
-                    h.span
-                      .attr(
-                        'aria-label',
-                        `زنجیره: ${habitBadgeLabel(stats, model.digits)}`,
-                      )
-                      .children(habitBadgeLabel(stats, model.digits)),
-                  ),
                 h.span.children(
                   habitFrequencyLabel(habit.frequency, model.digits),
                 ),
-                h.span.children(habitBestLabel(stats, model.digits)),
-                period === null
-                  ? undefined
-                  : h.span.children(`دورهٔ شمارش: ${period}`),
+                h.span
+                  .attr('aria-hidden', 'true')
+                  .class('size-1 rounded-full bg-base-content/35'),
                 habit.reminderTime === null
                   ? undefined
                   : h.span.children(
                       `یادآور ${localizeDigits(habit.reminderTime, model.digits)}`,
                     ),
+                h.span
+                  .class('text-base-content/75')
+                  .children(
+                    habit.visibility === 'private' ? 'خصوصی' : 'مشترک با خانه',
+                  ),
               ),
           ),
         actionButton(h, {
@@ -1334,21 +1342,27 @@ const habitCard = (
         })
           .attr('data-status', status ?? 'blank')
           .children(
-            h.span
-              .attr('aria-hidden', 'true')
-              .children(habitStatusIcon(status)),
+            status === 'done' ? checkIcon(h, 'size-6') : undefined,
+            status === 'missed' || status === 'partial'
+              ? h.span
+                  .attr('aria-hidden', 'true')
+                  .children(habitStatusIcon(status))
+              : undefined,
           ),
       ),
       h.div.class('flex flex-wrap items-center gap-1.5').children(
         h.span
           .class(HABIT_STATUS_BADGE_CLASS[statusTone])
           .children(habitStatusLabel(status)),
-        h.details.class('min-w-0').children(
+        h.details.class('group min-w-0').children(
           h.summary
             .class(
               'inline-flex min-h-11 cursor-pointer items-center px-2 text-sm text-primary',
             )
-            .children('وضعیت دیگر'),
+            .children(
+              'وضعیت دیگر',
+              chevronDownIcon(h, 'ms-1 size-4 group-open:rotate-180'),
+            ),
           h.div.class('flex flex-wrap gap-1').children(
             (['done', 'partial', 'missed'] as const).map(choice =>
               choice === status
@@ -1367,17 +1381,10 @@ const habitCard = (
             ),
           ),
         ),
-        h.span
-          .class(
-            habit.visibility === 'private'
-              ? 'badge badge-ghost badge-sm'
-              : 'badge badge-secondary badge-sm',
-          )
-          .children(habit.visibility === 'private' ? 'خصوصی' : 'مشترک با خانه'),
         isPending
           ? h.span
               .attr('aria-label', 'در انتظار همگام‌سازی')
-              .class('badge badge-ghost badge-sm')
+              .class('ms-auto text-xs text-base-content/75')
               .children('در انتظار')
           : undefined,
         habit.hasSyncError
@@ -1393,61 +1400,104 @@ const habitCard = (
               'm-0 text-[0.8rem] leading-6 break-words text-base-content/70',
             )
             .children(habit.description),
-      h.div.class('flex flex-wrap items-center justify-between gap-2').children(
-        h.div
-          .class('grid min-w-0 gap-1 text-start')
-          .children(
-            h.span
-              .class('text-[0.68rem] leading-5 text-base-content/70')
-              .children(
-                `نرخ ${localizeDigits(model.windowDays, model.digits)} روزه`,
-              ),
-            rateView(h, stats, model.windowDays, model.digits),
-          ),
-        h.div.class('flex flex-wrap items-center justify-end gap-1').children(
-          actionButton(h, {
-            variant: 'ghost',
-            size: 'xs',
-            ariaLabel: `ویرایش ${habit.title}`,
-            onClick: HabitsMessage.RequestedOpenEdit({
-              habitId: habit.id,
-            }),
-          }).children('ویرایش'),
-          actionButton(h, {
-            variant: 'ghost',
-            size: 'xs',
-            ariaLabel: `نقشه ماه ${habit.title}`,
-            onClick: HabitsMessage.ClickedToggleHeat({
-              habitId: habit.id,
-            }),
-          })
-            .attr('aria-pressed', Option.isSome(maybeHeat) ? 'true' : 'false')
-            .children('نقشهٔ ماه'),
-          isOwner
-            ? actionButton(h, {
-                variant: 'ghost',
-                size: 'xs',
-                ariaLabel:
-                  habit.visibility === 'shared'
-                    ? `خصوصی کردن ${habit.title}`
-                    : `اشتراک ${habit.title} با خانه`,
-                onClick: HabitsMessage.ClickedToggleHabitVisibility({
-                  habitId: habit.id,
-                }),
-              }).children(shareActionOf(habit.visibility).label)
-            : undefined,
-          actionButton(h, {
-            variant: 'ghost',
-            size: 'xs',
-            class: 'text-error',
-            ariaLabel: `حذف ${habit.title}`,
-            onClick: HabitsMessage.ClickedDeleteHabit({
-              habitId: habit.id,
-              title: habit.title,
-            }),
-          }).children('حذف'),
+      h.div
+        .class('grid min-w-0 gap-2 rounded-xl bg-base-200/75 px-3 py-2.5')
+        .children(
+          h.div
+            .class(
+              'flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[0.82rem] leading-6',
+            )
+            .children(
+              h.span
+                .class(
+                  'inline-flex items-center gap-1.5 font-semibold text-secondary',
+                )
+                .children(
+                  repeatIcon(h, 'size-4 shrink-0'),
+                  h.span.children(
+                    stats.rate === null
+                      ? habitStreakLabel(stats, model.digits)
+                      : habitBadgeLabel(stats, model.digits),
+                  ),
+                ),
+              h.span
+                .class('text-base-content/75')
+                .children(habitBestLabel(stats, model.digits)),
+            ),
+          period === null
+            ? undefined
+            : h.span
+                .class('text-xs text-base-content/75')
+                .children(`دورهٔ شمارش: ${period}`),
+          h.div
+            .class('flex flex-wrap items-center gap-x-3 gap-y-1')
+            .children(
+              h.span
+                .class('text-xs leading-6 text-base-content/80')
+                .children(
+                  `نرخ ${localizeDigits(model.windowDays, model.digits)} روزه`,
+                ),
+              rateView(h, stats, model.windowDays, model.digits),
+            ),
         ),
-      ),
+      h.div
+        .class('flex min-w-0 flex-wrap items-start justify-between gap-1')
+        .children(
+          actionButton(h, {
+            variant: 'soft',
+            size: 'sm',
+            class: 'min-h-11',
+            ariaLabel: `نقشه ماه ${habit.title}`,
+            onClick: HabitsMessage.ClickedToggleHeat({ habitId: habit.id }),
+          })
+            .attr('aria-expanded', Option.isSome(maybeHeat) ? 'true' : 'false')
+            .children(calendarIcon(h, 'size-4'), 'نقشهٔ ماه'),
+          h.details.class('group min-w-0 flex-1').children(
+            h.summary
+              .class(
+                'flex min-h-11 cursor-pointer items-center justify-end gap-1 px-2 text-sm font-medium text-base-content/75 hover:text-primary',
+              )
+              .children(
+                'مدیریت',
+                chevronDownIcon(h, 'size-4 group-open:rotate-180'),
+              ),
+            h.div
+              .class('flex flex-wrap items-center justify-end gap-1')
+              .children(
+                actionButton(h, {
+                  variant: 'ghost',
+                  size: 'xs',
+                  ariaLabel: `ویرایش ${habit.title}`,
+                  onClick: HabitsMessage.RequestedOpenEdit({
+                    habitId: habit.id,
+                  }),
+                }).children('ویرایش'),
+                isOwner
+                  ? actionButton(h, {
+                      variant: 'ghost',
+                      size: 'xs',
+                      ariaLabel:
+                        habit.visibility === 'shared'
+                          ? `خصوصی کردن ${habit.title}`
+                          : `اشتراک ${habit.title} با خانه`,
+                      onClick: HabitsMessage.ClickedToggleHabitVisibility({
+                        habitId: habit.id,
+                      }),
+                    }).children(shareActionOf(habit.visibility).label)
+                  : undefined,
+                actionButton(h, {
+                  variant: 'ghost',
+                  size: 'xs',
+                  class: 'text-error',
+                  ariaLabel: `حذف ${habit.title}`,
+                  onClick: HabitsMessage.ClickedDeleteHabit({
+                    habitId: habit.id,
+                    title: habit.title,
+                  }),
+                }).children('حذف'),
+              ),
+          ),
+        ),
       Option.match(maybeHeat, {
         onNone: () => undefined,
         onSome: heat => heatmap(h, habit, heat, model, snapshot),
@@ -1517,7 +1567,7 @@ const habitsPageView = (
   model: HabitsModel,
   snapshot: SyncSnapshot,
 ) =>
-  h.div.class('page-wrap grid max-w-6xl gap-5').children(
+  h.div.class('page-wrap grid max-w-6xl grid-cols-1 gap-4 sm:gap-5').children(
     PageHeader(h, {
       title: 'عادت‌ها',
       subtitle: habitSummary(snapshot, model),
@@ -1529,48 +1579,46 @@ const habitsPageView = (
       ? undefined
       : h.p
           .attr('role', 'status')
-          .class('m-0 text-[0.72rem] leading-6 text-warning')
+          .class('m-0 text-xs leading-6 text-warning')
           .children(sourceText(snapshot, model.digits)),
     InlineAlert(h, Option.getOrUndefined(model.maybePageError)),
-    h.section.class('grid gap-4').children(
+    h.section.class('grid min-w-0 grid-cols-1 gap-4').children(
       snapshot.mirror.habits.length === 0
         ? undefined
         : h.div
             .class('flex flex-wrap items-center justify-between gap-2')
             .children(
-              h.div
-                .class('grid gap-1')
-                .children(
-                  h.h2
-                    .class('m-0 text-[0.95rem] font-semibold')
-                    .children('فهرست عادت‌ها'),
-                  h.p
-                    .class('m-0 text-[0.8rem] leading-6 text-base-content/70')
-                    .children(
-                      'برای تغییر وضعیت امروز، دایرهٔ کنار عادت را بزنید.',
-                    ),
-                ),
+              h.h2.class('m-0 text-base font-bold').children('نرخ موفقیت'),
               windowPicker(h, model),
             ),
       snapshot.mirror.habits.length === 0
         ? EmptyState(h, {
-            title: 'هنوز عادتی ندارید',
+            title: 'با یک عادت کوچک شروع کنید',
             description:
-              'یک عادت را انتخاب کنید و برنامه‌اش را به دلخواه تغییر دهید.',
+              'یک عادت انتخاب کنید و روزها و زمان یادآوری‌اش را مشخص کنید.',
             icon: habitsIcon(h, 'size-6'),
             action: h.div.class('flex flex-wrap justify-center gap-2').children(
-              ['پیاده‌روی', 'مطالعه', 'نوشیدن آب'].map(title =>
+              habitPresets.map(({ title, icon }) =>
                 actionButton(h, {
                   variant: 'outline',
                   size: 'sm',
                   onClick: HabitsMessage.RequestedOpenCreate({ title }),
-                }).children(plusIcon(h, 'size-4'), title),
+                  class: 'min-h-11',
+                }).children(
+                  h.span
+                    .attr('aria-hidden', 'true')
+                    .class('text-base')
+                    .children(icon),
+                  title,
+                ),
               ),
             ),
           })
         : h.ul
             .attr('aria-label', 'عادت‌ها')
-            .class('m-0 grid list-none gap-3 p-0 sm:grid-cols-2')
+            .class(
+              'm-0 grid list-none grid-cols-1 items-start gap-4 p-0 md:grid-cols-2',
+            )
             .children(
               snapshot.mirror.habits.map(habit =>
                 habitCard(h, habit, model, snapshot),
@@ -1635,6 +1683,9 @@ export const HabitsPageNoDeps = HabitsPageDef.make({
       $.evolve({
         ...emptyForm(),
         title: title ?? '',
+        icon:
+          habitPresets.find(preset => preset.title === title)?.icon ??
+          DEFAULT_HABIT_ICON,
         isFormOpen: true,
         isSaving: false,
       }),

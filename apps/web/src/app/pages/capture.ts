@@ -56,6 +56,7 @@ import { actionButton } from '../ui/button'
 import { ConfirmDialog } from '../ui/confirm'
 import { EmptyState, InlineAlert } from '../ui/feedback'
 import { textField } from '../ui/field'
+import { sparklesIcon } from '../ui/icons'
 import { PageHeader } from '../ui/page'
 import {
   JalaliPicker,
@@ -306,13 +307,13 @@ const digitsOf = (props: CapturePageProps): Digits =>
   props.digits === 'latin' ? 'latin' : 'persian'
 
 const OFFLINE_MESSAGE =
-  'کپچر به اینترنت نیاز دارد. متن تو همین‌جا می‌ماند؛ آنلاین شو و دوباره تلاش کن.'
+  'برای دریافت پیشنهادها به اینترنت وصل شوید. پیش‌نویس روی این دستگاه می‌ماند.'
 
 const MODEL_FAILURE_FALLBACK =
-  'مدل پاسخ نداد. متن تو حفظ شده است؛ دوباره تلاش کن.'
+  'پیشنهادها آماده نشدند. متن ذخیره شده است. دوباره تلاش کنید.'
 
 const PARTIAL_COMMIT_MESSAGE =
-  'بخشی از کارت‌ها ساخته شد. دوباره تلاش کن؛ بقیه بدون تکرار ساخته می‌شوند.'
+  'بخشی از موارد ثبت شد. دوباره تلاش کنید تا بقیه هم بدون تکرار ثبت شوند.'
 
 const withError = (model: CaptureModel, message: string): CaptureModel => ({
   ...model,
@@ -362,7 +363,7 @@ const TYPE_LABELS: Readonly<Record<CaptureDraftKind, string>> = {
 }
 
 const STATUS_LABELS: Readonly<Record<Capture['status'], string>> = {
-  pending: 'در حال تجزیه',
+  pending: 'در حال بررسی متن',
   parsed: 'آماده‌ی بررسی',
   failed: 'ناموفق',
   committed: 'ساخته شد',
@@ -1244,11 +1245,11 @@ const composerField = (
       filled: model.text !== '',
     },
     view: field =>
-      field.root(h.div.class('grid gap-1.5')).children(
+      field.root(h.div.class('grid min-w-0 gap-3')).children(
         field
           .label(h.label)
-          .class('text-sm font-medium text-base-content/70')
-          .children('چه چیزی در ذهن داری؟'),
+          .class('text-base font-bold text-base-content')
+          .children('چه چیزی در ذهن دارید؟'),
         field
           .control(h.textarea)
           .class(
@@ -1289,7 +1290,7 @@ const composerView = (
       composerField(h, model, isBusy),
       h.div.class('flex flex-wrap items-center justify-between gap-2').children(
         h.span
-          .class('text-[0.7rem] text-base-content/70')
+          .class('text-xs text-base-content/75')
           .children(
             `${countText(model.text.length, digits)} از ${countText(4000, digits)} کاراکتر`,
           ),
@@ -1301,8 +1302,8 @@ const composerView = (
           actionButton(h, {
             type: 'submit',
             loading: model.phase === 'dissecting',
-            disabled: isBusy || model.text.trim() === '',
-          }).children(model.phase === 'dissecting' ? 'در حال تجزیه…' : 'تجزیه'),
+            disabled: !isOnline || isBusy || model.text.trim() === '',
+          }).children(sparklesIcon(h, 'size-4'), 'دریافت پیشنهادها'),
           Option.match(model.maybeError, {
             onNone: () => undefined,
             onSome: () =>
@@ -1321,12 +1322,7 @@ const composerView = (
           }).children('پاک کردن'),
         ),
       ),
-      isOnline
-        ? undefined
-        : guidanceNotice(
-            h,
-            'کپچر به اینترنت نیاز دارد. متن تو در همین دستگاه می‌ماند؛ آنلاین شو و دوباره تلاش کن.',
-          ),
+      isOnline ? undefined : guidanceNotice(h, OFFLINE_MESSAGE),
       InlineAlert(h, Option.getOrUndefined(model.maybeError)),
     )
 }
@@ -1353,7 +1349,7 @@ const reviewView = (
           h.p
             .class('m-0 text-[0.76rem] leading-6 text-base-content/70')
             .children(
-              `${countText(cards.length, digits)} کارت؛ هر کدام را که نمی‌خواهی کنار بگذار.`,
+              `${countText(cards.length, digits)} کارت؛ هر کدام را که نمی‌خواهید کنار بگذارید.`,
             ),
         ),
       actionButton(h, {
@@ -1366,7 +1362,7 @@ const reviewView = (
     blocked.length > 0
       ? infoNotice(
           h,
-          `تا وقتی Needs Input یک کارت پاسخ داده نشده، ساخت انجام نمی‌شود: ${blocked[0]?.draft.missing[0]?.question ?? ''}`,
+          `برای ثبت، اول به این پرسش پاسخ دهید. ${blocked[0]?.draft.missing[0]?.question ?? ''}`,
         )
       : undefined,
     InlineAlert(h, Option.getOrUndefined(model.maybeError)),
@@ -1422,7 +1418,7 @@ const resultView = (
             variant: 'ghost',
             size: 'sm',
             onClick: CaptureMessage.ClickedNewCapture(),
-          }).children('کپچر تازه'),
+          }).children('متن تازه'),
         ),
       ),
   })
@@ -1537,43 +1533,47 @@ const historyView = (
   model: CaptureModel,
   history: AsyncResult.AsyncResult<ReadonlyArray<Capture>, string>,
 ) =>
-  h.section.class('panel grid min-w-0 gap-2 p-4').children(
-    h.h2.class('m-0 text-lg font-bold tracking-tight').children('کپچرهای اخیر'),
-    AsyncResult.match(history, {
-      onInitial: () =>
-        h.p
-          .class(
-            'm-0 flex items-center gap-2 text-[0.78rem] text-base-content/70',
-          )
-          .attr('role', 'status')
-          .children(
-            h.span.attr('aria-hidden', 'true').class('spinner spinner-sm'),
-            'در حال بارگذاری…',
-          ),
-      onFailure: () =>
-        h.div
-          .class('flex flex-wrap items-center justify-between gap-2')
-          .children(
-            InlineAlert(h, 'خواندن ثبت‌های اخیر ممکن نشد.'),
-            actionButton(h, {
-              size: 'sm',
-              variant: 'outline',
-              onClick: CaptureMessage.RequestedHistoryRefresh(),
-            }).children('تلاش دوباره'),
-          ),
-      onSuccess: ({ value }) =>
-        value.length === 0
-          ? EmptyState(h, 'هنوز کپچری ثبت نشده است.')
-          : h.ul
-              .class('m-0 min-w-0 list-none p-0')
-              .children(
-                value.map(capture =>
-                  historyRow(h, capture, model.expandedHistoryId),
+  h.section
+    .class('grid min-w-0 gap-3 rounded-2xl bg-primary/5 p-4 sm:p-5')
+    .children(
+      h.h2
+        .class('m-0 text-lg font-bold tracking-tight')
+        .children('ثبت‌های اخیر'),
+      AsyncResult.match(history, {
+        onInitial: () =>
+          h.p
+            .class(
+              'm-0 flex items-center gap-2 text-[0.78rem] text-base-content/70',
+            )
+            .attr('role', 'status')
+            .children(
+              h.span.attr('aria-hidden', 'true').class('spinner spinner-sm'),
+              'در حال بارگذاری…',
+            ),
+        onFailure: () =>
+          h.div
+            .class('flex flex-wrap items-center justify-between gap-2')
+            .children(
+              InlineAlert(h, 'خواندن ثبت‌های اخیر ممکن نشد.'),
+              actionButton(h, {
+                size: 'sm',
+                variant: 'outline',
+                onClick: CaptureMessage.RequestedHistoryRefresh(),
+              }).children('تلاش دوباره'),
+            ),
+        onSuccess: ({ value }) =>
+          value.length === 0
+            ? EmptyState(h, 'هنوز متنی ثبت نکرده‌اید.')
+            : h.ul
+                .class('m-0 min-w-0 list-none p-0')
+                .children(
+                  value.map(capture =>
+                    historyRow(h, capture, model.expandedHistoryId),
+                  ),
                 ),
-              ),
-    }),
-    InlineAlert(h, Option.getOrUndefined(model.maybeHistoryError)),
-  )
+      }),
+      InlineAlert(h, Option.getOrUndefined(model.maybeHistoryError)),
+    )
 
 const pickerDialog = (
   h: Html.H<CaptureMessage>,
@@ -1606,8 +1606,8 @@ const deleteConfirm = (h: Html.H<CaptureMessage>, model: CaptureModel) =>
     key: 'capture-delete-confirm',
     props: {
       open: Option.isSome(model.maybeDeleteTarget),
-      title: 'حذف کپچر',
-      body: 'این کپچر و پیشنهادهایش حذف می‌شود.',
+      title: 'حذف متن',
+      body: 'این متن و پیشنهادهایش حذف می‌شوند.',
       confirmLabel: 'حذف',
       cancelLabel: 'انصراف',
       danger: true,
@@ -1664,7 +1664,7 @@ const captureView = (
       PageHeader(h, {
         title: 'ثبت چند مورد از متن',
         subtitle:
-          'متنت را بنویس و قبل از ثبت، کارها و رویدادهای پیشنهادی را مرور کن.',
+          'هوش مصنوعی متن را بررسی می‌کند. پیش از ثبت، پیشنهادها را مرور کنید.',
       }),
       h.div
         .class(
@@ -1685,7 +1685,19 @@ const captureView = (
                 ? resultView(h, model, digits)
                 : undefined,
             ),
-          historyView(h, model, history),
+          !isOnline && AsyncResult.isFailure(history)
+            ? h.section.class('grid gap-2 p-4').children(
+                h.h2.class('m-0 text-lg font-bold').children('ثبت‌های اخیر'),
+                h.p
+                  .class('m-0 text-sm text-base-content/75')
+                  .children('پس از اتصال به اینترنت، تاریخچه را تازه کنید.'),
+                actionButton(h, {
+                  variant: 'outline',
+                  class: 'w-fit',
+                  onClick: CaptureMessage.RequestedHistoryRefresh(),
+                }).children('تازه‌سازی'),
+              )
+            : historyView(h, model, history),
         ),
       pickerDialog(h, model, today),
       deleteConfirm(h, model),
@@ -1741,7 +1753,7 @@ export const CapturePageNoDeps = CapturePageDef.make({
       }
 
       if ($.model.text.trim() === '') {
-        return $.set(withError($.model, 'اول چیزی بنویس.'))
+        return $.set(withError($.model, 'ابتدا متن را وارد کنید.'))
       }
 
       return $.set({
@@ -1762,7 +1774,7 @@ export const CapturePageNoDeps = CapturePageDef.make({
       }
 
       if ($.model.text.trim() === '') {
-        return $.set(withError($.model, 'اول چیزی بنویس.'))
+        return $.set(withError($.model, 'ابتدا متن را وارد کنید.'))
       }
 
       return $.set({
@@ -1824,17 +1836,14 @@ export const CapturePageNoDeps = CapturePageDef.make({
 
       if (cards.some(card => card.draft.missing.length > 0)) {
         return $.set(
-          withError(
-            $.model,
-            'تا وقتی Needs Input یک کارت پاسخ داده نشده، ساخت انجام نمی‌شود.',
-          ),
+          withError($.model, 'پیش از ثبت، به پرسش‌های باقی‌مانده پاسخ دهید.'),
         )
       }
 
       const maybeCaptureId = $.model.maybeCaptureId
 
       if (Option.isNone(maybeCaptureId)) {
-        return $.set(withError($.model, 'کپچر پیدا نشد؛ دوباره تجزیه کن.'))
+        return $.set(withError($.model, 'متن پیدا نشد. دوباره پیشنهاد بگیرید.'))
       }
 
       return $.set({
@@ -1862,17 +1871,14 @@ export const CapturePageNoDeps = CapturePageDef.make({
 
       if (cards.some(card => card.draft.missing.length > 0)) {
         return $.set(
-          withError(
-            $.model,
-            'تا وقتی Needs Input یک کارت پاسخ داده نشده، ساخت انجام نمی‌شود.',
-          ),
+          withError($.model, 'پیش از ثبت، به پرسش‌های باقی‌مانده پاسخ دهید.'),
         )
       }
 
       const maybeCaptureId = $.model.maybeCaptureId
 
       if (Option.isNone(maybeCaptureId)) {
-        return $.set(withError($.model, 'کپچر پیدا نشد؛ دوباره تجزیه کن.'))
+        return $.set(withError($.model, 'متن پیدا نشد. دوباره پیشنهاد بگیرید.'))
       }
 
       return $.set({
@@ -2123,7 +2129,7 @@ export const CapturePageNoDeps = CapturePageDef.make({
     },
   },
 
-  head: () => [Head.title('کپچر | تالی')],
+  head: () => [Head.title('ثبت از متن | تالی')],
 
   // Typing restarts a 400 ms timer; only a pause writes the draft cache.
   subscriptions: ({ model }) => [

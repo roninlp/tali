@@ -61,7 +61,6 @@ export const QuickCaptureNoDeps = Html.component({
   init: $ => ({
     kind: 'task',
     drafts: initialDrafts($.props.initialText),
-    expanded: $.props.initialText !== undefined,
     details: false,
     select: null,
     picker: null,
@@ -76,15 +75,13 @@ export const QuickCaptureNoDeps = Html.component({
     height: 0,
   }),
   update: {
-    FocusedEntry: $ => $.evolve({ expanded: true }),
     RequestedEntry: $ =>
       $.model.offscreen
-        ? $.evolve({ sheet: true, expanded: true })
-        : $.evolve({ expanded: true }).run(focusCapture($.model.kind)),
+        ? $.evolve({ sheet: true })
+        : $.run(focusCapture($.model.kind)),
     DismissedEntry: $ =>
       $.evolve({
         sheet: false,
-        expanded: $.props.initialText !== undefined,
         details: false,
         select: null,
         picker: null,
@@ -95,7 +92,6 @@ export const QuickCaptureNoDeps = Html.component({
     PickedKind: ($, { kind }) =>
       $.evolve({
         kind,
-        expanded: true,
         details: false,
         select: null,
         error: null,

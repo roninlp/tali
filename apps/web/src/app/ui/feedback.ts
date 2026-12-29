@@ -3,7 +3,7 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 /**
- * The repeated feedback primitives: the dashed empty state and the
+ * The repeated feedback primitives: the empty state and the
  * `role="alert"` inline error. Copy stays at the call site.
  *
  * `EmptyState` accepts either a plain line of copy (the original call shape)
@@ -12,7 +12,7 @@ import type { Html } from 'effect/ui/html'
  * screens.
  */
 const EMPTY_STATE_CLASS =
-  'm-0 rounded-2xl border border-dashed border-base-300 px-6 py-10 text-center text-sm leading-7 text-base-content/70'
+  'm-0 rounded-2xl bg-primary/5 px-5 py-8 text-center text-sm leading-7 wrap-anywhere text-base-content/80'
 
 const INLINE_ALERT_CLASS = 'notice notice-error m-0 text-sm leading-7'
 

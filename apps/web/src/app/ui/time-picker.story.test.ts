@@ -1,126 +1,88 @@
-import { Effect, Schema } from 'effect'
-import { UiSchema } from 'effect/ui'
-import { Html } from 'effect/ui/html'
+import { Effect } from 'effect'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
-import { Locator, TestHost } from 'effect/ui/testing'
+import { TestHost } from 'effect/ui/testing'
 
 import { assert, it } from '@effect/vitest'
 
-import { TimePicker } from './time-picker'
+import { JalaliPicker, PickerEvents, type JalaliPickerProps } from './picker'
+import { clockValue } from './time-picker'
 
-/**
- * Play tests for the house `TimePicker`: the labelled 24-hour input, the
- * Persian-digit preview, the commit path and the five-minute steppers.
- *
- * `TimeField` is a headless child, so a `Scene` renders it but never runs its
- * `update`; a Play mounts the real tree, which is the only way to type into
- * it. The harness holds the value the way a screen does, so each emitted
- * `HH:mm` comes back through `props` and into the field.
- *
- * `fa-IR` formats the hour without a leading zero, so the field shows `9:30`
- * while the preview shows the padded Persian form.
- */
+const props: JalaliPickerProps = {
+  open: true,
+  mode: 'time',
+  value: '09:30',
+  today: '2026-12-02',
+  title: 'انتخاب ساعت',
+}
 
-const HarnessMessage = UiSchema.TaggedEnum({
-  UpdatedTime: { value: Schema.String },
+const hour = HtmlLocator.role('textbox', { name: 'ساعت' })
+const minute = HtmlLocator.role('textbox', { name: 'دقیقه' })
+
+it('normalizes short clock segments without clamping invalid drafts', () => {
+  assert.strictEqual(clockValue('0:0'), '00:00')
+  assert.strictEqual(clockValue('9:7'), '09:07')
+
+  for (const draft of ['24:00', '23:60', '9:', ':10', '::', '12:30:01']) {
+    assert.strictEqual(clockValue(draft), undefined)
+  }
 })
-
-const HarnessEvents = UiSchema.TaggedEnum({
-  CommittedTime: { value: Schema.String },
-})
-
-const TimePickerHarness = Html.component({
-  name: 'TimePickerHarness',
-  props: Schema.Struct({ value: Schema.String }),
-  model: Schema.Struct({ value: Schema.String }),
-  message: HarnessMessage,
-  events: HarnessEvents,
-}).make({
-  init: $ => ({ value: $.props.value }),
-
-  update: {
-    UpdatedTime: ($, { value }) =>
-      $.evolve({ value }).emit(HarnessEvents.CommittedTime({ value })),
-  },
-
-  view: (h, model) =>
-    TimePicker(h, {
-      key: 'time',
-      value: model.value,
-      onUpdate: value => HarnessMessage.UpdatedTime({ value }),
-    }),
-})
-
-const timeInput = HtmlLocator.role('textbox', { name: 'ساعت' })
-const stepBack = HtmlLocator.role('button', { name: '۵ دقیقه قبل' })
-const stepForward = HtmlLocator.role('button', { name: '۵ دقیقه بعد' })
 
 it.layer(TestHost.layer(), { buildPerTest: true })('TimePicker', it => {
-  it.effect('labels the input and shows the Persian-digit preview', () =>
-    Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(TimePickerHarness, { value: '09:30' })
+  it.effect(
+    'accepts Persian and Arabic-Indic digits and confirms on Enter',
+    () =>
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(JalaliPicker, props)
 
-      yield* play.expect(HtmlLocator.label('ساعت')).toExist()
-      yield* play.expect(timeInput).toHaveValue('۹:۳۰')
-      yield* play.expect(Locator.text('۰۹:۳۰')).toHaveText('۰۹:۳۰')
-    }),
+        yield* play.expect(hour).toHaveAttribute('inputmode', 'numeric')
+        yield* play.expect(minute).toHaveAttribute('inputmode', 'numeric')
+        yield* play.type(hour, '۱۶')
+        yield* play.type(minute, '٠٧')
+        yield* play.keydown(minute, 'Enter')
+
+        assert.deepStrictEqual(play.root.emitted, [
+          PickerEvents.PickedValue({ value: '16:07' }),
+        ])
+      }),
   )
 
-  it.effect('commits a typed time and shows it back', () =>
+  it.effect('pads a single digit on blur and disallows missing minutes', () =>
     Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(TimePickerHarness, { value: '09:30' })
+      const play = yield* HtmlPlay.make(JalaliPicker, props)
 
-      yield* play.focus(timeInput)
-      yield* play.type(timeInput, '08:05')
-      yield* play.blur(timeInput)
-
-      assert.deepStrictEqual(play.root.emitted, [
-        HarnessEvents.CommittedTime({ value: '08:05' }),
-      ])
-      yield* play.expect(timeInput).toHaveValue('۸:۰۵')
-      yield* play.expect(Locator.text('۰۸:۰۵')).toHaveText('۰۸:۰۵')
-    }),
-  )
-
-  it.effect('ignores text that is not a time', () =>
-    Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(TimePickerHarness, { value: '09:30' })
-
-      yield* play.focus(timeInput)
-      yield* play.type(timeInput, '25:00')
-      yield* play.blur(timeInput)
-
+      yield* play.focus(hour)
+      yield* play.type(hour, '2')
+      yield* play.blur(hour)
+      yield* play.expect(hour).toHaveValue('۰۲')
+      yield* play.type(minute, '')
+      yield* play.expect(minute).toHaveAttribute('aria-invalid', 'true')
+      yield* play.keydown(minute, 'Enter')
       assert.deepStrictEqual(play.root.emitted, [])
-      yield* play.expect(timeInput).toHaveValue('۹:۳۰')
-      yield* play.expect(Locator.text('۰۹:۳۰')).toHaveText('۰۹:۳۰')
+
+      yield* play.type(minute, '7')
+      yield* play.keydown(minute, 'Enter')
+      assert.deepStrictEqual(play.root.emitted, [
+        PickerEvents.PickedValue({ value: '02:07' }),
+      ])
     }),
   )
 
-  it.effect('steps five minutes back across midnight', () =>
+  it.effect('wraps arrow adjustments within the selected segment', () =>
     Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(TimePickerHarness, { value: '00:00' })
+      const play = yield* HtmlPlay.make(JalaliPicker, {
+        ...props,
+        value: '00:59',
+      })
 
-      yield* play.click(stepBack)
+      yield* play.keydown(hour, 'ArrowDown')
+      yield* play.expect(hour).toHaveValue('۲۳')
+      yield* play.keydown(minute, 'ArrowUp')
+      yield* play.expect(minute).toHaveValue('۰۰')
+      yield* play.keydown(minute, 'Enter')
 
       assert.deepStrictEqual(play.root.emitted, [
-        HarnessEvents.CommittedTime({ value: '23:55' }),
+        PickerEvents.PickedValue({ value: '23:00' }),
       ])
-      yield* play.expect(timeInput).toHaveValue('۲۳:۵۵')
-      yield* play.expect(Locator.text('۲۳:۵۵')).toHaveText('۲۳:۵۵')
-    }),
-  )
-
-  it.effect('steps five minutes forward across midnight', () =>
-    Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(TimePickerHarness, { value: '23:55' })
-
-      yield* play.click(stepForward)
-
-      assert.deepStrictEqual(play.root.emitted, [
-        HarnessEvents.CommittedTime({ value: '00:00' }),
-      ])
-      yield* play.expect(timeInput).toHaveValue('۰:۰۰')
-      yield* play.expect(Locator.text('۰۰:۰۰')).toHaveText('۰۰:۰۰')
     }),
   )
 })

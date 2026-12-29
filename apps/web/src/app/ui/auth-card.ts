@@ -24,13 +24,9 @@ export const AuthCard = <M, C extends View.Children<M>>(
         .class('auth-form')
         .children(
           h.div
-            .class('flex items-center gap-2 text-xl font-bold')
+            .class('flex items-center gap-2 text-2xl font-black')
             .children(
-              h.span
-                .class(
-                  'grid size-10 place-items-center rounded-xl bg-primary text-primary-content',
-                )
-                .children('ت'),
+              h.span.attr('aria-hidden', 'true').class('brand-mark size-10'),
               'تالی',
             ),
           h.div
@@ -40,7 +36,7 @@ export const AuthCard = <M, C extends View.Children<M>>(
                 .class('grid gap-1.5')
                 .children(
                   h.h1
-                    .class('m-0 text-2xl font-bold tracking-tight')
+                    .class('m-0 text-3xl font-extrabold')
                     .children(options.title),
                   h.p
                     .class('m-0 text-sm leading-7 text-base-content/70')

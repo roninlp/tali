@@ -232,8 +232,8 @@ const disclosure = (
             .trigger(
               h.button.class(
                 group === 'dates'
-                  ? 'flex min-h-11 w-full cursor-pointer items-center justify-end gap-2 text-sm font-medium text-primary'
-                  : 'flex min-h-12 w-full cursor-pointer items-center justify-between gap-2 border-t border-base-300 px-2 text-start text-sm font-bold',
+                  ? 'flex min-h-11 w-fit max-w-full cursor-pointer items-center gap-1 rounded-xl text-start text-sm font-semibold text-primary hover:underline sm:gap-2 sm:text-base'
+                  : 'flex min-h-13 w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-3 text-start text-sm font-semibold text-base-content/80 hover:bg-primary/5',
               ),
             )
             .children(
@@ -246,7 +246,15 @@ const disclosure = (
                   : 'size-4 shrink-0',
               ),
             ),
-          parts.panel(h.div.class('grid min-w-0 gap-1'))?.children(content()),
+          parts
+            .panel(
+              h.div.class(
+                group === 'dates'
+                  ? 'panel relative mt-5 grid min-w-0 gap-1 p-2'
+                  : 'grid min-w-0 gap-1',
+              ),
+            )
+            ?.children(content()),
         ),
   })
 
@@ -261,27 +269,31 @@ const week = (h: H, { preferences, day, today }: Board) => {
         .class('grid grid-cols-7 gap-1 @max-[17rem]/agenda:grid-cols-4')
         .children(
           cells.map(cell =>
-            h.button
+            h.div
               .key(cell.key)
-              .attr('type', 'button')
-              .attr(
-                'aria-label',
-                cell.label + ' — ' + cell.shortWeekday + cell.day,
-              )
-              .attr('aria-pressed', cell.key === day ? 'true' : 'false')
-              .attr('aria-current', cell.key === today ? 'date' : undefined)
-              .class(
-                'grid min-h-12 min-w-0 cursor-pointer place-items-center rounded-xl text-sm hover:bg-base-200 aria-pressed:bg-primary aria-pressed:text-primary-content',
-              )
-              .on(
-                'click',
-                TodayMessage.SelectedDay({
-                  date: cell.key === today ? null : cell.key,
-                }),
-              )
+              .class('relative min-w-0')
               .children(
-                h.span.children(cell.shortWeekday),
-                h.strong.children(cell.day),
+                h.button
+                  .attr('type', 'button')
+                  .attr('aria-label', cell.label)
+                  .attr('aria-pressed', cell.key === day ? 'true' : 'false')
+                  .attr('aria-current', cell.key === today ? 'date' : undefined)
+                  .class(
+                    'peer grid min-h-14 w-full cursor-pointer place-items-center rounded-xl pt-7 pb-1.5 text-base font-bold tabular-nums aria-[current=date]:ring-1 aria-[current=date]:ring-primary aria-pressed:bg-primary aria-pressed:text-primary-content hover:aria-[pressed=false]:bg-primary/10',
+                  )
+                  .on(
+                    'click',
+                    TodayMessage.SelectedDay({
+                      date: cell.key === today ? null : cell.key,
+                    }),
+                  )
+                  .children(cell.day),
+                h.span
+                  .attr('aria-hidden', 'true')
+                  .class(
+                    'pointer-events-none absolute inset-x-0 top-1.5 text-center text-xs text-base-content/75 peer-aria-pressed:text-primary-content',
+                  )
+                  .children(cell.shortWeekday),
               ),
           ),
         ),
@@ -401,9 +413,9 @@ const taskRow = (h: H, board: Board, task: TaskRow, late = false) => {
   return h.div
     .key(id)
     .attr('data-task-id', id)
-    .class('min-w-0 border-t border-base-content/10 first:border-0')
+    .class('min-w-0 border-t border-base-300/70 first:border-0')
     .children(
-      h.div.class('flex min-h-12 items-center').children(
+      h.div.class('flex min-h-14 items-center gap-1 sm:gap-2').children(
         actionButton(h, {
           square: true,
           variant: 'ghost',
@@ -414,7 +426,7 @@ const taskRow = (h: H, board: Board, task: TaskRow, late = false) => {
         }).children(
           h.span
             .class(
-              'grid size-5 place-items-center rounded-md border-[1.5px] border-base-content/50 text-transparent group-hover:border-primary group-hover:text-primary group-focus-visible:text-primary',
+              'grid size-[21px] place-items-center rounded-full border-[1.5px] border-base-content/50 text-transparent group-hover:border-primary group-hover:text-primary group-focus-visible:text-primary',
             )
             .children(checkIcon(h, 'size-4')),
         ),
@@ -451,7 +463,9 @@ const taskRow = (h: H, board: Board, task: TaskRow, late = false) => {
               ),
             chevronDownIcon(
               h,
-              'size-4 shrink-0 text-base-content/60 @max-[14rem]/agenda:hidden',
+              model.editor === id
+                ? 'size-4 shrink-0 rotate-180 text-primary'
+                : 'size-4 shrink-0 text-base-content/60 @max-[14rem]/agenda:hidden',
             ),
           ),
       ),
@@ -626,13 +640,27 @@ const agendaView = (h: H, board: Board, agenda: DayAgenda) => {
       occasions.length
     )
   )
-    return h.p
-      .class('my-5 text-center text-sm text-base-content/75')
-      .children('برای این روز برنامه‌ای ثبت نشده است.')
+    return h.section
+      .class('grid justify-items-center gap-2 py-7 text-center sm:py-12')
+      .children(
+        calendarIcon(h, 'mb-2 size-8 text-primary'),
+        h.h2
+          .class('m-0 text-lg font-bold')
+          .children('برای این روز برنامه‌ای ثبت نشده است.'),
+        h.a
+          .attr(
+            'href',
+            AppRoute.Calendar.href() + '?date=' + encodeURIComponent(board.day),
+          )
+          .class(
+            'inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-primary hover:underline',
+          )
+          .children('برنامه‌ریزی در تقویم', chevronLeftIcon(h, 'size-4')),
+      )
 
   return h.section
     .attr('aria-label', 'برنامهٔ روز')
-    .class('panel grid min-w-0 gap-1 p-2 sm:p-3')
+    .class('agenda grid min-w-0 grid-cols-1 gap-2')
     .children(
       timed.map(group => {
         const promoted = group === next
@@ -647,31 +675,42 @@ const agendaView = (h: H, board: Board, agenda: DayAgenda) => {
           .key(String(group.start))
           .class(
             promoted
-              ? 'min-w-0 rounded-xl border-s-4 border-primary bg-primary/10 py-1'
-              : 'min-w-0 border-t border-base-content/10 py-1 first:border-0',
+              ? 'panel grid min-w-0 items-start border-s-4 border-s-primary bg-primary/5 p-2 sm:grid-cols-[8rem_minmax(0,1fr)] sm:p-3'
+              : 'panel grid min-w-0 items-start p-2 sm:grid-cols-[8rem_minmax(0,1fr)] sm:p-3',
           )
           .children(
             h.h2
               .class(
-                'm-0 px-3 pt-1 text-sm font-bold text-primary tabular-nums',
+                'm-0 grid min-h-11 items-center gap-1 px-3 text-sm font-bold text-primary tabular-nums sm:min-h-14',
               )
               .children(
                 promoted
-                  ? group.start <= board.model.now
-                    ? 'در جریان · '
-                    : 'برنامهٔ بعدی · '
-                  : '',
-                time,
+                  ? h.span
+                      .class('text-xs font-medium')
+                      .children(
+                        group.start <= board.model.now
+                          ? 'در جریان'
+                          : 'برنامهٔ بعدی',
+                      )
+                  : undefined,
+                h.span
+                  .attr('dir', 'ltr')
+                  .class('w-fit text-base')
+                  .children(time),
               ),
-            group.items.map(item =>
-              'task' in item
-                ? taskRow(h, board, item.task)
-                : eventRow(h, board, item.event),
-            ),
+            h.div
+              .class('min-w-0')
+              .children(
+                group.items.map(item =>
+                  'task' in item
+                    ? taskRow(h, board, item.task)
+                    : eventRow(h, board, item.event),
+                ),
+              ),
           )
       }),
       allDay.length || occasions.length
-        ? h.div.class('min-w-0').children(
+        ? h.div.class('panel min-w-0 p-2 sm:p-3').children(
             h.h2
               .class('m-0 px-2 py-1 text-sm font-bold text-base-content/75')
               .children('تمام روز'),
@@ -708,12 +747,23 @@ const agendaView = (h: H, board: Board, agenda: DayAgenda) => {
             )
             .class('min-w-0')
             .children(
-              h.h2
-                .class('m-0 px-2 py-1 text-base font-bold')
+              h.div
+                .class('mb-3 flex items-center gap-2 px-1')
                 .children(
-                  board.day === board.today ? 'کارهای امروز' : 'کارهای روز',
+                  h.h2
+                    .class('m-0 text-lg font-bold sm:text-xl')
+                    .children(
+                      board.day === board.today ? 'کارهای امروز' : 'کارهای روز',
+                    ),
+                  h.span
+                    .class(
+                      'rounded-lg bg-primary/10 px-2 text-sm font-bold text-primary tabular-nums',
+                    )
+                    .children(count(untimed.length)),
                 ),
-              untimed.map(task => taskRow(h, board, task)),
+              h.div
+                .class('panel px-1.5 py-1 sm:px-4')
+                .children(untimed.map(task => taskRow(h, board, task))),
             )
         : undefined,
       habits.length
@@ -940,10 +990,13 @@ export const TodayPageNoDeps = Html.component({
   view: (h, model) => {
     const { preferences, householdId } = h.props
     const snapshot = h.queries.mirror
-    const heading = h.h1.class('m-0 text-2xl font-bold').children('امروز')
+
+    const heading = h.h1
+      .class('m-0 text-[1.85rem] leading-tight font-black sm:text-[2.4rem]')
+      .children('امروز')
 
     const wrap =
-      'page-wrap @container/agenda grid min-w-0 grid-cols-1 max-w-3xl content-start gap-3 wrap-anywhere'
+      'page-wrap today-page @container/agenda grid min-w-0 grid-cols-1 max-w-[57rem] content-start gap-6 wrap-anywhere'
 
     if (
       !AsyncResult.isSuccess(snapshot) ||
@@ -972,18 +1025,16 @@ export const TodayPageNoDeps = Html.component({
     const agenda = agendaForDay(mirror, day, timeZone, model.now)
 
     return h.div.class(wrap).children(
-      h.div
-        .class(
-          'grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-2 @max-[14rem]/agenda:grid-cols-1',
-        )
-        .children(
-          day === today
-            ? heading
-            : h.h1.class('m-0 text-xl font-bold').children('برنامهٔ روز'),
-          disclosure(h, board, 'dates', formatTodayHeading(day, digits), () =>
-            week(h, board),
-          ),
+      h.div.class('day-heading min-w-0 grid-cols-1').children(
+        day === today
+          ? heading
+          : h.h1
+              .class('m-0 text-2xl font-extrabold sm:text-3xl')
+              .children('برنامهٔ روز'),
+        disclosure(h, board, 'dates', formatTodayHeading(day, digits), () =>
+          week(h, board),
         ),
+      ),
       QuickCapture(h, {
         props: householdId
           ? { preferences, today, selectedDay: day, householdId }

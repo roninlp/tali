@@ -1,0 +1,454 @@
+/* A notebook has one writing surface. The index scrolls independently on
+   desktop, and becomes the entire page on small screens. */
+.page-wrap.notebook {
+  --note-tint: color-mix(
+    in srgb,
+    var(--color-secondary) 9%,
+    var(--color-base-100)
+  );
+  --note-muted: color-mix(
+    in srgb,
+    var(--color-base-content) 75%,
+    var(--color-base-100)
+  );
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  max-inline-size: 51rem;
+  padding-block-start: 1rem;
+}
+
+.note-library,
+.note-collection,
+.note-rows,
+.note-document,
+.note-sheet,
+.note-write,
+.note-prose,
+.note-bin {
+  min-inline-size: 0;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.note-library,
+.note-document {
+  gap: 1rem;
+}
+
+.note-library-head,
+.note-bar,
+.note-meta,
+.note-byline,
+.note-wait,
+.note-bin-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  min-inline-size: 0;
+}
+
+.note-collection,
+.note-rows,
+.note-document,
+.note-write,
+.note-prose,
+.note-results,
+.note-bin {
+  display: grid;
+}
+
+.note-collection,
+.note-rows {
+  gap: 0.75rem;
+}
+
+.note-search {
+  position: relative;
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.note-search > svg {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 0.875rem;
+  transform: translateY(-50%);
+  color: var(--note-muted);
+  pointer-events: none;
+}
+
+.note-search .field-input {
+  padding-inline-start: 2.4rem;
+  font-size: 1rem;
+}
+
+.note-search .field-input:dir(ltr) {
+  padding-inline: 0.75rem 2.4rem;
+}
+
+.note-group-title {
+  color: var(--note-muted);
+  padding: 0.5rem 0.75rem 0.25rem;
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+.note-results {
+  list-style: none;
+  gap: 0.25rem;
+}
+
+.note-result {
+  display: flex;
+  min-inline-size: 0;
+  align-items: start;
+  border-radius: var(--radius-box);
+  transition: background-color 140ms;
+}
+
+.note-result + .note-result:not(.note-selected) {
+  border-block-start: 1px solid var(--color-base-300);
+  border-start-end-radius: 0;
+  border-start-start-radius: 0;
+}
+
+.note-result:hover,
+.note-result:focus-within {
+  background: var(--color-base-100);
+}
+
+.note-result.note-selected {
+  background: var(--note-tint);
+  border-inline-start: 3px solid var(--color-secondary);
+}
+
+.note-preview {
+  min-inline-size: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
+  gap: 0.25rem;
+  padding-block: 0.875rem;
+  padding-inline-start: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.note-row-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-block-start: 0.375rem;
+}
+
+.note-byline {
+  color: var(--note-muted);
+  gap: 0.25rem 0.65rem;
+  line-height: 1.8;
+  font-size: 0.78rem;
+}
+
+.note-byline > time {
+  font-variant-numeric: tabular-nums;
+}
+
+.note-no-results,
+.note-wait {
+  padding: 1.5rem 1rem;
+  font-size: 0.9375rem;
+  color: var(--note-muted);
+  line-height: 2;
+}
+
+.note-no-results {
+  border-radius: var(--radius-box);
+  background: var(--color-base-100);
+}
+
+.note-landing,
+.note-document {
+  border: 1px solid var(--color-base-300);
+  border-radius: 1.4rem;
+  background: var(--color-base-100);
+  box-shadow: var(--shadow-panel);
+  padding: clamp(0.75rem, 3vw, 2rem);
+}
+
+.note-landing {
+  min-block-size: min(45rem, calc(100dvh - 5rem));
+  place-content: center;
+  justify-items: center;
+  gap: 0.625rem;
+  text-align: center;
+  line-height: 2;
+}
+
+.note-stationery {
+  display: grid;
+  place-content: center;
+  margin-block-end: 1.5rem;
+  inline-size: 6rem;
+  aspect-ratio: 4 / 5;
+  border-radius: 0.25rem 0.75rem 0.75rem 0.25rem;
+  border-inline-end: 0.45rem solid var(--color-secondary);
+  background: var(--note-tint);
+  box-shadow:
+    -2px 3px var(--color-base-100),
+    -3px 5px var(--color-secondary),
+    var(--shadow-lift);
+  transform: rotate(-8deg);
+}
+
+.note-stationery > .brand-mark {
+  inline-size: 2.75rem;
+  block-size: 2.75rem;
+}
+
+.note-document {
+  container: document / inline-size;
+  min-block-size: calc(100dvh - 11.5rem - env(safe-area-inset-bottom));
+}
+
+.note-bar {
+  gap: 0.25rem;
+  padding-block-end: 0.875rem;
+  border-block-end: 1px solid var(--color-base-300);
+}
+
+.note-meta {
+  inline-size: 100%;
+  color: var(--note-muted);
+  font-size: 0.8125rem;
+  gap: 0.25rem 0.875rem;
+  padding-block-start: 0.25rem;
+}
+
+.note-privacy {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-weight: 650;
+  color: var(--color-secondary);
+}
+
+.note-sheet {
+  inline-size: min(100%, 41rem);
+  margin-inline: auto;
+  padding-block: 0.5rem 1.5rem;
+  container: sheet / inline-size;
+}
+
+.note-prose {
+  gap: 0.25rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.note-prose li::marker {
+  color: var(--color-secondary);
+  font-weight: 600;
+}
+
+.note-prose .note-check {
+  display: grid;
+  place-items: center;
+  inline-size: 1.375rem;
+  block-size: 1.375rem;
+  border-radius: 0.44rem;
+  border: 1.5px solid var(--note-muted);
+}
+
+.note-check[data-checked] {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-primary-content);
+}
+
+.note-write {
+  gap: 0.875rem;
+}
+
+.note-write .field-input {
+  min-inline-size: 0;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  padding: 0;
+  box-shadow: none;
+}
+
+.note-write .field-input:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 0.3rem;
+}
+
+.note-title,
+.note-write input.field-input {
+  font-size: clamp(1.5rem, 5cqi, 2rem);
+  font-weight: 790;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.note-prose,
+.note-write .note-text {
+  font-size: clamp(1.0625rem, 3cqi, 1.15rem);
+  line-height: 2;
+}
+
+/* Follow the direction of the document. Per-line direction treats the x in
+   Markdown's checked items as English and flips only those rows. */
+.note-write .note-text {
+  field-sizing: content;
+  min-block-size: 40dvh;
+  unicode-bidi: isolate;
+  resize: vertical;
+}
+
+.note-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.125rem;
+  border-radius: var(--radius-field);
+  background: var(--color-base-200);
+  padding: 0.125rem;
+}
+
+.note-tools .btn {
+  flex: 1 1 1.75rem;
+  min-inline-size: 1.75rem;
+  max-inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+  padding: 0;
+  color: var(--color-base-content);
+}
+
+.note-tools .note-convert {
+  margin-inline-start: auto;
+  color: var(--color-secondary);
+}
+
+@container sheet (width < 30rem) {
+  .note-convert > span {
+    display: none;
+  }
+}
+
+@container sheet (width >= 30rem) {
+  .note-tools .note-convert {
+    flex: none;
+    padding-inline: 0.5rem;
+    max-inline-size: none;
+  }
+}
+
+@container document (width < 19rem) {
+  .note-bar > h2 {
+    flex-basis: 100%;
+  }
+  .note-bar > .btn {
+    padding-inline: 0.45rem;
+  }
+}
+
+.note-bin {
+  list-style: none;
+  padding: 0.25rem 1.25rem;
+}
+
+.note-bin-item {
+  padding-block: 1rem;
+  gap: 1rem;
+}
+
+.note-bin-item + .note-bin-item {
+  border-block-start: 1px solid var(--color-base-300);
+}
+
+.note-bin-item > div:first-child {
+  flex: 1 1 17rem;
+}
+
+@media (width >= 64rem) {
+  .page-wrap.notebook {
+    max-inline-size: 85rem;
+    grid-template-columns: clamp(19.5rem, 26vw, 23rem) minmax(0, 1fr);
+    gap: clamp(1rem, 2vw, 2rem);
+    padding: 2rem clamp(1rem, 2.5vw, 3rem);
+  }
+
+  .note-no-results > .note-stationery {
+    display: none;
+  }
+
+  .note-library {
+    display: flex;
+    flex-direction: column;
+    position: sticky;
+    inset-block-start: 2rem;
+    max-block-size: calc(100dvh - 4rem);
+  }
+
+  .note-collection {
+    display: flex;
+    flex-direction: column;
+    min-block-size: 0;
+  }
+
+  .note-rows {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0.25rem;
+  }
+
+  .note-document {
+    min-block-size: calc(100dvh - 4rem);
+    padding: 1.25rem clamp(1.25rem, 2.3vw, 2.5rem);
+  }
+}
+
+@media (width < 64rem) {
+  .note-no-results:has(.note-stationery) {
+    display: grid;
+    justify-items: center;
+    text-align: center;
+    padding-block: 3rem;
+  }
+}
+
+/* Keep long-form writing controls reachable as the text grows. */
+@media (height >= 35rem) {
+  form.note-document > .note-bar,
+  section.note-document .note-tools {
+    position: sticky;
+    inset-block-start: 4.25rem;
+    z-index: 3;
+    box-shadow: 0 0 0 0.7rem var(--color-base-100);
+  }
+  form.note-document > .note-bar {
+    background: var(--color-base-100);
+  }
+  @media (width >= 64rem) {
+    form.note-document > .note-bar,
+    section.note-document .note-tools {
+      inset-block-start: 0.75rem;
+    }
+  }
+}
+
+@media (width < 40rem) {
+  .page-wrap.notebook:has(.note-document) {
+    padding-inline: 0;
+    padding-block-start: 0;
+  }
+
+  .note-document {
+    border: 0;
+    border-radius: 0;
+    min-block-size: calc(100dvh - 7.5rem - env(safe-area-inset-bottom));
+    padding-inline: clamp(1rem, 5vw, 1.5rem);
+    box-shadow: none;
+  }
+}

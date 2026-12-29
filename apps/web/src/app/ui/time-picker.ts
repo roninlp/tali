@@ -1,172 +1,213 @@
-import { Option, Schema } from 'effect'
-import type { Html } from 'effect/ui/html'
-import { Field, TimeField, TimeOfDay, timeOfDayParts } from 'effect/ui/kit'
+import { Schema } from 'effect'
+import { Command } from 'effect/ui'
+import { Html, HtmlCommand } from 'effect/ui/html'
+import { Field, Fieldset, Input, TimeOfDay } from 'effect/ui/kit'
 
-import { localizeDigits } from '@tali/domain'
+import { localizeDigits, toLatinDigits } from '@tali/domain'
 
 import { actionButton } from './button'
+import { classNames } from './class-names'
 
-/**
- * The shared time control on `effect/ui/kit`'s `TimeField`.
- *
- * The owner holds the value as the app's `HH:mm` wire format and maps the
- * emitted `HH:mm` back into its Model; the field keeps its own draft while the
- * user types and commits on blur or Enter. The two steppers walk the same
- * pipeline in five-minute steps and wrap around midnight, so `00:00` minus
- * five is `23:55` and `23:55` plus five is `00:00`.
- *
- * `fa-IR` both formats and reads the Persian digits: the kit normalizes typed
- * text to ASCII digits before parsing, and its formatter is pinned to UTC, so
- * the wall clock the app holds is what the input shows.
- */
+export const TimePart = Schema.Literals(['hour', 'minute'])
 
-const LOCALE = 'fa-IR'
-const STEP_MINUTES = 5
-const MINUTES_PER_DAY = 24 * 60
+type TimePart = typeof TimePart.Type
 
-const PREVIEW_CLASS =
-  'rounded-lg bg-primary/10 px-2.5 py-1 text-[1.05rem] font-bold tabular-nums text-primary'
+const Segment = Html.ref('TimePickerSegment', 'input')
 
-const INPUT_CLASS =
-  'field-input min-h-10 w-24 text-center text-[0.95rem] font-medium tabular-nums tracking-[0.06em]'
+export const focusTimePart = (part: TimePart) =>
+  HtmlCommand.Focus.make({ ref: Segment.at(part) }).pipe(Command.asNoop)
 
-const STEPPER_CLASS = 'min-h-10'
+export const selectTimePart = (part: TimePart) =>
+  HtmlCommand.Select.make({ ref: Segment.at(part) }).pipe(Command.asNoop)
 
-const HINT = 'ساعت را ۲۴ ساعتی وارد کنید یا با دکمه‌ها پنج دقیقه جابه‌جا شوید.'
+const pad = (value: string | number) => String(value).padStart(2, '0')
+const limit = (part: TimePart) => (part === 'hour' ? 24 : 60)
 
-const pad2 = (value: number): string => String(value).padStart(2, '0')
+const valid = (part: TimePart, value: string) =>
+  /^\d{1,2}$/.test(value) && Number(value) < limit(part)
 
-/** Wraps minutes into one day, so stepping past midnight lands in the day. */
-const wrapMinutes = (minutes: number): number =>
-  ((minutes % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY
+/** Keep missing or out-of-range segments in the draft, never in the wire value. */
+export const clockValue = (draft: string): string | undefined => {
+  const match = /^(\d{1,2}):(\d{1,2})$/.exec(draft)
 
-const clockOfMinutes = (minutes: number): string => {
-  const wrapped = wrapMinutes(minutes)
+  if (!match) return undefined
 
-  return `${pad2(Math.floor(wrapped / 60))}:${pad2(wrapped % 60)}`
+  const time = `${pad(match[1] ?? '')}:${pad(match[2] ?? '')}`
+
+  return Schema.is(TimeOfDay)(time) ? time : undefined
 }
 
-const minutesOfClock = (time: TimeOfDay): number => {
-  const { hour, minute } = timeOfDayParts(time)
+const stepClock = (clock: string, delta: number) => {
+  const minutes = Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3))
+  const next = (minutes + delta + 1440) % 1440
 
-  return hour * 60 + minute
+  return `${pad(Math.floor(next / 60))}:${pad(next % 60)}`
 }
 
-const decodeClock = (value: string): TimeOfDay | undefined =>
-  Option.getOrUndefined(Schema.decodeOption(TimeOfDay)(value))
-
-export type TimePickerConfig<Message> = Readonly<{
-  /** Names the field among its siblings; a stable name, never a list index. */
-  key: string
-  /** The current wall clock as `HH:mm`, the picker's wire format. */
+type Config<Message> = {
   value: string
-  /** The visible label tied to the input. Defaults to «ساعت». */
-  label?: string
-  /** The new `HH:mm` from a commit or a stepper press. */
-  onUpdate: (value: string) => Message
-}>
+  autoFocus: boolean
+  onUpdate: (value: string, advance?: boolean) => Message
+  onFocus: (part: TimePart) => Message
+  onSelect: (part: TimePart) => Message
+  onConfirm: Message
+}
 
-/**
- * A labelled, 24-hour time field with five-minute steppers.
- *
- * ```ts
- * TimePicker(h, {
- *   key: 'reminder-time',
- *   value: model.time,
- *   onUpdate: value => Message.UpdatedTime({ value }),
- * })
- * ```
+/** Two labelled, numeric fields in clock order, even inside an RTL dialog.
+ * The dialog owns the entire draft, so Confirm never depends on a blur event.
  */
 export const TimePicker = <Message>(
   h: Html.H<Message>,
-  config: TimePickerConfig<Message>,
+  config: Config<Message>,
 ) => {
-  const time = decodeClock(config.value)
+  const [hour = '', minute = ''] = config.value.split(':')
+  const clock = clockValue(config.value)
 
-  const earlier =
-    time === undefined
-      ? undefined
-      : clockOfMinutes(minutesOfClock(time) - STEP_MINUTES)
+  const segment = (part: TimePart) => {
+    const isHour = part === 'hour'
+    const value = isHour ? hour : minute
+    const invalid = !valid(part, value)
 
-  const later =
-    time === undefined
-      ? undefined
-      : clockOfMinutes(minutesOfClock(time) + STEP_MINUTES)
+    const replace = (next: string) =>
+      isHour ? `${next}:${minute}` : `${hour}:${next}`
 
-  const preview =
-    time === undefined
-      ? '—'
-      : localizeDigits(clockOfMinutes(minutesOfClock(time)))
+    const edit = ({ value: raw, inputType, composing }: Html.InputPayload) => {
+      const next = toLatinDigits(raw)
 
-  const press = (target: string | undefined): Readonly<{ onClick?: Message }> =>
-    target === undefined ? {} : { onClick: config.onUpdate(target) }
+      if (!/^\d{0,2}$/.test(next)) return config.onUpdate(config.value)
 
-  return Field(h, {
-    key: config.key,
-    props: { filled: time !== undefined, described: true },
-    view: field =>
-      field.root(h.div.class('grid gap-2')).children(
-        h.div
-          .class('flex items-center justify-between gap-2')
-          .children(
-            field
-              .label(
-                h.label.class(
-                  'text-[0.72rem] font-medium text-base-content/70',
-                ),
-              )
-              .children(config.label ?? 'ساعت'),
-            h.span
-              .attr('aria-live', 'polite')
-              .class(PREVIEW_CLASS)
-              .children(preview),
-          ),
-        h.div.class('flex items-center justify-center gap-2').children(
-          actionButton(h, {
-            variant: 'ghost',
-            size: 'sm',
-            square: true,
-            class: STEPPER_CLASS,
-            ariaLabel: '۵ دقیقه قبل',
-            disabled: earlier === undefined,
-            ...press(earlier),
-          }).children('−'),
-          TimeField(h, {
-            key: config.key,
-            props: {
-              value: time === undefined ? null : time,
-              locale: LOCALE,
-              hourCycle: 'h23',
-            },
-            onEmit: {
-              Committed: ({ time: committed }) =>
-                committed === null
-                  ? undefined
-                  : config.onUpdate(clockOfMinutes(minutesOfClock(committed))),
-            },
-            view: timeField =>
-              timeField
-                .input(field.control(h.input.class(INPUT_CLASS)))
-                .attr('dir', 'ltr')
-                .attr('inputmode', 'numeric'),
-          }),
-          actionButton(h, {
-            variant: 'ghost',
-            size: 'sm',
-            square: true,
-            class: STEPPER_CLASS,
-            ariaLabel: '۵ دقیقه بعد',
-            disabled: later === undefined,
-            ...press(later),
-          }).children('+'),
-        ),
-        field
-          .description(
-            h.p.class(
-              'm-0 text-center text-[0.66rem] leading-5 text-base-content/70',
+      const advance =
+        isHour &&
+        !composing &&
+        !inputType.startsWith('delete') &&
+        valid(part, next) &&
+        (next.length === 2 || Number(next) > 2)
+
+      return config.onUpdate(replace(next), advance)
+    }
+
+    const keydown = (key: Html.KeyPayload) => {
+      if (key.composing || key.ctrl || key.meta || key.alt) return undefined
+
+      if (key.key === 'Enter')
+        return isHour ? config.onFocus('minute') : config.onConfirm
+
+      if (key.key === ':') return config.onFocus('minute')
+
+      if (key.shift) return undefined
+
+      if (key.key === 'Backspace' && !isHour && value === '')
+        return config.onFocus('hour')
+
+      if (key.key !== 'ArrowUp' && key.key !== 'ArrowDown') return undefined
+
+      const step = key.key === 'ArrowUp' ? 1 : -1
+      const range = limit(part)
+      const next = invalid ? 0 : (Number(value) + step + range) % range
+
+      return config.onUpdate(replace(pad(next)))
+    }
+
+    return Field(h, {
+      key: part,
+      props: { invalid, filled: value !== '' },
+      view: field =>
+        field.root(h.div.class('grid min-w-0 gap-1 text-center')).children(
+          field
+            .label(h.label.class('text-xs font-medium text-base-content/75'))
+            .children(isHour ? 'ساعت' : 'دقیقه'),
+          Input(h, {
+            element: field.control(h.input),
+            props: { value: localizeDigits(value) },
+          })
+            .ref(Segment.at(part))
+            .attr('type', 'text')
+            .attr('dir', 'ltr')
+            .attr('inputmode', 'numeric')
+            .attr('autocomplete', 'off')
+            .attr('autofocus', config.autoFocus && isHour ? '' : undefined)
+            .attr('enterkeyhint', isHour ? 'next' : 'done')
+            .attr('placeholder', '––')
+            .class(
+              'field-input min-h-14 px-1 text-center text-2xl font-bold tabular-nums',
+            )
+            .on('input', edit)
+            .on('focus', config.onSelect(part))
+            .on('mousedown', config.onFocus(part), { preventDefault: true })
+            .on('click', config.onSelect(part))
+            .on('blur', () =>
+              !invalid && value.length === 1
+                ? config.onUpdate(replace(pad(value)))
+                : undefined,
+            )
+            .on('keydown', keydown, { preventDefault: true })
+            .on(
+              'paste',
+              ({ text }) => {
+                const digits = toLatinDigits(text.trim())
+                const full = /^(\d{1,2}):?(\d{2})$/.exec(digits)
+
+                if (full)
+                  return config.onUpdate(`${pad(full[1] ?? '')}:${full[2]}`)
+
+                return /^\d{1,2}$/.test(digits)
+                  ? config.onUpdate(replace(digits))
+                  : config.onUpdate(config.value)
+              },
+              { preventDefault: true },
             ),
-          )
-          .children(HINT),
+          field
+            .error(
+              h.span.attr('dir', 'rtl').class('text-xs font-medium text-error'),
+            )
+            ?.children(isHour ? '۰ تا ۲۳' : '۰ تا ۵۹'),
+        ),
+    })
+  }
+
+  const step = (delta: number) => {
+    const press: { onClick?: Message } =
+      clock === undefined
+        ? {}
+        : { onClick: config.onUpdate(stepClock(clock, delta)) }
+
+    return actionButton(h, {
+      variant: 'soft',
+      ariaLabel: delta < 0 ? '۵ دقیقه قبل' : '۵ دقیقه بعد',
+      disabled: clock === undefined,
+      ...press,
+      class: classNames(
+        'mt-6 min-h-11 min-w-11 whitespace-nowrap px-2 text-base tabular-nums @max-[16rem]/time:row-start-2 @max-[16rem]/time:mt-0',
+        delta < 0
+          ? '@max-[16rem]/time:col-start-1'
+          : '@max-[16rem]/time:col-start-3',
       ),
+    }).children(delta < 0 ? '−۵' : '+۵')
+  }
+
+  return Fieldset(h, {
+    view: group =>
+      group
+        .root(h.fieldset.class('@container/time min-w-0'))
+        .children(
+          group.legend(h.div.class('sr-only')).children('زمان ۲۴ ساعته'),
+          h.div
+            .attr('dir', 'ltr')
+            .class(
+              'grid grid-cols-[auto_minmax(0,5rem)_auto_minmax(0,5rem)_auto] items-start justify-center gap-2 @max-[16rem]/time:grid-cols-[minmax(0,5rem)_auto_minmax(0,5rem)]',
+            )
+            .children(
+              step(-5),
+              segment('hour'),
+              h.span
+                .attr('aria-hidden', 'true')
+                .class(
+                  'mt-5 grid h-14 place-items-center text-2xl font-semibold text-base-content/65',
+                )
+                .children(':'),
+              segment('minute'),
+              step(5),
+            ),
+        ),
   })
 }

@@ -65,7 +65,7 @@ const describe = (snapshot: SyncSnapshot): SyncDescription => {
 }
 
 const PILL_CLASS =
-  'inline-flex min-h-7 min-w-0 items-center gap-1 rounded-full bg-base-100 px-1 text-[0.72rem] leading-tight wrap-anywhere text-base-content/70 sm:px-2.5'
+  'inline-flex min-h-8 min-w-0 items-center gap-1.5 rounded-xl px-1.5 py-1 text-xs font-medium leading-relaxed wrap-anywhere text-base-content/75 data-[sync-tone=warning]:bg-warning/10 data-[sync-tone=warning]:text-warning data-[sync-tone=error]:bg-error/10 data-[sync-tone=error]:text-error'
 
 export const SyncPill = Html.component({
   name: 'SyncPill',

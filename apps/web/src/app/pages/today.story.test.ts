@@ -1,5 +1,6 @@
 import { Effect, Option } from 'effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Collapsible, CollapsibleEvents } from 'effect/ui/kit'
 import { Story } from 'effect/ui/testing'
 
 import { assert, it } from '@effect/vitest'
@@ -10,6 +11,7 @@ import {
   mirrorHabit,
   mirrorNote,
 } from '../../mirror-fixtures'
+import { weekDaysFor } from '../../page/today-model'
 import { defaultPreferences } from '../../preferences-model'
 import { USER_ID } from '../../test-fixtures'
 import { initialSnapshot, type SyncSnapshot } from '../data/sync'
@@ -62,6 +64,27 @@ it.effect(
       story.send(TodayMessage.SelectedDay({ date: null }))
       assert.isNull(story.model.selected)
     }),
+)
+
+it.effect('names each day in the open week with its full Persian date', () =>
+  Effect.gen(function* () {
+    const scene = yield* HtmlScene.make(TodayPageNoDeps, props)
+    scene
+      .loaded('mirror', snapshot)
+      .subscription('todayClock', TodayMessage.TickedClock({ now }))
+    const { weekStart, digits } = props.preferences
+    const days = weekDaysFor('2026-10-30', weekStart, digits)
+
+    scene.childEmit(
+      Collapsible,
+      'dates',
+      CollapsibleEvents.Toggled({ open: true, reason: 'trigger-press' }),
+    )
+
+    for (const day of days) {
+      scene.expect(HtmlLocator.role('button', { name: day.label })).toExist()
+    }
+  }),
 )
 
 it.effect('renders the local task with no pins or permanent setup', () =>

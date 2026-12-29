@@ -132,20 +132,34 @@ const TodayPage = Component.lazy('TodayPage', () =>
 /** The spinner and one line shared by the splash and the lazy-page fallback. */
 const LoadingView = <M>(h: Html.H<M>, text: string) =>
   h.div
-    .class('grid gap-3 text-center')
+    .attr('role', 'status')
+    .class(
+      'grid min-h-[50dvh] content-center justify-items-center gap-3 px-4 text-center',
+    )
     .children(
-      h.span.class('mx-auto spinner spinner-lg'),
+      h.span.attr('aria-hidden', 'true').class('brand-mark size-12'),
+      h.span.class('spinner spinner-sm text-primary'),
       h.p.class('m-0 text-sm leading-7 text-base-content/70').children(text),
     )
 
 /** Shown while a route page's chunk loads, and if the load fails. */
 const pageFallback = <M>(h: Html.H<M>, result: { readonly _tag: string }) =>
-  LoadingView(
-    h,
-    Predicate.isTagged(result, 'Failure')
-      ? 'بارگذاری صفحه ناموفق بود؛ دوباره تلاش کنید.'
-      : 'در حال آماده‌سازی…',
-  )
+  Predicate.isTagged(result, 'Failure')
+    ? h.div
+        .class('page-wrap grid max-w-md gap-4 text-center')
+        .children(
+          h.p
+            .attr('role', 'alert')
+            .class('notice notice-error')
+            .children(
+              'صفحه باز نشد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.',
+            ),
+          h.a
+            .attr('href', AppRoute.Today.href())
+            .class('btn btn-outline')
+            .children('بازگشت به امروز'),
+        )
+    : LoadingView(h, 'در حال آماده‌سازی…')
 
 const AppProps = Schema.Struct({
   route: AppRoute,

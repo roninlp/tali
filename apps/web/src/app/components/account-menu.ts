@@ -65,7 +65,7 @@ export const AccountMenu = <M>(
           .children(
             h.span
               .class(
-                'grid size-8 place-items-center rounded-full bg-primary/10 text-xs font-semibold text-primary',
+                'grid size-9 place-items-center rounded-full bg-secondary/15 text-base font-bold text-secondary',
               )
               .children((options.displayName.trim().charAt(0) || '؟') ?? '؟'),
           ),

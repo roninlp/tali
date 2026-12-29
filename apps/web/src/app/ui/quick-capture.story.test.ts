@@ -1,5 +1,6 @@
 import { Effect, Option } from 'effect'
 import { HtmlCommand } from 'effect/ui/html'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 
 import { assert, it } from '@effect/vitest'
@@ -8,7 +9,7 @@ import { mirrorSnapshot, mirrorList } from '../../mirror-fixtures'
 import { defaultPreferences } from '../../preferences-model'
 import { USER_ID, HOUSEHOLD_ID } from '../../test-fixtures'
 import { initialSnapshot, type SyncSnapshot } from '../data/sync'
-import { Message, StoreCapture, listKey } from './capture-state'
+import { Message, ObserveEntry, StoreCapture, listKey } from './capture-state'
 import { QuickCaptureNoDeps } from './quick-capture'
 
 const props = {
@@ -33,6 +34,17 @@ const page = Effect.gen(function* () {
 
   return story
 })
+
+it.effect('shows all four destinations before the first keystroke', () =>
+  Effect.gen(function* () {
+    const scene = yield* HtmlScene.make(QuickCaptureNoDeps, props)
+    scene.loaded('mirror', snapshot).expectMount(ObserveEntry({}))
+
+    for (const name of ['کار', 'خرید', 'هزینه', 'یادداشت']) {
+      scene.expect(HtmlLocator.role('button', { name })).toExist()
+    }
+  }),
+)
 
 it.effect(
   'retains the active mode and its newer text through one delayed write and a double submit',

@@ -293,7 +293,7 @@ it.effect('an unanswered Needs Input blocks the commit', () =>
       .send(CaptureMessage.SubmittedCommit())
 
     assert.strictEqual(story.model.phase, 'review')
-    assert.match(Option.getOrThrow(story.model.maybeError), /Needs Input/)
+    assert.match(Option.getOrThrow(story.model.maybeError), /پرسش‌های باقی‌مانده/)
     assert.strictEqual(story.pending.length, 0)
   }),
 )
@@ -457,8 +457,8 @@ it.effect('the review card draws the kit controls for one card', () =>
     scene
       .loaded('mirror', onlineSnapshot())
       .loaded('history', [])
-      .type(HtmlLocator.label('چه چیزی در ذهن داری؟'), 'هر هفته ورزش')
-      .click(HtmlLocator.role('button', { name: 'تجزیه' }))
+      .type(HtmlLocator.label('چه چیزی در ذهن دارید؟'), 'هر هفته ورزش')
+      .click(HtmlLocator.role('button', { name: 'دریافت پیشنهادها' }))
       .resolve(
         DissectCapture,
         CaptureMessage.CompletedDissect({

@@ -109,6 +109,16 @@ it.effect('renders the month view and opens the setup category dialog', () =>
 
     scene.loaded('mirror', snapshot())
     scene.expect(HtmlLocator.role('heading', { name: 'بودجه' }))
+    scene
+      .expect(
+        HtmlLocator.role('list', {
+          name: 'نمودار میله‌ای هزینه و سهمیهٔ هفته‌های ماه',
+        }),
+      )
+      .toExist()
+    scene
+      .expect(HtmlLocator.role('region', { name: 'خلاصهٔ مالی ماه' }))
+      .toExist()
     scene.expect(HtmlLocator.role('heading', { name: 'خرج خانه' }))
     assert.isUndefined(
       scene.query(HtmlLocator.role('button', { name: 'بستن ماه' })),

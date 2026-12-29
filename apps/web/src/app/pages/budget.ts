@@ -77,7 +77,15 @@ import { classNames } from '../ui/class-names'
 import { ConfirmDialog } from '../ui/confirm'
 import { EmptyState, InlineAlert } from '../ui/feedback'
 import { textAreaField, textField } from '../ui/field'
-import { budgetIcon, checkIcon, chevronDownIcon, plusIcon } from '../ui/icons'
+import {
+  budgetIcon,
+  checkIcon,
+  chevronDownIcon,
+  chevronLeftIcon,
+  chevronRightIcon,
+  plusIcon,
+  walletIcon,
+} from '../ui/icons'
 import { PageHeader } from '../ui/page'
 import { JalaliPicker, pickerDisplayValue, pickerTrigger } from '../ui/picker'
 
@@ -1796,7 +1804,7 @@ const budgetSelect = (
             h.button
               .attr('type', 'button')
               .class(
-                'btn btn-outline min-h-10 w-full justify-between font-normal',
+                'btn btn-outline min-h-11 w-full min-w-0 justify-between px-3 font-normal',
               ),
           )
           .children(
@@ -1923,20 +1931,25 @@ const progressBar = (
         ),
   })
 
-const summaryCard = (
+const summaryMetric = (
   h: Html.H<BudgetMessage>,
   label: string,
   value: string,
   tone?: string,
 ) =>
   h.div
-    .class('panel grid min-w-0 gap-1 p-3')
+    .class('grid min-w-0 content-start gap-1')
     .children(
       h.span
-        .class('text-[0.72rem] leading-5 text-base-content/70')
+        .class('text-[0.82rem] leading-6 text-base-content/75')
         .children(label),
       h.strong
-        .class(classNames('truncate text-[0.94rem] tabular-nums', tone))
+        .class(
+          classNames(
+            'text-[0.93rem] leading-7 font-bold wrap-anywhere tabular-nums sm:text-lg',
+            tone,
+          ),
+        )
         .children(value),
     )
 
@@ -1957,16 +1970,14 @@ const categoryBreakdownView = (
 
   return h.section
     .attr('aria-label', 'هزینه به تفکیک دسته')
-    .class('panel grid gap-3 p-4 sm:p-5')
+    .class('panel grid min-w-0 content-start gap-4 p-4 sm:p-5')
     .children(
       h.header
         .class('grid gap-1')
         .children(
-          h.h2
-            .class('m-0 text-[0.95rem] font-semibold')
-            .children('هزینه به تفکیک دسته'),
+          h.h2.class('m-0 text-base font-bold').children('هزینه به تفکیک دسته'),
           h.p
-            .class('m-0 text-[0.78rem] leading-6 text-base-content/70')
+            .class('m-0 text-[0.82rem] leading-6 text-base-content/75')
             .children('دسته‌های هزینه‌ای که در این ماه خرج داشته‌اند.'),
         ),
       view.categoryBreakdown.length === 0
@@ -2051,33 +2062,32 @@ const weeklyTotalsView = (
 
   return h.section
     .attr('aria-label', 'نمودار هفتگی')
-    .class('panel grid gap-3 p-4 sm:p-5')
+    .class('panel grid min-w-0 content-start gap-4 p-4 sm:p-5')
     .children(
       h.header
         .class('grid gap-1')
         .children(
           h.h2
-            .class('m-0 text-[0.95rem] font-semibold')
+            .class('m-0 text-base font-bold')
             .children('هزینهٔ هفتگی در برابر سهمیه'),
           h.p
-            .class('m-0 text-[0.78rem] leading-6 text-base-content/70')
+            .class('m-0 text-[0.82rem] leading-6 text-base-content/75')
             .children(
               'سهمیهٔ هر هفته به نسبت روزهای همان هفته در ماه تقسیم شده است.',
             ),
         ),
       h.ul
-        .attr('role', 'img')
         .attr('aria-label', 'نمودار میله‌ای هزینه و سهمیهٔ هفته‌های ماه')
         .class('m-0 grid list-none gap-3 p-0')
         .children(
           view.weeklyTotals.map(week => {
             const spentWidth = Math.max(
-              2,
+              week.spent > 0 ? 2 : 0,
               Math.min(100, Math.round((week.spent / maxAmount) * 100)),
             )
 
             const quotaWidth = Math.max(
-              2,
+              week.quota > 0 ? 2 : 0,
               Math.min(100, Math.round((week.quota / maxAmount) * 100)),
             )
 
@@ -2114,7 +2124,9 @@ const weeklyTotalsView = (
                   )
                   .children(
                     h.div
-                      .class('absolute inset-y-0 start-0 bg-primary/25')
+                      .class(
+                        'absolute inset-y-0 start-0 rounded-full bg-secondary/25',
+                      )
                       .style({ width: `${quotaWidth}%` }),
                     h.div
                       .class(
@@ -2158,12 +2170,12 @@ const weekRowsView = (
         .children(
           group.weeks.map(week => {
             const spentWidth = Math.max(
-              2,
+              week.spent > 0 ? 2 : 0,
               Math.min(100, Math.round((week.spent / maxAmount) * 100)),
             )
 
             const quotaWidth = Math.max(
-              2,
+              week.quota > 0 ? 2 : 0,
               Math.min(100, Math.round((week.quota / maxAmount) * 100)),
             )
 
@@ -2220,7 +2232,9 @@ const weekRowsView = (
                   )
                   .children(
                     h.div
-                      .class('absolute inset-y-0 start-0 bg-primary/25')
+                      .class(
+                        'absolute inset-y-0 start-0 rounded-full bg-secondary/25',
+                      )
                       .style({ width: `${quotaWidth}%` }),
                     h.div
                       .class(
@@ -2467,94 +2481,110 @@ const monthTab = (
     })
   }
 
-  return h.div.class('grid gap-4').children(
+  return h.div.class('grid min-w-0 grid-cols-1 gap-5').children(
     h.section
       .attr('aria-label', 'بازهٔ ماه بودجه')
-      .class('panel grid gap-3 p-3 sm:p-4')
+      .class(
+        'grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-x-5',
+      )
       .children(
         h.div
-          .class('flex flex-wrap items-center justify-between gap-2')
+          .class(
+            'grid min-w-0 gap-1 justify-items-center sm:justify-items-start',
+          )
           .children(
-            actionButton(h, {
-              variant: 'outline',
-              size: 'sm',
-              square: true,
-              ariaLabel: 'ماه قبل',
-              onClick: BudgetMessage.PressedPreviousMonth(),
-            }).children('‹'),
             h.div
-              .class('flex min-w-0 flex-wrap items-center gap-2')
+              .class(
+                'flex w-full items-center justify-between gap-1 sm:w-auto sm:gap-3',
+              )
               .children(
-                h.strong
-                  .attr('aria-live', 'polite')
-                  .class('text-[1rem] font-bold')
-                  .children(budgetMonthTitle(selected, model.digits)),
-                monthStatusBadge(h, view),
+                actionButton(h, {
+                  variant: 'ghost',
+                  square: true,
+                  ariaLabel: 'ماه قبل',
+                  onClick: BudgetMessage.PressedPreviousMonth(),
+                }).children(chevronRightIcon(h, 'size-5')),
+                h.div
+                  .class(
+                    'flex min-w-0 flex-wrap items-center justify-center gap-2',
+                  )
+                  .children(
+                    h.strong
+                      .attr('aria-live', 'polite')
+                      .class('text-lg leading-7 font-bold')
+                      .children(budgetMonthTitle(selected, model.digits)),
+                    monthStatusBadge(h, view),
+                  ),
+                actionButton(h, {
+                  variant: 'ghost',
+                  square: true,
+                  ariaLabel: 'ماه بعد',
+                  disabled: isAtCurrent,
+                  onClick: BudgetMessage.PressedNextMonth(),
+                }).children(chevronLeftIcon(h, 'size-5')),
               ),
+            h.p
+              .class(
+                'm-0 text-center text-xs leading-6 text-base-content/75 sm:text-start',
+              )
+              .children(
+                `${longDate(view.range.start, model.digits)} تا ${longDate(view.range.end, model.digits)}`,
+              ),
+          ),
+        h.div
+          .class(
+            'flex flex-wrap items-center justify-center gap-2 sm:justify-end',
+          )
+          .children(
             actionButton(h, {
               variant: 'outline',
-              size: 'sm',
-              square: true,
-              ariaLabel: 'ماه بعد',
-              disabled: isAtCurrent,
-              onClick: BudgetMessage.PressedNextMonth(),
-            }).children('›'),
+              disabled: isBusy,
+              onClick: BudgetMessage.ToggledMonthReview(),
+            })
+              .attr('aria-expanded', model.isReviewingMonth ? 'true' : 'false')
+              .children(
+                model.isReviewingMonth ? 'پایان مرور' : 'مرور و تسویهٔ ماه',
+              ),
+            !model.isReviewingMonth
+              ? undefined
+              : view.status === 'open'
+                ? actionButton(h, {
+                    variant: 'neutral',
+                    size: 'sm',
+                    disabled:
+                      !snapshot.isOnline ||
+                      isBusy ||
+                      view.hasPendingLeftovers ||
+                      view.unresolvedCount > 0,
+                    onClick: BudgetMessage.RequestedMonthAction({
+                      action: 'close',
+                    }),
+                  }).children('بستن ماه')
+                : actionButton(h, {
+                    variant: 'outline',
+                    size: 'sm',
+                    disabled: !snapshot.isOnline || isBusy,
+                    onClick: BudgetMessage.RequestedMonthAction({
+                      action: 'reopen',
+                    }),
+                  }).children('بازگشایی ماه'),
+            isClosed
+              ? h.span
+                  .class('text-[0.72rem] leading-6 text-base-content/70')
+                  .children(
+                    'این ماه بسته است؛ مبالغ و تراکنش‌ها فقط‌خواندنی هستند.',
+                  )
+              : undefined,
           ),
-        h.p
-          .class('m-0 text-[0.74rem] leading-6 text-base-content/70')
-          .children(
-            `${longDate(view.range.start, model.digits)} تا ${longDate(view.range.end, model.digits)}`,
-          ),
-        h.div.class('flex flex-wrap items-center gap-2').children(
-          actionButton(h, {
-            variant: 'outline',
-            disabled: isBusy,
-            onClick: BudgetMessage.ToggledMonthReview(),
-          })
-            .attr('aria-expanded', model.isReviewingMonth ? 'true' : 'false')
-            .children(
-              model.isReviewingMonth ? 'پایان مرور' : 'مرور و تسویهٔ ماه',
-            ),
-          !model.isReviewingMonth
-            ? undefined
-            : view.status === 'open'
-              ? actionButton(h, {
-                  variant: 'neutral',
-                  size: 'sm',
-                  disabled:
-                    !snapshot.isOnline ||
-                    isBusy ||
-                    view.hasPendingLeftovers ||
-                    view.unresolvedCount > 0,
-                  onClick: BudgetMessage.RequestedMonthAction({
-                    action: 'close',
-                  }),
-                }).children('بستن ماه')
-              : actionButton(h, {
-                  variant: 'outline',
-                  size: 'sm',
-                  disabled: !snapshot.isOnline || isBusy,
-                  onClick: BudgetMessage.RequestedMonthAction({
-                    action: 'reopen',
-                  }),
-                }).children('بازگشایی ماه'),
-          isClosed
-            ? h.span
-                .class('text-[0.72rem] leading-6 text-base-content/70')
-                .children(
-                  'این ماه بسته است؛ مبالغ و تراکنش‌ها فقط‌خواندنی هستند.',
-                )
-            : undefined,
-        ),
         model.isReviewingMonth && !snapshot.isOnline
           ? h.p
-              .class('m-0 text-[0.72rem] leading-6 text-warning')
+              .class('col-span-full m-0 text-[0.72rem] leading-6 text-warning')
               .children(OFFLINE_SETTLEMENT_MESSAGE)
           : undefined,
         view.unresolvedCount > 0
-          ? h.div.class('grid gap-2 text-warning').children(
+          ? h.div.class('col-span-full grid gap-2 text-warning').children(
               h.p
-                .class('m-0 text-[0.8rem] leading-6')
+                .class('col-span-full m-0 text-[0.8rem] leading-6')
                 .children(
                   `${localizeDigits(view.unresolvedCount, model.digits)} تراکنش با دستهٔ نامشخص در جمع‌ها نیامده است. پیش از انتقال مانده یا بستن ماه، همگام‌سازی کنید یا دستهٔ آن‌ها را تغییر دهید.`,
                 ),
@@ -2570,7 +2600,9 @@ const monthTab = (
           !view.hasPendingLeftovers &&
           view.unresolvedCount === 0
           ? h.p
-              .class('m-0 text-[0.72rem] leading-6 text-base-content/70')
+              .class(
+                'col-span-full m-0 text-[0.72rem] leading-6 text-base-content/70',
+              )
               .children(
                 view.overspentGroups.length > 0
                   ? 'مانده‌ای برای انتقال نیست؛ گروه‌های بیش از بودجه مانع بستن ماه نیستند.'
@@ -2580,7 +2612,7 @@ const monthTab = (
         view.overspentGroups.length > 0
           ? h.div
               .class(
-                'rounded-xl border border-error/30 bg-error/5 px-3 py-2 text-[0.75rem] leading-6 text-error',
+                'col-span-full rounded-xl border border-error/30 bg-error/5 px-3 py-2 text-[0.75rem] leading-6 text-error',
               )
               .children(
                 `گروه‌های بیش از بودجه: ${view.overspentGroups.map(group => group.name).join('، ')}`,
@@ -2589,37 +2621,60 @@ const monthTab = (
       ),
     h.section
       .attr('aria-label', 'خلاصهٔ مالی ماه')
-      .class('grid grid-cols-2 gap-2 sm:grid-cols-5')
+      .class(
+        'panel grid min-w-0 grid-cols-1 items-stretch overflow-hidden lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]',
+      )
       .children(
-        summaryCard(
-          h,
-          'درآمد',
-          moneyLabel(view.totals.income, model.digits),
-          'text-success',
-        ),
-        summaryCard(
-          h,
-          'هزینه',
-          moneyLabel(view.totals.expense, model.digits),
-          'text-error',
-        ),
-        summaryCard(
-          h,
-          'خالص',
-          moneyLabel(view.totals.net, model.digits),
-          view.totals.net < 0 ? 'text-error' : 'text-success',
-        ),
-        summaryCard(
-          h,
-          'سهمیهٔ کل',
-          moneyLabel(view.totals.allocated, model.digits),
-        ),
-        summaryCard(
-          h,
-          'باقی‌ماندهٔ کل',
-          moneyLabel(view.totals.remaining, model.digits),
-          view.totals.remaining < 0 ? 'text-error' : undefined,
-        ),
+        h.div
+          .class(
+            'grid min-w-0 content-center justify-items-start gap-2 bg-primary/8 p-5 sm:p-6',
+          )
+          .children(
+            h.span
+              .class(
+                'flex items-center gap-2 text-sm font-semibold text-primary',
+              )
+              .children(walletIcon(h, 'size-5'), 'باقی‌ماندهٔ کل'),
+            h.strong
+              .class(
+                classNames(
+                  'text-2xl leading-10 font-extrabold wrap-anywhere tabular-nums sm:text-3xl',
+                  view.totals.remaining < 0
+                    ? 'text-error'
+                    : 'text-base-content',
+                ),
+              )
+              .children(moneyLabel(view.totals.remaining, model.digits)),
+          ),
+        h.div
+          .class(
+            'grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,max(7rem,40%)),1fr))] gap-x-3 gap-y-4 p-4 sm:grid-cols-2 sm:gap-x-6 sm:p-6',
+          )
+          .children(
+            summaryMetric(
+              h,
+              'درآمد',
+              moneyLabel(view.totals.income, model.digits),
+              'text-success',
+            ),
+            summaryMetric(
+              h,
+              'هزینه',
+              moneyLabel(view.totals.expense, model.digits),
+            ),
+            summaryMetric(
+              h,
+              'خالص',
+              moneyLabel(view.totals.net, model.digits),
+              view.totals.net < 0 ? 'text-error' : 'text-success',
+            ),
+            summaryMetric(
+              h,
+              'سهمیهٔ کل',
+              moneyLabel(view.totals.allocated, model.digits),
+              'text-secondary',
+            ),
+          ),
       ),
     model.isReviewingMonth && !isClosed && pending.length > 0
       ? h.section
@@ -2633,7 +2688,7 @@ const monthTab = (
                   .class('m-0 text-[0.92rem] font-semibold')
                   .children('مانده‌های آمادهٔ انتقال'),
                 h.p
-                  .class('m-0 text-[0.78rem] leading-6 text-base-content/70')
+                  .class('m-0 text-[0.82rem] leading-6 text-base-content/75')
                   .children(
                     'برای بستن ماه، ماندهٔ هر گروه را به یک قلک پس‌انداز منتقل کنید.',
                   ),
@@ -2641,7 +2696,7 @@ const monthTab = (
             activePots.length === 0
               ? h.div.class('grid justify-items-start gap-2').children(
                   h.p
-                    .class('m-0 text-[0.78rem] leading-6 text-base-content/70')
+                    .class('m-0 text-[0.82rem] leading-6 text-base-content/75')
                     .children(
                       'هنوز قلک فعالی ندارید؛ در تب پس‌انداز یکی بسازید.',
                     ),
@@ -2688,30 +2743,33 @@ const monthTab = (
       .attr('aria-label', 'گروه‌های بودجه')
       .class('grid gap-3')
       .children(
-        h.header
-          .class('grid gap-1')
-          .children(
-            h.h2
-              .class('m-0 text-[0.95rem] font-semibold')
-              .children('گروه‌های بودجه'),
-            h.p
-              .class('m-0 text-[0.78rem] leading-6 text-base-content/70')
-              .children(
-                'مصرف هر گروه از دسته‌های عضو آن در این ماه محاسبه می‌شود.',
-              ),
-          ),
         view.groups.length === 0
-          ? EmptyState(h, {
-              title: 'هنوز گروه بودجه‌ای ندارید',
-              description:
-                'در تب تنظیمات گروه بسازید، دسته‌های هزینه را به آن بدهید و سهمیهٔ ماهانه تعیین کنید.',
-              icon: budgetIcon(h, 'size-6'),
-              action: actionButton(h, {
-                variant: 'outline',
-                size: 'sm',
-                onClick: BudgetMessage.SelectedTab({ tab: 'setup' }),
-              }).children('رفتن به تنظیمات'),
-            })
+          ? h.div
+              .class(
+                'flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-base-content/25 p-4 sm:p-5',
+              )
+              .children(
+                h.div
+                  .class('grid min-w-0 gap-1')
+                  .children(
+                    h.h2
+                      .class('m-0 text-base font-bold')
+                      .children('هنوز گروه بودجه‌ای ندارید'),
+                    h.p
+                      .class('m-0 text-sm leading-7 text-base-content/75')
+                      .children(
+                        'دسته‌های هزینه را در یک گروه بگذارید و برایش سهمیهٔ ماهانه تعیین کنید.',
+                      ),
+                  ),
+                actionButton(h, {
+                  variant: 'soft',
+                  size: 'sm',
+                  onClick: BudgetMessage.SelectedTab({ tab: 'setup' }),
+                }).children('رفتن به تنظیمات'),
+              )
+          : h.h2.class('m-0 text-base font-bold').children('گروه‌های بودجه'),
+        view.groups.length === 0
+          ? undefined
           : h.ul
               .attr('aria-label', 'گروه‌های بودجهٔ ماه')
               .class('m-0 grid list-none gap-3 p-0')
@@ -2721,8 +2779,12 @@ const monthTab = (
                 ),
               ),
       ),
-    weeklyTotalsView(h, model, view),
-    categoryBreakdownView(h, model, view),
+    h.div
+      .class('grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-2')
+      .children(
+        weeklyTotalsView(h, model, view),
+        categoryBreakdownView(h, model, view),
+      ),
   )
 }
 
@@ -2847,7 +2909,7 @@ const TransactionsList = (
       : undefined,
     h.section
       .attr('aria-label', 'پالایش تراکنش‌ها')
-      .class('panel grid gap-3 p-3 sm:grid-cols-2 lg:grid-cols-4 sm:p-4')
+      .class('panel grid min-w-0 grid-cols-2 gap-3 p-3 sm:p-4 xl:grid-cols-4')
       .children(
         budgetSelect(h, model, {
           key: 'filter-kind',
@@ -2913,85 +2975,95 @@ const TransactionsList = (
                       'm-0 text-[0.8rem] font-semibold text-base-content/70',
                     )
                     .children(longDate(day.date, model.digits)),
-                  h.ul.class('m-0 grid list-none gap-2 p-0').children(
-                    day.rows.map(transaction => {
-                      const category = categoryById.get(transaction.categoryId)
-
-                      const cardName = cardNameOf(cards, transaction.cardId)
-                      const isIncome = category?.kind === 'income'
-                      const label = `${category === undefined ? '' : isIncome ? '+' : '−'}${moneyLabel(transaction.amount, model.digits)}`
-                      const title = `${category?.name ?? 'دستهٔ نامشخص'} ${label}`
-
-                      return h.li
-                        .key(transaction.id)
-                        .class(
-                          'panel flex flex-wrap items-center justify-between gap-2 p-3',
+                  h.ul
+                    .class(
+                      'panel m-0 grid list-none divide-y divide-base-300 p-0',
+                    )
+                    .children(
+                      day.rows.map(transaction => {
+                        const category = categoryById.get(
+                          transaction.categoryId,
                         )
-                        .children(
-                          h.div
-                            .class('grid min-w-0 gap-0.5')
-                            .children(
-                              h.div
-                                .class(
-                                  'flex flex-wrap items-center gap-2 text-[0.86rem]',
-                                )
-                                .children(
-                                  h.span
-                                    .class(
-                                      classNames(
-                                        'font-semibold tabular-nums',
-                                        category === undefined
-                                          ? 'text-warning'
-                                          : isIncome
-                                            ? 'text-success'
-                                            : 'text-error',
+
+                        const cardName = cardNameOf(cards, transaction.cardId)
+                        const isIncome = category?.kind === 'income'
+                        const label = `${category === undefined ? '' : isIncome ? '+' : '−'}${moneyLabel(transaction.amount, model.digits)}`
+                        const title = `${category?.name ?? 'دستهٔ نامشخص'} ${label}`
+
+                        return h.li
+                          .key(transaction.id)
+                          .class(
+                            'flex min-w-0 flex-wrap items-center justify-between gap-2 px-4 py-3',
+                          )
+                          .children(
+                            h.div
+                              .class('grid min-w-0 gap-0.5')
+                              .children(
+                                h.div
+                                  .class(
+                                    'flex flex-wrap items-center gap-2 text-[0.86rem]',
+                                  )
+                                  .children(
+                                    h.span
+                                      .class(
+                                        classNames(
+                                          'font-semibold tabular-nums',
+                                          category === undefined
+                                            ? 'text-warning'
+                                            : isIncome
+                                              ? 'text-success'
+                                              : 'text-error',
+                                        ),
+                                      )
+                                      .children(label),
+                                    h.span
+                                      .class('font-medium')
+                                      .children(
+                                        category?.name ?? 'دستهٔ نامشخص',
                                       ),
-                                    )
-                                    .children(label),
-                                  h.span
-                                    .class('font-medium')
-                                    .children(category?.name ?? 'دستهٔ نامشخص'),
-                                  cardName === null
-                                    ? undefined
-                                    : h.span
-                                        .class('badge badge-ghost badge-sm')
-                                        .children(cardName),
-                                ),
-                              transaction.note === null
-                                ? undefined
-                                : h.p
-                                    .class(
-                                      'm-0 text-[0.76rem] leading-6 break-words text-base-content/70',
-                                    )
-                                    .children(transaction.note),
-                            ),
-                          isClosed
-                            ? undefined
-                            : h.div.class('flex items-center gap-1').children(
-                                actionButton(h, {
-                                  variant: 'ghost',
-                                  size: 'xs',
-                                  ariaLabel: `ویرایش ${title}`,
-                                  onClick:
-                                    BudgetMessage.RequestedOpenEditTransaction({
-                                      transactionId: transaction.id,
-                                    }),
-                                }).children('ویرایش'),
-                                actionButton(h, {
-                                  variant: 'ghost',
-                                  size: 'xs',
-                                  class: 'text-error',
-                                  ariaLabel: `حذف ${title}`,
-                                  onClick:
-                                    BudgetMessage.ClickedDeleteTransaction({
-                                      transactionId: transaction.id,
-                                      label: title,
-                                    }),
-                                }).children('حذف'),
+                                    cardName === null
+                                      ? undefined
+                                      : h.span
+                                          .class('badge badge-ghost badge-sm')
+                                          .children(cardName),
+                                  ),
+                                transaction.note === null
+                                  ? undefined
+                                  : h.p
+                                      .class(
+                                        'm-0 text-[0.76rem] leading-6 break-words text-base-content/70',
+                                      )
+                                      .children(transaction.note),
                               ),
-                        )
-                    }),
-                  ),
+                            isClosed
+                              ? undefined
+                              : h.div.class('flex items-center gap-1').children(
+                                  actionButton(h, {
+                                    variant: 'ghost',
+                                    size: 'xs',
+                                    ariaLabel: `ویرایش ${title}`,
+                                    onClick:
+                                      BudgetMessage.RequestedOpenEditTransaction(
+                                        {
+                                          transactionId: transaction.id,
+                                        },
+                                      ),
+                                  }).children('ویرایش'),
+                                  actionButton(h, {
+                                    variant: 'ghost',
+                                    size: 'xs',
+                                    class: 'text-error',
+                                    ariaLabel: `حذف ${title}`,
+                                    onClick:
+                                      BudgetMessage.ClickedDeleteTransaction({
+                                        transactionId: transaction.id,
+                                        label: title,
+                                      }),
+                                  }).children('حذف'),
+                                ),
+                          )
+                      }),
+                    ),
                 ),
             ),
           ),
@@ -3009,7 +3081,7 @@ const setupCategoriesSection = (
 
   return h.section
     .attr('aria-label', 'دسته‌بندی‌ها')
-    .class('panel grid gap-3 p-4 sm:p-5')
+    .class('panel grid min-w-0 content-start gap-4 p-4 sm:p-5')
     .children(
       h.header
         .class('flex flex-wrap items-center justify-between gap-2')
@@ -3017,9 +3089,7 @@ const setupCategoriesSection = (
           h.div
             .class('grid gap-1')
             .children(
-              h.h2
-                .class('m-0 text-[0.95rem] font-semibold')
-                .children('دسته‌بندی‌ها'),
+              h.h2.class('m-0 text-base font-bold').children('دسته‌بندی‌ها'),
               h.p
                 .class('m-0 text-[0.76rem] leading-6 text-base-content/70')
                 .children(
@@ -3117,7 +3187,7 @@ const setupCardsSection = (
 
   return h.section
     .attr('aria-label', 'کارت‌ها')
-    .class('panel grid gap-3 p-4 sm:p-5')
+    .class('panel grid min-w-0 content-start gap-4 p-4 sm:p-5')
     .children(
       h.header
         .class('flex flex-wrap items-center justify-between gap-2')
@@ -3125,7 +3195,7 @@ const setupCardsSection = (
           h.div
             .class('grid gap-1')
             .children(
-              h.h2.class('m-0 text-[0.95rem] font-semibold').children('کارت‌ها'),
+              h.h2.class('m-0 text-base font-bold').children('کارت‌ها'),
               h.p
                 .class('m-0 text-[0.76rem] leading-6 text-base-content/70')
                 .children(
@@ -3207,7 +3277,7 @@ const setupGroupsSection = (
 
   return h.section
     .attr('aria-label', 'گروه‌های بودجه')
-    .class('panel grid gap-3 p-4 sm:p-5')
+    .class('panel grid min-w-0 content-start gap-4 p-4 sm:p-5')
     .children(
       h.header
         .class('flex flex-wrap items-center justify-between gap-2')
@@ -3215,9 +3285,7 @@ const setupGroupsSection = (
           h.div
             .class('grid gap-1')
             .children(
-              h.h2
-                .class('m-0 text-[0.95rem] font-semibold')
-                .children('گروه‌های بودجه'),
+              h.h2.class('m-0 text-base font-bold').children('گروه‌های بودجه'),
               h.p
                 .class('m-0 text-[0.76rem] leading-6 text-base-content/70')
                 .children(
@@ -3331,7 +3399,9 @@ const setupTab = (
   snapshot: SyncSnapshot,
 ) =>
   h.div
-    .class('grid gap-4')
+    .class(
+      'grid grid-cols-1 items-start gap-4 xl:grid-cols-2 xl:[&>:last-child]:col-span-full',
+    )
     .children(
       setupCategoriesSection(h, model, snapshot),
       setupCardsSection(h, model, snapshot),
@@ -3355,11 +3425,9 @@ const savingsTab = (
         h.div
           .class('grid gap-1')
           .children(
-            h.h2
-              .class('m-0 text-[0.95rem] font-semibold')
-              .children('قلک‌های پس‌انداز'),
+            h.h2.class('m-0 text-base font-bold').children('قلک‌های پس‌انداز'),
             h.p
-              .class('m-0 text-[0.78rem] leading-6 text-base-content/70')
+              .class('m-0 text-[0.82rem] leading-6 text-base-content/75')
               .children(
                 'واریز و برداشت دستی ثبت کنید؛ مانده‌های بودجه هم پس از بستن ماه به این قلک‌ها می‌آیند.',
               ),
@@ -3383,7 +3451,9 @@ const savingsTab = (
         })
       : h.ul
           .attr('aria-label', 'قلک‌های پس‌انداز')
-          .class('m-0 grid list-none gap-3 p-0')
+          .class(
+            'm-0 grid list-none grid-cols-1 items-start gap-4 p-0 xl:grid-cols-2',
+          )
           .children(
             pots.map(pot => {
               const isArchived = pot.archivedAt !== null
@@ -4558,12 +4628,16 @@ const tabsView = (h: Html.H<BudgetMessage>, model: BudgetModel) =>
   h.div
     .attr('role', 'group')
     .attr('aria-label', 'بخش‌های بودجه')
-    .class('flex flex-wrap gap-2')
+    .class(
+      'flex min-w-0 flex-wrap items-center gap-1 border-b border-base-300 sm:gap-4',
+    )
     .children(
       TAB_ITEMS.map(item =>
         actionButton(h, {
-          variant: model.activeTab === item.value ? 'primary' : 'ghost',
+          variant: 'ghost',
           size: 'sm',
+          class:
+            'min-h-11 min-w-0 flex-1 basis-16 rounded-none border-x-0 border-t-0 border-b-2 border-transparent px-1 text-[0.83rem] font-medium text-base-content/75 aria-pressed:border-primary aria-pressed:font-bold aria-pressed:text-primary sm:flex-none sm:px-4 sm:text-sm',
           onClick: BudgetMessage.SelectedTab({ tab: item.value }),
         })
           .attr(
@@ -4599,54 +4673,56 @@ const budgetPageView = (
   const isClosed = view.status === 'closed'
   const isBusy = Option.isSome(model.maybeBusyKey)
 
-  return h.div.class('page-wrap grid max-w-6xl gap-5').children(
-    PageHeader(h, {
-      title: 'بودجه',
-      subtitle: pageSummary(snapshot, model.digits),
-      actions: actionButton(h, {
-        disabled: isClosed || isBusy,
-        onClick: BudgetMessage.RequestedOpenCreateTransaction(),
-      }).children(plusIcon(h, 'size-4'), 'تراکنش تازه'),
-    }),
-    tabsView(h, model),
-    snapshot.isOnline && snapshot.pending === 0
-      ? undefined
-      : h.p
-          .attr('role', 'status')
-          .class('m-0 text-[0.72rem] leading-6 text-warning')
-          .children(
-            !snapshot.isOnline
-              ? 'آفلاین — نمایش از حافظهٔ محلی'
-              : `${localizeDigits(snapshot.pending, model.digits)} تغییر در انتظار همگام‌سازی`,
-          ),
-    InlineAlert(h, Option.getOrUndefined(model.maybePageError)),
-    Match.value(model.activeTab).pipe(
-      Match.when('month', () => monthTab(h, model, snapshot, view)),
-      Match.when('transactions', () =>
-        TransactionsList(h, model, snapshot, view),
+  return h.div
+    .class('page-wrap grid max-w-6xl grid-cols-1 gap-4 sm:gap-5')
+    .children(
+      PageHeader(h, {
+        title: 'بودجه',
+        subtitle: pageSummary(snapshot, model.digits),
+        actions: actionButton(h, {
+          disabled: isClosed || isBusy,
+          onClick: BudgetMessage.RequestedOpenCreateTransaction(),
+        }).children(plusIcon(h, 'size-4'), 'تراکنش تازه'),
+      }),
+      tabsView(h, model),
+      snapshot.isOnline && snapshot.pending === 0
+        ? undefined
+        : h.p
+            .attr('role', 'status')
+            .class('m-0 text-xs leading-6 text-warning')
+            .children(
+              !snapshot.isOnline
+                ? 'آفلاین — نمایش از حافظهٔ محلی'
+                : `${localizeDigits(snapshot.pending, model.digits)} تغییر در انتظار همگام‌سازی`,
+            ),
+      InlineAlert(h, Option.getOrUndefined(model.maybePageError)),
+      Match.value(model.activeTab).pipe(
+        Match.when('month', () => monthTab(h, model, snapshot, view)),
+        Match.when('transactions', () =>
+          TransactionsList(h, model, snapshot, view),
+        ),
+        Match.when('setup', () => setupTab(h, model, snapshot)),
+        Match.when('savings', () => savingsTab(h, model, snapshot)),
+        Match.exhaustive,
       ),
-      Match.when('setup', () => setupTab(h, model, snapshot)),
-      Match.when('savings', () => savingsTab(h, model, snapshot)),
-      Match.exhaustive,
-    ),
-    transactionDialog(h, model, snapshot),
-    transactionDeleteDialog(h, model),
-    allocationDialog(h, model, snapshot, view),
-    monthActionDialog(h, model),
-    categoryDialog(h, model),
-    cardDialog(h, model),
-    groupDialog(h, model, snapshot),
-    potDialog(h, model),
-    savingsEntryDialog(h, model, snapshot),
-    savingsDeleteDialog(h, model),
-    transactionDatePicker(h, model),
-    savingsDatePicker(h, model),
-    h.p
-      .attr('role', 'status')
-      .attr('aria-live', 'polite')
-      .class('sr-only')
-      .children(model.announcement),
-  )
+      transactionDialog(h, model, snapshot),
+      transactionDeleteDialog(h, model),
+      allocationDialog(h, model, snapshot, view),
+      monthActionDialog(h, model),
+      categoryDialog(h, model),
+      cardDialog(h, model),
+      groupDialog(h, model, snapshot),
+      potDialog(h, model),
+      savingsEntryDialog(h, model, snapshot),
+      savingsDeleteDialog(h, model),
+      transactionDatePicker(h, model),
+      savingsDatePicker(h, model),
+      h.p
+        .attr('role', 'status')
+        .attr('aria-live', 'polite')
+        .class('sr-only')
+        .children(model.announcement),
+    )
 }
 
 // ── Component ─────────────────────────────────────────────────────────────

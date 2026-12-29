@@ -10,29 +10,24 @@ export const PageHeader = <M>(
     readonly actions?: View.Content<M>
   },
 ) =>
-  options.actions === undefined
-    ? h.header
-        .class('grid gap-1.5')
+  h.header
+    .class('flex min-w-0 flex-wrap items-center justify-between gap-3')
+    .children(
+      h.div
+        .class('grid min-w-0 gap-1')
         .children(
           h.h1
-            .class('m-0 text-2xl font-bold tracking-tight sm:text-3xl')
+            .class(
+              'm-0 text-[1.7rem] leading-snug font-extrabold wrap-anywhere sm:text-[2.125rem]',
+            )
             .children(options.title),
-          h.p
-            .class('m-0 text-sm leading-7 text-base-content/70')
-            .children(options.subtitle),
-        )
-    : h.header
-        .class('flex flex-wrap items-center justify-between gap-3')
-        .children(
-          h.div
-            .class('grid gap-1.5')
-            .children(
-              h.h1
-                .class('m-0 text-2xl font-bold tracking-tight sm:text-3xl')
-                .children(options.title),
-              h.p
-                .class('m-0 text-sm leading-7 text-base-content/70')
-                .children(options.subtitle),
-            ),
-          options.actions,
-        )
+          options.subtitle
+            ? h.p
+                .class(
+                  'm-0 text-sm leading-7 text-base-content/75 sm:text-[0.95rem]',
+                )
+                .children(options.subtitle)
+            : undefined,
+        ),
+      options.actions,
+    )

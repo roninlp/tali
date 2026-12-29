@@ -8,6 +8,7 @@ import { emptyMirrorSnapshot } from '../../mirror'
 import type { NoteRow, TagRow } from '../../mirror'
 import type { SyncSnapshot } from '../data/sync'
 import { initialSnapshot } from '../data/sync'
+import { FormatBody } from './note-commands'
 import {
   CreateNote,
   LoadNote,
@@ -130,7 +131,28 @@ const loadedDetail = (draft = edit()) => ({
 })
 
 describe('NotesPage', () => {
-  it.effect('creates a note from the dialog and tells the parent', () =>
+  it.effect(
+    'formats a new draft without creating or changing an existing note',
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(NotesPageNoDeps, { noteId: NOTE_ID })
+        story
+          .loaded('mirror', snapshotOf())
+          .send(NotesMessage.RequestedCreateNote())
+          .send(NotesMessage.UpdatedCreateText({ text: 'خرید' }))
+          .send(NotesMessage.ClickedCreateFormat({ format: 'check' }))
+          .expectExact(
+            FormatBody.make({ id: 'create-note-body', format: 'check' }),
+          )
+          .resolve(FormatBody, undefined)
+
+        assert.isTrue(story.model.isCreateOpen)
+        assert.isFalse(story.model.isCreating)
+        assert.strictEqual(story.model.selected, NOTE_ID)
+      }),
+  )
+
+  it.effect('creates a note from the writing pane and tells the parent', () =>
     Effect.gen(function* () {
       const story = yield* Story.make(NotesPageNoDeps, {})
       story.loaded('mirror', snapshotOf())

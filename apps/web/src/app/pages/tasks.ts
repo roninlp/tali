@@ -91,6 +91,8 @@ import {
   todayIcon,
   checkIcon,
   chevronDownIcon,
+  moreIcon,
+  plusIcon,
 } from '../ui/icons'
 import { PageHeader } from '../ui/page'
 import { JalaliPicker, pickerDisplayValue, pickerTrigger } from '../ui/picker'
@@ -190,6 +192,7 @@ export const TasksMessage = UiSchema.TaggedEnum({
   RequestedOpenCreate: {},
   RequestedCloseCreate: {},
   UpdatedQuickTitle: { value: Schema.String },
+  ClickedAddToBoard: { due: Schema.String },
   SubmittedQuickTask: {},
   UpdatedCreateTitle: { value: Schema.String },
   SelectedCreatePriority: { value: Schema.String },
@@ -906,7 +909,7 @@ const tagList = (
     key: `${config.key}-field`,
     props: { disabled: config.disabled },
     view: field =>
-      field.root(h.div.class('grid min-w-0 gap-1.5')).children(
+      field.root(h.div.class('grid min-w-0 grid-cols-1 gap-1.5')).children(
         field.legend(h.span.class(FIELD_LABEL_CLASS)).children(config.label),
         config.tags.length === 0
           ? h.p.class(QUIET_CLASS).children('هنوز برچسبی ندارید.')
@@ -993,7 +996,7 @@ const taskSelect = (
       Settled: () => undefined,
     },
     view: select =>
-      h.div.class('grid min-w-0 gap-1.5').children(
+      h.div.class('grid min-w-0 grid-cols-1 gap-1.5').children(
         select.label(h.div).class(FIELD_LABEL_CLASS).children(config.label),
         h.div.children(
           select
@@ -1109,7 +1112,9 @@ const taskMeta = (
   const project = projectOf(projects, task.projectId)
 
   return h.div
-    .class('ms-10 flex min-w-0 flex-wrap items-center gap-1 empty:hidden')
+    .class(
+      'ms-11 me-3 flex min-w-0 flex-wrap items-center gap-1 pb-2 empty:hidden',
+    )
     .children(
       task.dueAt !== null ||
         (task.dueDate !== null &&
@@ -1163,10 +1168,12 @@ const taskMenu = (
       h.div.class('flex-none').children(
         menu
           .trigger({
-            element: h.button.class('btn btn-ghost btn-sm btn-square'),
+            element: h.button.class(
+              'btn btn-ghost btn-square size-11 text-base-content/70 aria-expanded:bg-base-200',
+            ),
           })
           .attr('aria-label', `دستورهای ${task.title}`)
-          .children('⋮'),
+          .children(moreIcon(h, 'size-5')),
         menu.positioner(h.div).children(
           menu.popup(h.div.class('float-card w-44 p-1')).children(
             items.map(item =>
@@ -1196,29 +1203,32 @@ const taskRow = (
     .key(task.id)
     .attr('id', `task-${task.id}`)
     .class(
-      'task-line grid min-w-0 scroll-mt-24 gap-1 border-t border-base-300/80 py-2 last:pb-0 target:bg-primary/10',
+      'grid min-w-0 scroll-mt-24 grid-cols-1 border-t border-base-300/75 px-1.5 py-1 transition-colors hover:bg-base-200/50 target:bg-primary/10 sm:px-2',
     )
     .children(
-      h.div.class('flex min-w-0 items-start gap-2.5').children(
+      h.div.class('flex min-w-0 items-start').children(
         actionButton(h, {
           variant: 'ghost',
-          size: 'sm',
           square: true,
           ariaLabel: `انجام دادن: ${task.title}`,
           title: 'انجام دادن',
-          class:
-            'task-check relative flex-none before:absolute before:-inset-1 before:content-[""]',
+          class: 'group size-11 rounded-full hover:bg-transparent',
           onClick: TasksMessage.ClickedCompleteTask({
             taskId: task.id,
             title: task.title,
             maybeStartedAt: Option.fromNullishOr(task.startedAt),
           }),
-        }).children('✓'),
+        }).children(
+          h.span
+            .attr('aria-hidden', 'true')
+            .class(
+              'size-[1.3125rem] rounded-full border-[1.5px] border-base-content/50 transition-colors group-hover:border-primary group-hover:bg-primary/10 group-focus-visible:border-primary',
+            ),
+        ),
         actionButton(h, {
           variant: 'ghost',
-          size: 'sm',
           class:
-            'task-title min-w-0 flex-1 text-start text-[0.95rem] leading-7 font-semibold hover:text-primary',
+            'min-h-11 min-w-0 flex-1 justify-start px-0 py-2 text-start text-[0.95rem] leading-7 font-medium whitespace-normal text-base-content wrap-anywhere hover:bg-transparent hover:text-primary',
           onClick: TasksMessage.RequestedOpenEdit({
             taskId: task.id,
             title: task.title,
@@ -1236,7 +1246,7 @@ const taskRow = (
               .attr('aria-label', 'در انتظار همگام‌سازی')
               .attr('title', 'در انتظار همگام‌سازی')
               .class(
-                'size-1.5 flex-none self-center rounded-full bg-warning/65',
+                'ms-1 mt-[1.1875rem] size-1.5 flex-none rounded-full bg-warning/75',
               )
           : undefined,
         taskMenu(
@@ -1250,7 +1260,7 @@ const taskRow = (
         ? undefined
         : h.p
             .class(
-              'm-0 ms-10 line-clamp-2 text-[0.8rem] leading-6 text-base-content/70 wrap-anywhere',
+              'm-0 ms-11 me-3 line-clamp-2 pb-2 text-sm leading-6 text-base-content/70 wrap-anywhere',
             )
             .children(task.description),
       taskMeta(h, model, view, task, projects, tags),
@@ -1275,59 +1285,93 @@ const boardSection = (
   const headingId = `tasks-board-${board.key}`
   const groups = Array.filter(board.groups, group => group.tasks.length > 0)
 
+  const appearance = {
+    today: {
+      tone: 'bg-primary/10 text-primary',
+      due: view.bounds.today,
+      add: 'افزودن برای امروز',
+    },
+    upcoming: {
+      tone: 'bg-secondary/10 text-secondary',
+      due: view.bounds.tomorrow,
+      add: 'افزودن برای فردا',
+    },
+    inbox: {
+      tone: 'bg-base-200 text-base-content/80',
+      due: '',
+      add: 'افزودن بدون تاریخ',
+    },
+  }[board.key]
+
   return h.section
     .key(board.key)
-    .attr('data-empty', board.count === 0 ? 'true' : 'false')
     .attr('aria-labelledby', headingId)
+    .attr('data-empty', board.count === 0 ? '' : undefined)
     .class(
-      'panel grid min-w-0 content-start gap-2 p-4 max-md:data-[empty=true]:order-last',
+      'panel grid min-w-0 grid-cols-1 content-start @max-[54rem]/tasks:data-[empty]:order-last',
     )
     .children(
-      h.div.class('flex flex-wrap items-center justify-between gap-2').children(
-        h.h2
-          .attr('id', headingId)
-          .class('m-0 flex items-center gap-2 text-base font-bold')
-          .children(boardIcon(h, 'size-5 text-primary'), copy.title),
-        h.span
-          .attr(
-            'aria-label',
-            `${localizeDigits(board.count, model.digits)} کار`,
-          )
-          .class(
-            'inline-flex min-w-6 items-center justify-center rounded-full bg-primary/10 px-2 py-0.5 text-[0.7rem] font-medium text-primary tabular-nums',
-          )
-          .children(localizeDigits(board.count, model.digits)),
-      ),
-      h.p
-        .class(
-          'm-0 hidden text-[0.76rem] leading-6 text-base-content/70 md:block',
-        )
-        .children(copy.subtitle),
-      board.count === 0
-        ? h.p
+      h.div
+        .class('flex items-center gap-2.5 px-4 py-3.5')
+        .children(
+          h.span
             .class(
-              'm-0 grid text-sm leading-7 text-base-content/70 md:min-h-24 md:place-items-center md:rounded-xl md:bg-base-200/70 md:px-3 md:text-center',
+              `grid size-9 place-items-center rounded-xl ${appearance.tone}`,
+            )
+            .children(boardIcon(h, 'size-5')),
+          h.h2
+            .attr('id', headingId)
+            .class('m-0 text-[1.0625rem] font-bold')
+            .children(copy.title),
+          h.span
+            .class(
+              'ms-auto text-sm font-medium text-base-content/70 tabular-nums',
+            )
+            .children(`${localizeDigits(board.count, model.digits)} کار`),
+        ),
+      board.count === 0
+        ? h.div
+            .class(
+              'flex flex-wrap items-center justify-between gap-1 border-t border-base-300/75 px-4 py-2 @min-[54rem]/tasks:grid @min-[54rem]/tasks:justify-stretch @min-[54rem]/tasks:justify-items-center @min-[54rem]/tasks:py-5',
             )
             .children(
+              h.p
+                .class(
+                  'm-0 text-sm leading-7 text-base-content/75 @min-[54rem]/tasks:text-center',
+                )
+                .children(
+                  activeFilterCount(model.filters) > 0
+                    ? 'کاری با این فیلترها پیدا نشد.'
+                    : board.key === 'today'
+                      ? 'برنامهٔ امروز خالی است.'
+                      : copy.empty,
+                ),
               activeFilterCount(model.filters) > 0
-                ? 'کاری با این فیلترها پیدا نشد.'
-                : copy.empty,
+                ? undefined
+                : actionButton(h, {
+                    variant: 'ghost',
+                    class: 'min-h-11 px-1.5 text-primary',
+                    onClick: TasksMessage.ClickedAddToBoard({
+                      due: appearance.due,
+                    }),
+                  }).children(plusIcon(h, 'size-4'), appearance.add),
             )
-        : h.div.class('grid min-w-0 gap-2').children(
+        : h.div.class('grid min-w-0 grid-cols-1 pb-1').children(
             groups.map(group =>
               h.div
                 .key(group.key)
-                .class('grid min-w-0 gap-1.5')
+                .class('grid min-w-0 grid-cols-1')
                 .children(
-                  group.key === 'today' || group.key === 'noDate'
+                  (group.key === 'today' && groups.length === 1) ||
+                    group.key === 'noDate'
                     ? undefined
                     : h.h3
                         .class(
-                          'mt-1 mb-0 text-[0.78rem] font-medium text-base-content/70',
+                          'm-0 bg-base-200/70 px-4 py-1.5 text-[0.8125rem] font-semibold text-base-content/80',
                         )
                         .children(GROUP_TITLES[group.key]),
                   h.ul
-                    .class('m-0 grid min-w-0 list-none gap-2 p-0')
+                    .class('m-0 grid min-w-0 grid-cols-1 list-none p-0')
                     .children(
                       group.tasks.map(task =>
                         taskRow(
@@ -1772,10 +1816,15 @@ const completionHistory = (
       Settled: () => undefined,
     },
     view: collapsible =>
-      collapsible.root(h.section.class('panel px-4 py-2')).children(
+      collapsible.root(h.section.class('panel min-w-0 px-3 py-1.5')).children(
         collapsible
-          .trigger(h.button.class('btn btn-ghost w-full justify-between'))
+          .trigger(
+            h.button.class(
+              'btn btn-ghost group min-h-11 w-full justify-start gap-2 px-2 text-sm',
+            ),
+          )
           .children(
+            checkIcon(h, 'size-5 text-primary'),
             h.span.children('تاریخچهٔ انجام'),
             h.span
               .class(
@@ -1784,11 +1833,11 @@ const completionHistory = (
               .children(localizeDigits(completions.length, model.digits)),
             h.span
               .class(
-                'text-base-content/70 transition-transform data-[panel-open]:rotate-180',
+                'ms-auto text-base-content/70 transition-transform group-aria-expanded:rotate-180',
               )
               .children(chevronDownIcon(h, 'size-4')),
           ),
-        collapsible.panel(h.div.class('grid gap-1'))?.children(
+        collapsible.panel(h.div.class('grid gap-1 px-2 pb-2'))?.children(
           h.p
             .class('mt-1 mb-2 text-[0.76rem] leading-6 text-base-content/70')
             .children('تا هفت روز قابل بازگردانی است؛ پس از آن بایگانی می‌شود.'),
@@ -1846,8 +1895,21 @@ const boards = (
 ) => {
   const pendingIds = pendingIdSetOf('task', snapshot.pendingKeys)
 
+  if (view.total === 0 && activeFilterCount(model.filters) > 0) {
+    return EmptyState(h, {
+      title: 'کاری با این فیلترها پیدا نشد',
+      icon: tasksIcon(h, 'size-6'),
+      action: actionButton(h, {
+        variant: 'outline',
+        onClick: TasksMessage.ClickedClearFilters(),
+      }).children('پاک کردن فیلترها'),
+    })
+  }
+
   return h.div
-    .class('grid min-w-0 gap-4 md:grid-cols-3 md:items-start')
+    .class(
+      'grid min-w-0 grid-cols-1 items-start gap-4 @min-[54rem]/tasks:grid-cols-3',
+    )
     .children(
       [view.today, view.upcoming, view.inbox].map(board =>
         boardSection(
@@ -1875,7 +1937,7 @@ const undoBanner = (h: Html.H<TasksMessage>, model: TasksModel) =>
         )
         .children(
           h.p
-            .class('m-0 text-[0.85rem] leading-7')
+            .class('m-0 text-[0.85rem] leading-7 wrap-anywhere')
             .children(`انجام شد: ${completed.title}`),
           actionButton(h, {
             variant: 'soft',
@@ -1924,8 +1986,11 @@ const quickComposer = (
           size: 'sm',
           disabled: model.isQuickCreating,
           onClick: TasksMessage.RequestedOpenCreate(),
-          class: 'text-primary max-sm:px-1',
-        }).children('جزئیات', chevronDownIcon(h, 'size-4')),
+          class: 'min-h-11 text-primary max-sm:px-1',
+        }).children(
+          'جزئیات',
+          chevronDownIcon(h, 'size-4 @max-[19rem]/tasks:hidden'),
+        ),
       ),
     )
 
@@ -1970,10 +2035,7 @@ const loadingBoard = (h: Html.H<TasksMessage>) =>
   h.p
     .attr('role', 'status')
     .class('m-0 flex items-center gap-2 text-sm text-base-content/70')
-    .children(
-      h.span.class('spinner spinner-sm'),
-      'در حال آماده‌سازی حافظه‌ی محلی…',
-    )
+    .children(h.span.class('spinner spinner-sm'), 'در حال آماده‌سازی کارها…')
 
 const tasksView = (
   h: Html.H<TasksMessage>,
@@ -1990,90 +2052,97 @@ const tasksView = (
     }),
   }))
 
-  return h.div.class('page-wrap grid max-w-7xl gap-4').children(
-    PageHeader(h, {
-      title: 'کارها',
-      subtitle: (() => {
-        const open = Array.length(
-          Array.filter(snapshot.mirror.tasks, task => task.status !== 'done'),
-        )
+  return h.div
+    .class('page-wrap @container/tasks grid max-w-7xl grid-cols-1 gap-5')
+    .children(
+      PageHeader(h, {
+        title: 'کارها',
+        subtitle: (() => {
+          const open = Array.length(
+            Array.filter(snapshot.mirror.tasks, task => task.status !== 'done'),
+          )
 
-        return `${localizeDigits(open, model.digits)} کار باز از ${localizeDigits(snapshot.mirror.tasks.length, model.digits)}`
-      })(),
-      actions: h.div.class('flex flex-wrap items-center gap-2').children(
-        Option.isNone(maybeBoard) || snapshot.status !== 'ready'
-          ? actionButton(h, {
-              onClick: TasksMessage.RequestedOpenCreate(),
-            }).children('کار تازه')
-          : undefined,
-        actionButton(h, {
-          variant: activeFilterCount(model.filters) > 0 ? 'soft' : 'outline',
-          onClick: TasksMessage.ToggledFilters(),
-        })
-          .attr('aria-expanded', model.filtersOpen ? 'true' : 'false')
-          .attr('aria-controls', 'task-filters')
-          .children(
-            'فیلتر و مرتب‌سازی',
-            activeFilterCount(model.filters) > 0
-              ? localizeDigits(activeFilterCount(model.filters), model.digits)
-              : undefined,
-            chevronDownIcon(
-              h,
-              model.filtersOpen ? 'size-4 rotate-180' : 'size-4',
+          if (snapshot.mirror.tasks.length === 0) return 'بدون کار باز'
+
+          const label = `${localizeDigits(open, model.digits)} کار باز`
+
+          return open === snapshot.mirror.tasks.length
+            ? label
+            : `${label} از ${localizeDigits(snapshot.mirror.tasks.length, model.digits)}`
+        })(),
+        actions: h.div.class('flex flex-wrap items-center gap-2').children(
+          Option.isNone(maybeBoard) || snapshot.status !== 'ready'
+            ? actionButton(h, {
+                onClick: TasksMessage.RequestedOpenCreate(),
+              }).children('کار تازه')
+            : undefined,
+          actionButton(h, {
+            variant: activeFilterCount(model.filters) > 0 ? 'soft' : 'outline',
+            class: 'min-h-11',
+            onClick: TasksMessage.ToggledFilters(),
+          })
+            .attr('aria-expanded', model.filtersOpen ? 'true' : 'false')
+            .attr('aria-controls', 'task-filters')
+            .children(
+              'فیلتر و مرتب‌سازی',
+              activeFilterCount(model.filters) > 0
+                ? localizeDigits(activeFilterCount(model.filters), model.digits)
+                : undefined,
+              chevronDownIcon(
+                h,
+                model.filtersOpen ? 'size-4 rotate-180' : 'size-4',
+              ),
             ),
-          ),
-      ),
-    }),
-    snapshot.isOnline
-      ? undefined
-      : h.p
-          .attr('role', 'status')
-          .class('notice notice-warning m-0')
-          .children(
-            'آفلاین هستید: ساخت، جابه‌جایی و انجام‌دادن کار می‌کند و بعداً ارسال می‌شود.',
-          ),
-    InlineAlert(h, Option.getOrUndefined(model.maybeError)),
-    undoBanner(h, model),
-    Option.match(maybeBoard, {
-      onNone: () => loadingBoard(h),
-      onSome: board =>
-        snapshot.status === 'ready'
-          ? h.div.class('grid min-w-0 gap-4').children(
-              h.aside
-                .attr('id', 'task-filters')
-                .attr('hidden', model.filtersOpen ? undefined : '')
-                .attr('aria-label', 'فیلتر کارها')
-                .class('panel min-w-0 p-4')
-                .children(filterPanel(h, model, board.view, snapshot)),
-              h.div
-                .class('grid min-w-0 gap-4')
-                .children(
-                  quickComposer(h, model, board.view.bounds),
-                  filteredCreation(h, model, snapshot, board.view),
-                  boards(h, model, snapshot, board.view),
-                  completionHistory(h, model, snapshot, board.now),
-                ),
-            )
-          : loadingBoard(h),
-    }),
-    createTaskDialog(h, model, snapshot),
-    Option.match(maybeBoard, {
-      onNone: () => undefined,
-      onSome: board =>
-        h.div
-          .class('contents')
-          .children(
-            editTaskDialog(h, model, snapshot),
-            taskDatePicker(h, model, boundsFor(model.timeZone, board.now)),
-          ),
-    }),
-    deleteTaskDialog(h, model),
-    h.p
-      .class('sr-only')
-      .attr('role', 'status')
-      .attr('aria-live', 'polite')
-      .children(model.announcement),
-  )
+        ),
+      }),
+      snapshot.isOnline
+        ? undefined
+        : h.p
+            .attr('role', 'status')
+            .class('soft-note m-0')
+            .children('آفلاین هستید. همگام‌سازی پس از اتصال.'),
+      InlineAlert(h, Option.getOrUndefined(model.maybeError)),
+      undoBanner(h, model),
+      Option.match(maybeBoard, {
+        onNone: () => loadingBoard(h),
+        onSome: board =>
+          snapshot.status === 'ready'
+            ? h.div.class('grid min-w-0 gap-4').children(
+                h.aside
+                  .attr('id', 'task-filters')
+                  .attr('hidden', model.filtersOpen ? undefined : '')
+                  .attr('aria-label', 'فیلتر کارها')
+                  .class('panel min-w-0 p-4')
+                  .children(filterPanel(h, model, board.view, snapshot)),
+                h.div
+                  .class('grid min-w-0 gap-4')
+                  .children(
+                    quickComposer(h, model, board.view.bounds),
+                    filteredCreation(h, model, snapshot, board.view),
+                    boards(h, model, snapshot, board.view),
+                    completionHistory(h, model, snapshot, board.now),
+                  ),
+              )
+            : loadingBoard(h),
+      }),
+      createTaskDialog(h, model, snapshot),
+      Option.match(maybeBoard, {
+        onNone: () => undefined,
+        onSome: board =>
+          h.div
+            .class('contents')
+            .children(
+              editTaskDialog(h, model, snapshot),
+              taskDatePicker(h, model, boundsFor(model.timeZone, board.now)),
+            ),
+      }),
+      deleteTaskDialog(h, model),
+      h.p
+        .class('sr-only')
+        .attr('role', 'status')
+        .attr('aria-live', 'polite')
+        .children(model.announcement),
+    )
 }
 
 // -- Component --
@@ -2308,6 +2377,11 @@ export const TasksPageNoDeps = TasksPageDef.make({
       }),
 
     ToggledCreateTags: ($, { tagIds }) => $.evolve({ createTagIds: tagIds }),
+
+    ClickedAddToBoard: ($, { due }) =>
+      $.evolve(dateChange($.model, 'quick', due)).run(
+        focusEntry('tasks-quick-title', false),
+      ),
 
     RequestedQuickDate: $ =>
       $.evolve({ maybeTaskDateTarget: Option.some('quick') }),
@@ -2620,15 +2694,29 @@ export const TasksPageNoDeps = TasksPageDef.make({
       onInitial: () =>
         h.p
           .class(
-            'm-0 flex items-center gap-2 text-sm leading-7 text-base-content/70',
+            'page-wrap m-0 flex items-center gap-2 text-sm leading-7 text-base-content/70',
           )
           .attr('role', 'status')
           .children(
             h.span.attr('aria-hidden', 'true').class('spinner spinner-sm'),
             'در حال خواندن کارها…',
           ),
-      onFailure: () => EmptyState(h, 'ارتباط با حافظه‌ی محلی قطع شد.'),
-      onSuccess: ({ value }) => tasksView(h, model, value),
+      onFailure: () =>
+        h.div
+          .class('page-wrap')
+          .children(InlineAlert(h, 'بارگذاری کارهای روی دستگاه ممکن نشد.')),
+      onSuccess: ({ value }) =>
+        value.status === 'failed'
+          ? h.div.class('page-wrap').children(
+              InlineAlert(
+                h,
+                Option.getOrElse(
+                  value.maybeError,
+                  () => 'بارگذاری کارهای روی دستگاه ممکن نشد.',
+                ),
+              ),
+            )
+          : tasksView(h, model, value),
     }),
 })
 

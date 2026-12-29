@@ -16,7 +16,7 @@ import {
 import type { EventRow } from '../../lib/event-writes'
 import type { MirrorSnapshot } from '../../mirror'
 import { emptyMirrorSnapshot } from '../../mirror'
-import { monthTitle, todayIn } from '../../page/calendar-model'
+import { dayLabel, monthTitle, todayIn } from '../../page/calendar-model'
 import { defaultPreferences } from '../../preferences-model'
 import type { SyncSnapshot } from '../data/sync'
 import {
@@ -146,6 +146,8 @@ it.effect('switches to the month read and paints its grid', () =>
     scene
       .loaded('mirror', readySnapshot(emptyMirrorSnapshot()))
       .loaded('week', weekPayload(anchor))
+      .expect(HtmlLocator.role('button', { name: dayLabel(anchor, 'persian') }))
+      .toExist()
       .expect(HtmlLocator.role('radio', { name: 'ماه' }))
 
     scene
@@ -415,6 +417,8 @@ it.effect('renders the grid in the live preference digits', () =>
     scene
       .loaded('mirror', readySnapshot(emptyMirrorSnapshot()))
       .loaded('week', weekPayload(anchor))
+      .expect(HtmlLocator.role('button', { name: dayLabel(anchor, 'latin') }))
+      .toExist()
       .expect(HtmlLocator.role('radio', { name: 'ماه' }))
 
     scene

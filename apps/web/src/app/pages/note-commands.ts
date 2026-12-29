@@ -7,6 +7,7 @@ import type { LocalStore } from '@tali/sync-client'
 
 import { authErrorMessage } from '../../lib/auth-copy'
 import { noteJournal } from '../../lib/note-journal'
+import { formatSelection } from '../../lib/note-markdown'
 import { searchNotes } from '../../lib/note-search-api'
 import {
   createNoteInMirror,
@@ -20,6 +21,50 @@ import {
 import { withRpcClient } from '../../lib/rpc'
 import { setVisibilityInMirror } from '../../lib/visibility-writes'
 import { MirrorQuery, Sync, SyncWriteError } from '../data/sync'
+
+export const Format = Schema.Literals([
+  'bold',
+  'italic',
+  'link',
+  'bullet',
+  'ordered',
+  'heading',
+  'check',
+])
+
+export const FormatBody = Command.make(
+  'notes/Format',
+  {
+    args: {
+      format: Format,
+      id: Schema.Literals(['note-body', 'create-note-body']),
+    },
+  },
+  ({ format, id }) =>
+    Effect.sync(() => {
+      const body = document.getElementById(id)
+
+      if (!(body instanceof HTMLTextAreaElement) || body.disabled) return
+
+      const range = formatSelection(
+        body.value,
+        body.selectionStart,
+        body.selectionEnd,
+        format,
+      )
+
+      body.focus({ preventScroll: true })
+      body.setSelectionRange(range.start, range.end)
+
+      // Browser insertText integrates with the textarea's native undo stack.
+      if (!document.execCommand?.('insertText', false, range.value)) {
+        body.setRangeText(range.value, range.start, range.end)
+        body.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+
+      body.setSelectionRange(range.from, range.to)
+    }),
+)
 
 const NoteWriteReceipt = Schema.Struct({ noteId: Schema.String })
 

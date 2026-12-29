@@ -45,13 +45,18 @@ export const moonIcon = <M>(h: Html.H<M>, className: string) =>
 
 export const todayIcon = <M>(h: Html.H<M>, className: string) =>
   strokeIcon(h, className, [
-    h.rect
-      .attr('x', '3')
-      .attr('y', '4')
-      .attr('width', '18')
-      .attr('height', '17')
-      .attr('rx', '3'),
-    path(h, 'M8 2v4M16 2v4M3 10h18M8 14h3M8 17h6'),
+    path(
+      h,
+      'M2 17h20M5 21h14M6 17a6 6 0 0 1 12 0M12 3v4M3.5 8.5 6 11M20.5 8.5 18 11',
+    ),
+  ])
+
+export const shoppingIcon = <M>(h: Html.H<M>, className: string) =>
+  strokeIcon(h, className, [
+    path(
+      h,
+      'M3 9h18l-2 10a2 2 0 0 1-2 1.5H7A2 2 0 0 1 5 19L3 9Zm4 0 3-6m7 6-3-6m-4 10v3m4-3v3',
+    ),
   ])
 
 export const calendarIcon = <M>(h: Html.H<M>, className: string) =>

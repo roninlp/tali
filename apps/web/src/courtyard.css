@@ -1,0 +1,121 @@
+.brand-mark {
+  display: inline-block;
+  flex: none;
+  background: url('/icons/icon.svg') center / contain no-repeat;
+}
+.welcome-screen {
+  background:
+    radial-gradient(
+      ellipse at 20% 85%,
+      color-mix(in srgb, var(--color-primary) 9%, transparent),
+      transparent 60%
+    ),
+    var(--color-base-200);
+}
+.composer:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px
+    color-mix(in srgb, var(--color-primary) 12%, transparent);
+}
+
+/* The skyline sits on the entry surface, leaving the date end of the page clear. */
+.day-heading {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-content: center;
+  --skyline: clamp(7rem, 19cqi, 10.5rem);
+  min-block-size: var(--skyline);
+  margin-block-end: -1.5rem;
+  grid-template-rows: auto auto;
+  padding-block-end: 1rem;
+  padding-inline: 0.5rem;
+}
+.day-heading::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  inline-size: min(60%, calc(var(--skyline) * 2.7));
+  block-size: calc(var(--skyline) + 2px);
+  background: url('./courtyard.svg') center bottom / contain no-repeat;
+  clip-path: ellipse(49% 98% at 50% 100%);
+  pointer-events: none;
+}
+[data-theme='talidark'] .day-heading::before {
+  filter: brightness(0.84) saturate(0.92);
+}
+.day-heading:has([aria-expanded='true']) {
+  margin-block-end: 0;
+  padding-block: 0;
+  align-content: start;
+}
+@container agenda (width < 32rem) {
+  .day-heading {
+    padding-inline: 0;
+    --skyline: 6.5rem;
+  }
+  .day-heading::before {
+    inline-size: 51%;
+
+    background-size: auto 90%;
+    background-position: 38% bottom;
+    clip-path: ellipse(49% 91% at 50% 100%);
+  }
+}
+@container agenda (width < 20rem) {
+  .day-heading::before {
+    inline-size: 38%;
+    background-size: auto 73%;
+  }
+}
+@container agenda (width < 16rem) {
+  .day-heading::before {
+    display: none;
+  }
+}
+.today-page.page-wrap {
+  padding-block-start: clamp(0.75rem, 3vw, 2.5rem);
+}
+.capture-modes {
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border-radius: 1rem;
+  background: var(--color-base-200);
+  color: color-mix(in srgb, var(--color-base-content) 78%, transparent);
+}
+.capture-modes button:hover {
+  background: color-mix(in srgb, var(--color-base-100) 65%, transparent);
+}
+.capture-modes button[aria-pressed='true'] {
+  background: var(--color-base-100);
+  color: var(--color-primary);
+  font-weight: 750;
+  box-shadow:
+    var(--shadow-panel),
+    0 0 0 1px var(--color-base-300);
+}
+.composer .entry-line input[inputmode='numeric'] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.composer .entry-line:focus-within {
+  box-shadow: 0 0 0 2px
+    color-mix(in srgb, var(--color-primary) 12%, transparent);
+}
+.day-heading [aria-expanded='true'] + * {
+  margin-block-start: max(1.75rem, calc(var(--skyline) - 5.5rem));
+}
+.capture-modes button:not([aria-pressed='true']) svg {
+  color: var(--color-primary);
+}
+.capture-modes button:nth-child(2):not([aria-pressed='true']) svg {
+  color: var(--color-info);
+}
+.capture-modes button:nth-child(3):not([aria-pressed='true']) svg {
+  color: var(--color-accent);
+}
+.capture-modes button:nth-child(4):not([aria-pressed='true']) svg {
+  color: var(--color-secondary);
+}

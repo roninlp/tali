@@ -51,11 +51,19 @@ import { pendingIdsOf } from '../../mirror'
 import { MirrorQuery, Sync, type SyncSnapshot } from '../data/sync'
 import { AppRoute } from '../routes'
 import { actionButton } from '../ui/button'
-import { classNames } from '../ui/class-names'
 import { ConfirmDialog } from '../ui/confirm'
 import { EmptyState, InlineAlert } from '../ui/feedback'
 import { textField } from '../ui/field'
-import { folderIcon, lockIcon, plusIcon } from '../ui/icons'
+import {
+  checkIcon,
+  chevronDownIcon,
+  chevronRightIcon,
+  folderIcon,
+  lockIcon,
+  moreIcon,
+  plusIcon,
+  trashIcon,
+} from '../ui/icons'
 import { PageHeader } from '../ui/page'
 import { focusEntry, quickEntry } from '../ui/quick-entry'
 
@@ -623,7 +631,7 @@ const DIALOG_VIEWPORT_CLASS =
   'fixed inset-0 z-[80] grid place-items-end p-0 sm:place-items-center sm:p-4'
 
 const SWATCH_CLASS =
-  'size-9 flex-none cursor-pointer rounded-full p-0 ring-1 ring-base-300 ring-inset transition-shadow aria-checked:ring-2 aria-checked:ring-base-content'
+  'grid size-10 flex-none cursor-pointer place-items-center rounded-full p-0 text-white ring-1 ring-base-300 ring-inset transition-shadow aria-checked:ring-2 aria-checked:ring-base-content aria-checked:ring-offset-2 aria-checked:ring-offset-base-100'
 
 const ICON_CHOICE_CLASS =
   'inline-flex size-10 flex-none items-center justify-center rounded-full border border-base-300 bg-base-100 p-0 text-[1.05rem] text-base-content/70 transition-colors hover:border-base-content/25 aria-checked:border-primary aria-checked:bg-primary/10 aria-checked:text-primary'
@@ -632,7 +640,7 @@ const SEGMENTED_OPTION_CLASS =
   'segmented-option aria-checked:bg-base-100 aria-checked:font-semibold aria-checked:text-base-content aria-checked:shadow-panel'
 
 const DRAG_HANDLE_CLASS =
-  'btn btn-ghost btn-xs btn-square cursor-grab text-base-content/40 hover:text-base-content/70'
+  'btn btn-ghost btn-square h-11 w-9 cursor-grab text-lg text-base-content/60 hover:text-base-content active:cursor-grabbing'
 
 const deleteQuestion = (title: string, includesItems: boolean): string =>
   includesItems
@@ -650,7 +658,9 @@ const errorBadge = <M>(h: Html.H<M>) =>
 
 const loadingState = <M>(h: Html.H<M>, text: string) =>
   h.p
-    .class('m-0 flex items-center gap-2 text-sm leading-7 text-base-content/70')
+    .class(
+      'page-wrap m-0 flex items-center gap-2 text-sm leading-7 text-base-content/70',
+    )
     .attr('role', 'status')
     .children(
       h.span.attr('aria-hidden', 'true').class('spinner spinner-sm'),
@@ -667,7 +677,7 @@ const liveRegion = <M>(h: Html.H<M>, text: string) =>
 const failureState = <M>(h: Html.H<M>, maybeMessage: string | undefined) =>
   h.p
     .attr('role', 'alert')
-    .class('notice notice-error m-0 text-sm leading-7')
+    .class('notice notice-error mx-4 my-6 text-sm leading-7')
     .children(maybeMessage ?? 'حافظه‌ی محلی باز نشد.')
 
 // ── Shared form pieces ────────────────────────────────────────────────────
@@ -685,7 +695,7 @@ const swatchPicker = <M>(
     readonly onSelect: (color: string) => M
   },
 ) =>
-  h.fieldset.class('m-0 grid gap-1.5 border-0 p-0').children(
+  h.fieldset.class('m-0 grid min-w-0 gap-1.5 border-0 p-0').children(
     h.legend
       .class('p-0 text-sm font-medium text-base-content/70')
       .children('رنگ'),
@@ -701,16 +711,26 @@ const swatchPicker = <M>(
       },
       view: group =>
         group
-          .root(h.div.class('flex flex-wrap gap-2').attr('aria-label', 'رنگ'))
+          .root(
+            h.div
+              .class('grid grid-cols-4 justify-items-center gap-2')
+              .attr('aria-label', 'رنگ'),
+          )
           .children(
             COLOR_CHOICES.map(color =>
-              group.radio({
-                element: h.button
-                  .class(SWATCH_CLASS)
-                  .attr('aria-label', `رنگ ${color}`)
-                  .attr('style', `background: ${color}`),
-                value: color,
-              }),
+              group
+                .radio({
+                  element: h.button
+                    .class(SWATCH_CLASS)
+                    .attr('aria-label', `رنگ ${color}`)
+                    .attr('style', `background: ${color}`),
+                  value: color,
+                })
+                .children(
+                  config.selected === color
+                    ? checkIcon(h, 'size-5')
+                    : undefined,
+                ),
             ),
           ),
     }),
@@ -725,7 +745,7 @@ const iconPicker = <M>(
     readonly onSelect: (icon: string) => M
   },
 ) =>
-  h.fieldset.class('m-0 grid gap-1.5 border-0 p-0').children(
+  h.fieldset.class('m-0 grid min-w-0 gap-1.5 border-0 p-0').children(
     h.legend
       .class('p-0 text-sm font-medium text-base-content/70')
       .children('نماد'),
@@ -742,7 +762,9 @@ const iconPicker = <M>(
       view: group =>
         group
           .root(
-            h.div.class('flex flex-wrap gap-1.5').attr('aria-label', 'نماد'),
+            h.div
+              .class('grid grid-cols-4 justify-items-center gap-2')
+              .attr('aria-label', 'نماد'),
           )
           .children(
             ICON_CHOICES.map(icon =>
@@ -795,16 +817,18 @@ const segmentedField = <Value extends string>(
         Picked: ({ value }) => config.onPick(value),
       },
       view: group =>
-        group.root(h.div.class('segmented')).children(
-          config.items.map(item =>
-            group
-              .radio({
-                element: h.button.class(SEGMENTED_OPTION_CLASS),
-                value: item.value,
-              })
-              .children(item.label),
+        group
+          .root(h.div.class('segmented').attr('aria-label', config.label))
+          .children(
+            config.items.map(item =>
+              group
+                .radio({
+                  element: h.button.class(SEGMENTED_OPTION_CLASS),
+                  value: item.value,
+                })
+                .children(item.label),
+            ),
           ),
-        ),
     }),
   )
 
@@ -824,98 +848,107 @@ const listCard = (
   const tileStyle =
     list.color === null
       ? undefined
-      : `background: color-mix(in oklch, ${list.color} 16%, var(--color-base-100)); color: color-mix(in oklch, ${list.color} 75%, var(--color-base-content))`
+      : `background: color-mix(in oklch, ${list.color} 16%, var(--color-base-100))`
 
   return h.article
     .key(list.id)
     .class(
-      'grid min-w-0 gap-3 rounded-3xl border border-base-300/80 bg-base-100 p-4 shadow-soft transition-colors hover:bg-base-200/30',
+      'panel relative grid min-w-0 grid-cols-1 grid-rows-[auto_1fr_auto] gap-3 p-4 transition-shadow hover:shadow-lift sm:p-5',
     )
     .children(
-      h.div.class('flex min-w-0 items-start gap-3').children(
-        h.a
-          .attr('href', AppRoute.List.href({ params: { listId: list.id } }))
+      h.div.class('flex min-w-0 items-center gap-3').children(
+        h.span
+          .attr('aria-hidden', 'true')
+          .attr('style', tileStyle)
           .class(
-            'flex min-w-0 flex-1 cursor-pointer items-start gap-3 no-underline',
+            'grid size-11 flex-none place-items-center rounded-2xl bg-primary/10 text-xl text-primary',
           )
-          .children(
-            h.span
-              .attr('aria-hidden', 'true')
-              .attr('style', tileStyle)
-              .class(
-                classNames(
-                  'grid size-11 flex-none place-items-center rounded-2xl text-[1.15rem]',
-                  list.color === null
-                    ? 'bg-base-200 text-base-content/70'
-                    : undefined,
-                ),
-              )
-              .children(
-                list.icon === null ? folderIcon(h, 'size-5') : list.icon,
-              ),
-            h.span
-              .class('grid min-w-0 flex-1 gap-1')
-              .children(
-                h.h3
-                  .class('m-0 flex min-w-0 flex-wrap items-center gap-2')
+          .children(list.icon === null ? folderIcon(h, 'size-5') : list.icon),
+        h.div.class('grid min-w-0 flex-1 grid-cols-1 gap-0.5').children(
+          h.h3
+            .class('m-0 text-[1.0625rem] leading-7 font-bold wrap-anywhere')
+            .children(
+              h.a
+                .attr(
+                  'href',
+                  AppRoute.List.href({ params: { listId: list.id } }),
+                )
+                .class(
+                  'rounded-md no-underline after:absolute after:inset-0 after:rounded-2xl hover:text-primary',
+                )
+                .children(list.title),
+            ),
+          h.span
+            .class(
+              'flex items-center gap-1 text-[0.8125rem] text-base-content/75',
+            )
+            .children(
+              list.visibility === 'private'
+                ? lockIcon(h, 'size-3.5')
+                : undefined,
+              list.visibility === 'private' ? 'خصوصی' : 'مشترک با خانه',
+            ),
+        ),
+        actionButton(h, {
+          onClick: ListsMessage.ClickedDeleteList({
+            listId: list.id,
+            title: list.title,
+            itemIds,
+          }),
+          variant: 'ghost',
+          square: true,
+          class:
+            'relative size-11 text-base-content/65 hover:bg-error/10 hover:text-error',
+          ariaLabel: `حذف فهرست ${list.title}`,
+          title: 'حذف فهرست',
+        }).children(trashIcon(h, 'size-[1.125rem]')),
+      ),
+      entry.preview.length === 0
+        ? h.p
+            .class(
+              'm-0 self-center py-2 text-sm leading-7 text-base-content/75',
+            )
+            .children(
+              total === 0
+                ? 'هنوز موردی اضافه نکرده‌اید.'
+                : 'همهٔ موارد انجام شده‌اند.',
+            )
+        : h.ul
+            .class('m-0 grid list-none content-start gap-1 p-0')
+            .children(
+              entry.preview.map(name =>
+                h.li
+                  .class('flex min-w-0 items-center gap-2 text-sm leading-7')
                   .children(
                     h.span
-                      .class(
-                        'min-w-0 text-[1rem] leading-7 font-semibold break-words',
-                      )
-                      .children(list.title),
-                    list.visibility === 'private'
-                      ? h.span
-                          .class('badge badge-ghost badge-sm gap-1')
-                          .children(lockIcon(h, 'size-3'), 'خصوصی')
-                      : undefined,
+                      .attr('aria-hidden', 'true')
+                      .class('size-1.5 flex-none rounded-full bg-primary/65'),
+                    h.span.class('truncate').children(name),
                   ),
-                h.p
-                  .class(
-                    'm-0 text-[0.78rem] leading-6 break-words text-base-content/70',
-                  )
-                  .children(
-                    `${localizeDigits(entry.open)} کار باز از ${localizeDigits(total)}`,
-                  ),
-                entry.preview.length === 0
-                  ? undefined
-                  : h.span
-                      .class(
-                        'm-0 line-clamp-2 text-[0.78rem] leading-6 text-base-content/70',
-                      )
-                      .children(entry.preview.join(' · ')),
               ),
-          ),
-        h.span
-          .class(
-            'shrink-0 self-center text-xs tabular-nums text-base-content/70',
-          )
-          .children(percent === null ? 'خالی' : `${localizeDigits(percent)}٪`),
-      ),
-      h.div.class('flex flex-wrap items-center justify-end gap-1.5').children(
-        isPending ? pendingBadge(h) : undefined,
-        hasSyncError ? errorBadge(h) : undefined,
-        h.details.class('min-w-0').children(
-          h.summary
-            .class(
-              'flex min-h-11 cursor-pointer items-center px-3 text-sm text-primary',
-            )
-            .children('بیشتر'),
-          h.div.class('flex flex-wrap gap-2').children(
-            actionButton(h, {
-              onClick: ListsMessage.ClickedDeleteList({
-                listId: list.id,
-                title: list.title,
-                itemIds,
-              }),
-              size: 'sm',
-              variant: 'ghost',
-              class: 'text-error',
-              ariaLabel: `حذف فهرست ${list.title}`,
-            }).children('حذف'),
-          ),
+            ),
+      h.div
+        .class('grid grid-cols-1 gap-2')
+        .children(
+          isPending || hasSyncError
+            ? h.div
+                .class('flex flex-wrap gap-2')
+                .children(
+                  isPending ? pendingBadge(h) : undefined,
+                  hasSyncError ? errorBadge(h) : undefined,
+                )
+            : undefined,
+          percent === null
+            ? undefined
+            : progressBar(
+                h,
+                list.id,
+                total,
+                entry.done,
+                `${localizeDigits(entry.done)} از ${localizeDigits(total)} انجام‌شده`,
+                `${localizeDigits(percent)}٪`,
+              ),
         ),
-      ),
     )
 }
 
@@ -942,7 +975,7 @@ const createListDialog = (h: Html.H<ListsMessage>, model: ListsModel) =>
                   h.p.class('m-0 text-sm leading-7 text-base-content/70'),
                 )
                 .children(
-                  'عنوان، رنگ و نماد را انتخاب کنید. هر تغییر اول روی همین دستگاه ذخیره می‌شود.',
+                  'فهرست را با خانه به اشتراک بگذارید یا خصوصی نگه دارید.',
                 ),
               Form(h, {
                 onEmit: { Submitted: () => ListsMessage.SubmittedCreateList() },
@@ -990,7 +1023,9 @@ const createListDialog = (h: Html.H<ListsMessage>, model: ListsModel) =>
                       },
                       view: checkbox =>
                         h.label
-                          .class('flex items-center gap-2 text-sm')
+                          .class(
+                            'flex min-h-11 cursor-pointer items-center gap-2 text-sm',
+                          )
                           .children(
                             checkbox
                               .root(h.button.class('form-check'))
@@ -1046,48 +1081,35 @@ const listsIndexView = (
 
   const maybePendingDelete = Option.getOrUndefined(model.maybePendingDelete)
 
-  return h.div.class('page-wrap grid max-w-6xl gap-4').children(
+  return h.div.class('page-wrap grid max-w-6xl grid-cols-1 gap-5').children(
     PageHeader(h, {
       title: 'فهرست‌ها',
       subtitle:
         summaries.length === 0
-          ? 'کارها را در فهرست‌ها دسته‌بندی کنید.'
-          : `${localizeDigits(summaries.length)} فهرست در خانه`,
+          ? 'خرید، سفر و کارهای خانه'
+          : `${localizeDigits(summaries.length)} فهرست · ${localizeDigits(Array.reduce(summaries, 0, (total, entry) => total + entry.open))} مورد باقی‌مانده`,
       actions: DialogTrigger(h, {
         props: { open: model.isCreateOpen, popupId: 'lists-create' },
         onPress: ListsMessage.RequestedOpenCreate({}),
       })
-        .class('btn btn-primary gap-1.5')
+        .class('btn btn-primary min-h-11 gap-1.5')
         .children(plusIcon(h, 'size-4'), 'فهرست تازه'),
     }),
-    snapshot.isOnline
+    snapshot.isOnline && snapshot.pending === 0
       ? undefined
       : h.p
           .attr('role', 'status')
-          .class('notice notice-warning m-0')
+          .class('soft-note m-0')
           .children(
-            'آفلاین هستید: ساخت فهرست و افزودن مورد کار می‌کند و بعداً همگام می‌شود.',
+            snapshot.isOnline
+              ? `${localizeDigits(snapshot.pending)} تغییر در صف همگام‌سازی است.`
+              : 'آفلاین هستید. همگام‌سازی پس از اتصال.',
           ),
-    snapshot.pending > 0
-      ? h.p
-          .attr('role', 'status')
-          .attr('aria-live', 'polite')
-          .class('m-0 text-[0.78rem] leading-6 text-base-content/70')
-          .children(
-            `${localizeDigits(snapshot.pending)} تغییر در صف همگام‌سازی است.`,
-          )
-      : undefined,
-    h.section.class('grid gap-3').children(
-      summaries.length === 0
-        ? undefined
-        : h.div
-            .class('flex flex-wrap items-baseline justify-between gap-2')
-            .children(
-              h.h2.class('m-0 text-lg font-bold').children('همه‌ی فهرست‌ها'),
-              h.span
-                .class('text-[0.8rem] text-base-content/70')
-                .children(`${localizeDigits(summaries.length)} فهرست`),
-            ),
+    model.isCreateOpen
+      ? undefined
+      : InlineAlert(h, Option.getOrUndefined(model.maybeError)),
+    h.section.class('grid min-w-0 grid-cols-1 gap-3').children(
+      h.h2.class('sr-only').children('همه‌ی فهرست‌ها'),
       summaries.length === 0
         ? EmptyState(h, {
             title: 'هنوز فهرستی ندارید',
@@ -1105,7 +1127,9 @@ const listsIndexView = (
             ),
           })
         : h.div
-            .class('grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-3')
+            .class(
+              'grid min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-4',
+            )
             .children(
               summaries.map(entry =>
                 listCard(
@@ -1203,7 +1227,7 @@ const editListDialog = (
                           ListDetailMessage.SelectedEditIcon({ icon }),
                       }),
                     ),
-                    h.div.class('grid gap-3 sm:grid-cols-3').children(
+                    h.div.class('grid min-w-0 grid-cols-1 gap-3').children(
                       segmentedField(h, SortRadioGroup, {
                         key: 'list-sort',
                         label: 'مرتب‌سازی',
@@ -1356,10 +1380,12 @@ const itemMenu = (
       h.div.class('flex-none').children(
         menu
           .trigger({
-            element: h.button.class('btn btn-ghost btn-sm btn-square'),
+            element: h.button.class(
+              'btn btn-ghost btn-square size-11 text-base-content/70 aria-expanded:bg-base-200',
+            ),
           })
           .attr('aria-label', `دستورهای ${item.name}`)
-          .children('⋮'),
+          .children(moreIcon(h, 'size-5')),
         menu.positioner(h.div).children(
           menu.popup(h.div.class('float-card w-44 p-1')).children(
             ITEM_ACTIONS.map(action =>
@@ -1394,7 +1420,7 @@ const itemRow = (
 
   return row
     .class(
-      'flex min-w-0 items-center gap-3 px-3 py-2 transition-colors hover:bg-base-content/[0.03]',
+      'flex min-w-0 scroll-mt-40 items-center px-1.5 py-1.5 transition-colors hover:bg-base-200/50 sm:px-3',
     )
     .children(
       sortable === undefined
@@ -1424,13 +1450,21 @@ const itemRow = (
             .root(
               h.button
                 .class(
-                  'relative grid size-6 flex-none place-items-center rounded-full border-[1.5px] border-base-300 bg-base-100 text-[0.72rem] text-transparent transition-colors aria-checked:border-secondary aria-checked:bg-secondary aria-checked:text-secondary-content before:absolute before:-inset-2 before:content-[""]',
+                  'group grid size-11 flex-none cursor-pointer place-items-center rounded-full',
                 )
                 .attr('aria-label', `تیک ${item.name}`),
             )
-            .children(checkbox.indicator(h.span).children('✓')),
+            .children(
+              checkbox
+                .indicator(
+                  h.span.class(
+                    'grid size-[1.3125rem] place-items-center rounded-full border-[1.5px] border-base-content/50 transition-colors group-hover:border-primary group-focus-visible:border-primary data-[checked]:border-primary data-[checked]:bg-primary data-[checked]:text-primary-content',
+                  ),
+                )
+                .children(item.done ? checkIcon(h, 'size-4') : undefined),
+            ),
       }),
-      h.div.class('grid min-w-0 flex-1 gap-0.5').children(
+      h.div.class('grid min-w-0 flex-1 grid-cols-1').children(
         h.button
           .attr('type', 'button')
           .attr('aria-label', `ویرایش ${item.name}`)
@@ -1443,13 +1477,13 @@ const itemRow = (
           )
           .class(
             item.done
-              ? 'min-h-10 min-w-0 cursor-pointer text-start break-words leading-7 hover:text-primary text-base-content/70 line-through'
-              : 'min-h-10 min-w-0 cursor-pointer text-start break-words leading-7 hover:text-primary',
+              ? 'min-h-11 min-w-0 cursor-pointer text-start text-base leading-7 wrap-anywhere hover:text-primary text-base-content/70 line-through'
+              : 'min-h-11 min-w-0 cursor-pointer text-start text-base leading-7 wrap-anywhere hover:text-primary',
           )
           .children(item.name),
         h.div
           .class(
-            'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[0.72rem] text-base-content/70',
+            'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[0.8125rem] text-base-content/75 empty:hidden',
           )
           .children(
             item.hasSyncError
@@ -1464,35 +1498,43 @@ const itemRow = (
     )
 }
 
-const progressBar = (
-  h: Html.H<ListDetailMessage>,
+const progressBar = <M>(
+  h: Html.H<M>,
+  listId: string,
   total: number,
   done: number,
+  label = 'انجام‌شده',
+  value = `${localizeDigits(done)} از ${localizeDigits(total)}`,
 ) =>
   Progress(h, {
-    props: { value: done, max: total === 0 ? 1 : total },
+    key: listId,
+    props: { value: done, max: total === 0 ? 1 : total, valueText: value },
     view: progress =>
       progress
         .root(h.div.class('grid gap-1'))
         .children(
           h.div
-            .class('flex items-center justify-between text-xs')
+            .class(
+              'flex flex-wrap items-center justify-between gap-1 text-[0.8125rem] font-medium tabular-nums',
+            )
             .children(
               progress
                 .label(h.span.class('text-base-content/70'))
-                .children('پیشرفت'),
+                .children(label),
               progress
                 .value(h.span.class('text-base-content/70'))
-                .children(
-                  `${localizeDigits(done)} از ${localizeDigits(total)}`,
-                ),
+                .children(value),
             ),
           progress
             .track(
               h.div.class('h-1.5 overflow-hidden rounded-full bg-base-300'),
             )
             .children(
-              progress.indicator(h.div.class('h-full rounded-full bg-primary')),
+              progress.indicator(
+                h.div.class(
+                  'h-full rounded-full bg-primary motion-safe:transition-[width] motion-safe:duration-200',
+                ),
+              ),
             ),
         ),
   })
@@ -1501,9 +1543,9 @@ const backLink = (h: Html.H<ListDetailMessage>) =>
   h.a
     .attr('href', AppRoute.Lists.href())
     .class(
-      'inline-flex min-h-10 flex-none items-center rounded-full border border-base-300 bg-base-100 px-3 py-0.5 text-[0.78rem] text-base-content/70 transition-colors hover:border-primary hover:text-primary sm:min-h-8',
+      'inline-flex min-h-11 flex-none items-center gap-1 rounded-md text-sm font-medium text-primary no-underline hover:underline',
     )
-    .children('→ همه‌ی فهرست‌ها')
+    .children(chevronRightIcon(h, 'size-4'), 'همه‌ی فهرست‌ها')
 
 const detailBody = (
   h: Html.H<ListDetailMessage>,
@@ -1547,20 +1589,24 @@ const detailBody = (
       },
     )
 
-  return h.div.class('grid min-w-0 gap-4').children(
+  return h.div.class('grid min-w-0 grid-cols-1 gap-4').children(
     PageHeader(h, {
       title: list.title,
-      subtitle: `${localizeDigits(itemsView.total)} مورد · ${localizeDigits(
-        itemsView.doneCount,
-      )} انجام‌شده${list.visibility === 'private' ? ' · خصوصی' : ''}`,
+      subtitle: `${list.visibility === 'private' ? 'خصوصی' : 'مشترک با خانه'} · ${localizeDigits(itemsView.total - itemsView.doneCount)} مورد باقی‌مانده`,
       actions: h.div.class('flex flex-wrap items-center gap-1.5').children(
-        h.details.class('min-w-0').children(
+        h.details.class('group min-w-0').children(
           h.summary
             .class(
-              'flex min-h-11 cursor-pointer items-center px-3 text-sm text-primary',
+              'btn btn-outline min-h-11 cursor-pointer list-none px-3 text-sm',
             )
-            .children('بیشتر'),
-          h.div.class('flex flex-wrap gap-2').children(
+            .children(
+              'بیشتر',
+              chevronDownIcon(
+                h,
+                'size-4 transition-transform group-open:rotate-180',
+              ),
+            ),
+          h.div.class('mt-2 flex flex-wrap gap-2').children(
             DialogTrigger(h, {
               props: { open: model.isEditOpen, popupId: 'list-edit' },
               onPress: ListDetailMessage.RequestedOpenEdit({
@@ -1572,12 +1618,12 @@ const detailBody = (
                 visibility: list.visibility,
               }),
             })
-              .class('btn btn-soft btn-sm')
+              .class('btn btn-soft min-h-11')
               .children('ویرایش فهرست'),
             actionButton(h, {
               size: 'sm',
               variant: 'ghost',
-              class: 'text-error',
+              class: 'min-h-11 text-error',
               disabled: model.isDeletingList,
               onClick: ListDetailMessage.ClickedDeleteList({
                 listId: list.id,
@@ -1590,11 +1636,11 @@ const detailBody = (
       ),
     }),
     itemsView.total > 0
-      ? progressBar(h, itemsView.total, itemsView.doneCount)
+      ? progressBar(h, list.id, itemsView.total, itemsView.doneCount)
       : undefined,
     h.div
       .class(
-        'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[0.72rem] text-base-content/70 empty:hidden',
+        'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[0.8125rem] text-base-content/75 empty:hidden',
       )
       .attr('aria-live', 'polite')
       .children(
@@ -1611,7 +1657,7 @@ const detailBody = (
     InlineAlert(h, Option.getOrUndefined(model.maybeDetailError)),
     h.section
       .class(
-        'composer panel sticky top-16 z-10 grid grid-cols-1 gap-2 p-3 sm:top-20',
+        'composer panel sticky top-16 z-10 grid grid-cols-1 gap-2 p-3 lg:top-3',
       )
       .attr('aria-labelledby', 'lists-entry-title')
       .children(
@@ -1643,9 +1689,13 @@ const detailBody = (
       ),
     itemsView.visible.length === 0
       ? itemsView.total === 0
-        ? undefined
+        ? EmptyState(h, {
+            title: 'فهرست خالی است',
+            description: 'نام اولین مورد را در کادر بالا بنویسید.',
+            icon: folderIcon(h, 'size-6'),
+          })
         : EmptyState(h, 'همه‌ی موارد انجام شده‌اند.')
-      : h.div.class('grid gap-2').children(
+      : h.div.class('grid min-w-0 grid-cols-1 gap-2').children(
           list.sort === 'manual'
             ? SortableList(h, {
                 key: 'list-items-sortable',
@@ -1673,7 +1723,7 @@ const detailBody = (
                       .list(
                         h.ul
                           .class(
-                            'panel m-0 list-none divide-y divide-base-300 overflow-hidden p-0',
+                            'panel m-0 list-none divide-y divide-base-300/75 overflow-hidden p-0',
                           )
                           .attr('aria-label', 'موارد فهرست'),
                       )
@@ -1702,7 +1752,7 @@ const detailBody = (
               })
             : h.ul
                 .class(
-                  'panel m-0 list-none divide-y divide-base-300 overflow-hidden p-0',
+                  'panel m-0 list-none divide-y divide-base-300/75 overflow-hidden p-0',
                 )
                 .attr('aria-label', 'موارد فهرست')
                 .children(
@@ -1719,9 +1769,11 @@ const detailBody = (
                 ),
           list.sort === 'manual' && itemsView.visible.length > 1
             ? h.p
-                .class('m-0 text-center text-xs leading-6 text-base-content/65')
+                .class(
+                  'm-0 text-center text-[0.8125rem] leading-6 text-base-content/75',
+                )
                 .children(
-                  'برای تغییر ترتیب، دستهٔ کنار هر مورد را بکشید یا از کلیدهای بالا و پایین استفاده کنید.',
+                  'دستهٔ هر مورد را بکشید یا با کلیدهای بالا و پایین جابه‌جا کنید.',
                 )
             : undefined,
         ),
@@ -1760,12 +1812,17 @@ const listDetailView = (
 ) => {
   const maybeList = findListRow(snapshot.mirror.lists, listId)
 
-  return h.div.class('page-wrap grid max-w-4xl gap-4').children(
+  return h.div.class('page-wrap grid max-w-4xl grid-cols-1 gap-3').children(
     h.div.class('flex flex-wrap gap-1.5').children(backLink(h)),
     Option.match(maybeList, {
       onNone: () =>
         snapshot.hasSyncedOnce
-          ? loadingState(h, 'این فهرست پیدا نشد یا حذف شده است.')
+          ? EmptyState(h, {
+              title: 'فهرست پیدا نشد',
+              description:
+                'ممکن است حذف شده باشد یا دیگر به آن دسترسی نداشته باشید.',
+              icon: folderIcon(h, 'size-6'),
+            })
           : loadingState(h, 'در حال آماده‌سازی فهرست…'),
       onSome: list => detailBody(h, model, snapshot, list),
     }),

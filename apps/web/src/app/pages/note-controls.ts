@@ -4,11 +4,13 @@ import { Menu, Select } from 'effect/ui/kit'
 
 import { buildVariantInsensitivePattern } from '@tali/domain'
 
+import type { Format } from '../../lib/note-markdown'
 import { type NoteSearchSegment } from '../../lib/note-search'
 import type { TagRow } from '../../mirror'
 import { pendingIdsOf } from '../../mirror'
 import { Preferences } from '../../preferences-model'
-import { moreIcon, checkIcon, chevronDownIcon } from '../ui/icons'
+import { actionButton } from '../ui/button'
+import { moreIcon, checkIcon, chevronDownIcon, sparklesIcon } from '../ui/icons'
 
 // VIEW HELPERS
 
@@ -118,7 +120,9 @@ export const tagPicker = <M>(
           select.positioner(h.div).children(
             select
               .popup(h.div)
-              .class('float-card w-56 p-1')
+              .class(
+                'float-card z-50 max-h-[60dvh] w-56 max-w-[85vw] overflow-y-auto p-1',
+              )
               .children(
                 Array.map(tagItems(tags), item =>
                   select
@@ -194,20 +198,26 @@ export const noteMenu = <M>(
           .attr('aria-label', config.label)
           .children(moreIcon(h, 'size-5')),
         menu.positioner(h.div).children(
-          menu.popup(h.div.class('float-card w-56 p-1')).children(
-            config.actions.map(action =>
-              menu
-                .item({
-                  element: h.div.class(
-                    action.value === 'trash'
-                      ? 'menu-option min-h-11 text-error'
-                      : 'menu-option min-h-11',
-                  ),
-                  value: action.value,
-                })
-                .children(action.label),
+          menu
+            .popup(
+              h.div.class(
+                'float-card z-50 max-h-[60dvh] w-56 max-w-[85vw] overflow-y-auto p-1',
+              ),
+            )
+            .children(
+              config.actions.map(action =>
+                menu
+                  .item({
+                    element: h.div.class(
+                      action.value === 'trash'
+                        ? 'menu-option min-h-11 text-error'
+                        : 'menu-option min-h-11',
+                    ),
+                    value: action.value,
+                  })
+                  .children(action.label),
+              ),
             ),
-          ),
         ),
       ),
   })
@@ -217,3 +227,82 @@ export const ContextProps = {
   preferences: Schema.optional(Preferences),
   householdId: Schema.optional(Schema.String),
 }
+
+const formats: ReadonlyArray<{ format: Format; label: string; path: string }> =
+  [
+    { format: 'heading', label: 'تیتر', path: 'M5 5v14M19 5v14M5 12h14' },
+    {
+      format: 'bold',
+      label: 'پررنگ',
+      path: 'M6 4h7a4 4 0 0 1 0 8H6zM6 12h9a4 4 0 0 1 0 8H6z',
+    },
+    { format: 'italic', label: 'مورب', path: 'M10 4h9M5 20h9M15 4 9 20' },
+    {
+      format: 'link',
+      label: 'پیوند',
+      path: 'M10 14l4-4M7.5 10 5 12.5a4.6 4.6 0 0 0 6.5 6.5l2.5-2.5M10 7.5 12.5 5a4.6 4.6 0 0 1 6.5 6.5L16.5 14',
+    },
+    {
+      format: 'bullet',
+      label: 'فهرست',
+      path: 'M4 5h11M4 12h11M4 19h11M20 5h.3M20 12h.3M20 19h.3',
+    },
+    {
+      format: 'ordered',
+      label: 'فهرست شماره‌دار',
+      path: 'M3 7h10M3 17h10M17 5l1-1v6M16.5 15a2 2 0 1 1 3.5 1.5L16.5 20h4',
+    },
+    {
+      format: 'check',
+      label: 'چک‌لیست',
+      path: 'M3 6.5h9M3 17.5h9m3-12 2 2 4-4m-6 13 2 2 4-4',
+    },
+  ]
+
+export const noteToolbar = <M>(
+  h: Html.H<M>,
+  options: {
+    readonly onFormat: (format: Format) => M
+    readonly onConvert?: M | undefined
+    readonly disabled: boolean
+  },
+) =>
+  h.div
+    .attr('role', 'group')
+    .attr('aria-label', 'قالب‌بندی نوشته')
+    .class('note-tools')
+    .children(
+      formats.map(({ format, label, path }) =>
+        actionButton(h, {
+          variant: 'ghost',
+          ariaLabel: label,
+          title: label,
+          disabled: options.disabled,
+          onClick: options.onFormat(format),
+        }).children(
+          h.svg
+            .class('size-5')
+            .attr('aria-hidden', 'true')
+            .attr('viewBox', '0 0 24 24')
+            .attr('fill', 'none')
+            .attr('stroke', 'currentColor')
+            .attr('stroke-linecap', 'round')
+            .attr('stroke-linejoin', 'round')
+            .attr('stroke-width', format === 'bold' ? '3' : '1.85')
+            .children(h.path.attr('d', path)),
+        ),
+      ),
+      options.onConvert === undefined
+        ? undefined
+        : actionButton(h, {
+            variant: 'ghost',
+            class: 'note-convert',
+            ariaLabel: 'تبدیل انتخاب…',
+            title: 'تبدیل متن انتخاب‌شده به کار یا خرید',
+            disabled: options.disabled,
+            onClick: options.onConvert,
+          }).children(
+            sparklesIcon(h, 'size-5'),
+            h.span.children('تبدیل انتخاب…'),
+          ),
+    )

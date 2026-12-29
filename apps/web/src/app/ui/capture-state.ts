@@ -36,7 +36,6 @@ export type Selector = typeof Selector.Type
 export const CaptureModel = Schema.Struct({
   kind: CaptureKind,
   drafts: CaptureDrafts,
-  expanded: Schema.Boolean,
   details: Schema.Boolean,
   select: Schema.NullOr(Selector),
   picker: Schema.NullOr(Picker),
@@ -62,7 +61,6 @@ export const CaptureModel = Schema.Struct({
 export type CaptureModel = typeof CaptureModel.Type
 
 export const Message = UiSchema.TaggedEnum({
-  FocusedEntry: {},
   RequestedEntry: {},
   DismissedEntry: {},
   ChangedVisibility: { offscreen: Schema.Boolean, height: Schema.Finite },
