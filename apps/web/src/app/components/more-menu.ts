@@ -65,15 +65,15 @@ export const MoreMenu = <M>(
       return navigation
         .root(h.nav.attr('aria-label', 'بخش‌های بیشتر').class('relative w-full'))
         .children(
-          navigation.list(h.ul.class('grid')).children(
-            navigation.item(h.li).children(
+          navigation.list(h.ul.class('grid min-w-0 grid-cols-1')).children(
+            navigation.item(h.li.class('min-w-0')).children(
               navigation
                 .trigger({
                   element: h.button
                     .attr('type', 'button')
                     .class(
                       classNames(
-                        'flex min-h-[3.25rem] w-full cursor-pointer flex-col items-center justify-center gap-0.5 py-2.5 text-[0.68rem] font-medium',
+                        'flex min-h-[3.25rem] w-full min-w-0 cursor-pointer flex-col wrap-anywhere items-center justify-center gap-0.5 py-2.5 text-[0.68rem] font-medium',
                         isActive ? 'text-primary' : 'text-base-content/70',
                       ),
                     ),
@@ -83,7 +83,7 @@ export const MoreMenu = <M>(
                   h.span
                     .class(
                       classNames(
-                        'flex h-7 w-12 items-center justify-center rounded-full transition-colors',
+                        'flex h-7 w-12 max-w-full items-center justify-center rounded-full transition-colors',
                         isActive ? 'bg-primary/10 text-primary' : undefined,
                       ),
                     )
@@ -96,7 +96,7 @@ export const MoreMenu = <M>(
             navigation.positioner(h.div).children(
               navigation
                 .popup(h.div)
-                .class('float-card z-[55] w-52 p-1.5')
+                .class('float-card z-[55] w-52 max-w-[90vw] p-1.5')
                 .children(
                   navigation
                     .viewport(h.div.class('grid gap-0.5'))

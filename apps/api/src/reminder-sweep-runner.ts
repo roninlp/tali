@@ -13,7 +13,11 @@ import {
 import { d1Layer } from './http-layer.js'
 import { OccasionServiceLive } from './occasion-service.js'
 import { ReminderServiceLive } from './reminder-service.js'
-import { ReminderSweep, ReminderSweepLive } from './reminder-sweep.js'
+import {
+  ReminderSweep,
+  ReminderSweepLive,
+  type DeliveryBatch,
+} from './reminder-sweep.js'
 import { FEED_RETENTION_MS } from './sync-service.js'
 
 /**
@@ -24,13 +28,13 @@ import { FEED_RETENTION_MS } from './sync-service.js'
  * the reminder service's claim seam, the three repositories it reads and the
  * push gateway — around the same D1 binding the fetch handler uses.
  *
- * `env.DB` is the only infrastructure dependency, so a tick costs the same
- * three indexed reads and two batches whether it came from a cron, the dev
- * trigger or a test.
+ * Cron publishes overflow to the queue. The dev route and isolated
+ * environments without a queue retain bounded inline delivery.
  */
 
 export interface SweepEnv {
   readonly DB: D1Database
+  readonly REMINDER_DELIVERIES?: Queue<DeliveryBatch>
   readonly VAPID_PRIVATE_KEY?: string
   readonly VAPID_PUBLIC_KEY?: string
   readonly VAPID_SUBJECT?: string
@@ -59,8 +63,8 @@ export const sweepLayer = (db: D1Database, vapid: VapidConfig | null) => {
 }
 
 /**
- * A second, independent chance to enforce the feed window. The purge cron at
- * 03:17 owns retention, but it opts out of retries and only logs a failure; if
+ * A second, independent chance to enforce the feed window. The hourly purge cron
+ * at :17 owns retention, but it opts out of retries and only logs a failure; if
  * it misses, `change_feed` must not grow without bound. The per-minute reminder
  * sweep already builds `SyncRepo`, so one matching minute an hour later is
  * effectively free. The prune is idempotent, so a healthy night pays two
@@ -81,7 +85,17 @@ export const runReminderSweep = (env: SweepEnv, now: string) =>
     Effect.provide(
       Effect.gen(function* () {
         const sweep = yield* ReminderSweep
-        const result = yield* sweep.sweep(now)
+        const queue = env.REMINDER_DELIVERIES
+        const result = yield* sweep.sweep(
+          now,
+          queue
+            ? async batches => {
+                await queue.sendBatch(
+                  batches.map(body => ({ body, contentType: 'json' })),
+                )
+              }
+            : undefined,
+        )
         const at = new Date(now)
         if (
           at.getUTCHours() === FEED_PRUNE_FALLBACK_UTC_HOUR &&
@@ -108,5 +122,17 @@ export const runReminderSweep = (env: SweepEnv, now: string) =>
         return result
       }),
       sweepLayer(env.DB, vapidConfigOf(env)),
+    ),
+  )
+
+/** Queue retries must never claim new fires or republish their own work. */
+export const runReminderDelivery = (
+  env: SweepEnv,
+  batch: DeliveryBatch,
+  now: string,
+) =>
+  Effect.runPromise(
+    Effect.flatMap(ReminderSweep, sweep => sweep.deliver(batch, now)).pipe(
+      Effect.provide(sweepLayer(env.DB, vapidConfigOf(env))),
     ),
   )

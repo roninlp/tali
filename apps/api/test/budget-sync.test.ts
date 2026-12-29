@@ -687,3 +687,125 @@ describe('budget sync guards', () => {
     })
   })
 })
+
+describe('offline budget batches', () => {
+  const scope = { householdId: HOUSEHOLD, userId: USER_A }
+  const date = '2026-10-20'
+  const otherDate = '2026-09-10'
+  const transaction = (day: string) =>
+    entry({
+      entityType: 'budgetTransaction',
+      entityId: uuidV7(),
+      baseVersion: 0,
+      patch: { amount: 12_000, categoryId: uuidV7(), date: day, note: null },
+    })
+
+  it.each([1, 50, 200])(
+    'checks all affected months once for %i expenses and replays without writes',
+    async size => {
+      const h = makeHarness()
+      const entries = Array.from({ length: size }, (_, i) =>
+        transaction(i % 2 === 0 ? date : otherDate),
+      )
+      const result = await push(h, { ...scope, entries })
+      expect(result.results.every(row => row._tag === 'applied')).toBe(true)
+      expect(
+        h.fake.executedSql.filter(sql => sql.includes('FROM budget_months')),
+      ).toHaveLength(1)
+      expect(h.fake.batchStatementCounts).toEqual([size * 3 + 1])
+      expect(h.fake.statementCalls - (size * 3 + 1)).toBeLessThanOrEqual(14)
+      const replay = await push(h, { ...scope, entries })
+      expect(replay.results.every(row => row._tag === 'alreadyApplied')).toBe(
+        true,
+      )
+      expect(h.fake.batchCalls).toBe(1)
+    },
+  )
+
+  it('refuses moves out of and into closed months, including the default date of a create', async () => {
+    const h = makeHarness()
+    const a = transaction(date)
+    const b = transaction(otherDate)
+    await push(h, { ...scope, entries: [a, b] })
+    seedClosedMonth(h.db, budgetMonthKeyOfDate(date), 'closed')
+    const result = await push(h, {
+      ...scope,
+      entries: [
+        entry({
+          entityType: 'budgetTransaction',
+          entityId: a.entityId,
+          baseVersion: 1,
+          patch: { date: otherDate },
+        }),
+        entry({
+          entityType: 'budgetTransaction',
+          entityId: b.entityId,
+          baseVersion: 1,
+          patch: { date },
+        }),
+        entry({
+          entityType: 'budgetTransaction',
+          entityId: uuidV7(),
+          baseVersion: 0,
+          patch: { amount: 200, categoryId: uuidV7() },
+        }),
+        transaction(otherDate),
+      ],
+    })
+    expect(result.results).toMatchObject([
+      { code: 'BudgetMonthClosed' },
+      { code: 'BudgetMonthClosed' },
+      { code: 'BudgetMonthClosed' },
+      { _tag: 'applied' },
+    ])
+  })
+
+  it('resolves categories, groups and pot balances within the same push', async () => {
+    const h = makeHarness()
+    const categoryId = uuidV7()
+    const potId = uuidV7()
+    const group = () =>
+      entry({
+        entityType: 'budgetGroup',
+        entityId: uuidV7(),
+        baseVersion: 0,
+        patch: { name: 'خرید', categoryIds: [categoryId], defaultAmount: 100 },
+      })
+    const savings = (kind: string, amount: number) =>
+      entry({
+        entityType: 'savingsEntry',
+        entityId: uuidV7(),
+        baseVersion: 0,
+        patch: { potId, date, kind, amount },
+      })
+    const result = await push(h, {
+      ...scope,
+      entries: [
+        entry({
+          entityType: 'budgetCategory',
+          entityId: categoryId,
+          baseVersion: 0,
+          patch: { name: 'غذا', kind: 'expense' },
+        }),
+        group(),
+        group(),
+        savings('deposit', 100),
+        savings('withdrawal', 90),
+        savings('withdrawal', 20),
+      ],
+    })
+    expect(result.results).toMatchObject([
+      { _tag: 'applied' },
+      { _tag: 'applied' },
+      { code: 'BudgetCategoryInMultipleGroups' },
+      { _tag: 'applied' },
+      { _tag: 'applied' },
+      { code: 'SavingsPotInsufficient' },
+    ])
+    expect(
+      h.fake.executedSql.filter(sql =>
+        sql.includes('FROM savings_entries WHERE household_id'),
+      ),
+    ).toHaveLength(1)
+  })
+})

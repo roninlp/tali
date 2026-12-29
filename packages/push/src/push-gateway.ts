@@ -165,6 +165,8 @@ export const makePushGateway = (
         try: () =>
           fetch(input.subscription.endpoint, {
             method: 'POST',
+            // Ten sequential endpoints must fit inside the attempt lease.
+            signal: AbortSignal.timeout(4_000),
             cache: 'no-store',
             // Push services answer directly; a redirect would be an attempt to
             // bounce this server-side POST to another origin (see

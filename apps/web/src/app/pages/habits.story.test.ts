@@ -109,12 +109,14 @@ it.effect('logs today with a tap and clears the busy row', () =>
     story
       .send(
         HabitsMessage.ClickedTapHabit({
+          status: 'partial',
           habitId: HABIT_ID,
           title: habit.title,
         }),
       )
       .expectExact(
         TapHabit.make({
+          status: 'partial',
           habitId: HABIT_ID,
           title: habit.title,
           localDate: '2026-12-02',

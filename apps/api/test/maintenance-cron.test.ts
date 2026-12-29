@@ -412,3 +412,21 @@ describe('nightly maintenance cron', () => {
     expect(r2.objects.size).toBe(0)
   })
 })
+
+it('the independent audit fails closed on a missed night and same-size corruption', async () => {
+  const fake = new FakeD1(makeDatabase())
+  const r2 = new FakeR2()
+  const env = scheduledEnv(fake, r2)
+  const now = '2026-10-23T04:23:00.000Z'
+  await expect(runScheduled(CRON.verifyBackup, now, env)).rejects.toThrow(
+    'backup-manifest-missing',
+  )
+  await runScheduled(CRON.backup, '2026-10-23T03:47:00.000Z', env)
+  await runScheduled(CRON.verifyBackup, now, env)
+  const key = [...r2.objects.keys()].find(name => name.endsWith('.sql'))!
+  const bytes = r2.objects.get(key)!.bytes
+  bytes[0] = 0
+  await expect(runScheduled(CRON.verifyBackup, now, env)).rejects.toThrow(
+    'backup-checksum-mismatch',
+  )
+})

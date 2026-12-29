@@ -8,13 +8,8 @@ import { makeHarnessCore } from './harness.js'
 /**
  * Registry coverage (#117).
  *
- * `SYNC_ENTITY_TYPES`'s `satisfies ReadonlyArray<SyncEntityType>` already
- * validates the registry's advertised key list against the domain's list at
- * compile time (the domain union is built from that list, so a type removed
- * there breaks this package's build). What the type checker cannot see is
- * the hand-written `definitions` array inside `makeSyncRegistry`, so this
- * suite asserts the two agree: every advertised entity type has a definition,
- * no definition is unadvertised, and none is duplicated.
+ * The factory map covers the domain union at compile time. Exercise every
+ * factory as well, so duplicate or mislabeled definitions cannot pass.
  */
 
 const registry = async () => {

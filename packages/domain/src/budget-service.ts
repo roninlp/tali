@@ -37,6 +37,11 @@ export class BudgetMonthStale extends Schema.TaggedError<BudgetMonthStale>()(
   { monthKey: Schema.String },
 ) {}
 
+export class BudgetCategoryUnresolved extends Schema.TaggedError<BudgetCategoryUnresolved>()(
+  'BudgetCategoryUnresolved',
+  { monthKey: Schema.String, categoryId: Schema.String },
+) {}
+
 export class BudgetMonthClosed extends Schema.TaggedError<BudgetMonthClosed>()(
   'BudgetMonthClosed',
   { monthKey: Schema.String },
@@ -72,6 +77,7 @@ export const BudgetServiceError = Schema.Union([
   BudgetForbidden,
   BudgetConflict,
   BudgetMonthStale,
+  BudgetCategoryUnresolved,
   BudgetMonthClosed,
   BudgetMonthNotClosed,
   BudgetLeftoverPending,

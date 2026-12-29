@@ -94,14 +94,8 @@ import { unchangedExcept } from './patch-compare.js'
  */
 
 /**
- * Creates per sweep tick (#61). A household has a handful of occasions and each
- * one fires once a year, so the steady state is zero; the cap only bounds the
- * first tick after a burst of new occasions. It is deliberately tiny: one
- * `ReminderService.create` is ~7 statements (replay + link read + entity/feed/
- * ledger batch + applied check), and the same tick may carry ten claims, ten
- * pushes and their outcome batch inside D1's Free-plan 50-statement ceiling
- * (ADR-0005 §9). Anything over the cap is still due next minute — well inside
- * the 15-minute horizon.
+ * Each new occasion reminder uses the regular service write path. Bound
+ * those writes separately from ledger claims and queued push deliveries.
  */
 const MATERIALISE_LIMIT = 1
 
@@ -768,17 +762,8 @@ export class OccasionService extends Context.Service<OccasionService>()(
           })
         })
 
-      /**
-       * The sweep's materialisation pass (#61): every household's due advance
-       * reminders, in one discovery read plus one indexed dedupe read per
-       * household that actually has due drafts.
-       *
-       * `listAdvanceReminderSources` finds the occasions across households without
-       * scanning reminder rows; each household's dedupe read is scoped to its
-       * `household_id` index and includes tombstones, so a deleted reminder is not
-       * resurrected. `limit` bounds creates for the whole tick; the rest are still
-       * due on the next one.
-       */
+      /** Every selected source either advances, or remains due until the
+       * bounded create budget can serve it. Tombstones count as firings. */
       const materialiseDue = (input: {
         readonly range: OccasionRange
         readonly limit?: number
@@ -789,44 +774,89 @@ export class OccasionService extends Context.Service<OccasionService>()(
         Effect.gen(function* () {
           yield* validateRange(input.range)
           const sources = yield* occasions
-            .listAdvanceReminderSources(MATERIALISE_SCAN_LIMIT)
+            .listAdvanceReminderSources(input.range.to, MATERIALISE_SCAN_LIMIT)
             .pipe(Effect.orDie)
           if (sources.length === 0) return []
 
-          const byHousehold = new Map<string, Array<Occasion>>()
-          for (const row of sources) {
-            const group = byHousehold.get(row.householdId) ?? []
-            group.push(row)
-            byHousehold.set(row.householdId, group)
-          }
-
+          const byId = new Map(sources.map(row => [String(row.id), row]))
+          const drafts = occasionAdvanceReminders({
+            occasions: sources,
+            range: input.range,
+          })
+          const firings = drafts.map(draft => ({
+            householdId: byId.get(draft.occasionId)!.householdId,
+            occasionId: draft.occasionId,
+            fireAt: new Date(draft.fireAt).toISOString(),
+          }))
+          const existing =
+            firings.length === 0
+              ? []
+              : yield* occasions.existingFirings(firings).pipe(Effect.orDie)
+          const known = new Set(
+            existing.map(row =>
+              materialiseKey(row.householdId, row.occasionId, row.fireAt),
+            ),
+          )
           const limit = Math.max(1, input.limit ?? MATERIALISE_LIMIT)
           const materialised: Array<Reminder> = []
-          for (const [householdId, rows] of byHousehold) {
-            if (materialised.length >= limit) break
-            // Scoped by household so the read uses the existing household index;
-            // tombstones are included so a deleted reminder stays deleted.
-            const existing = yield* reminderRepo
-              .listOccasionLinkedInRange({
-                householdId,
-                ...windowInstants(input.range),
-                limit: MATERIALISE_SCAN_LIMIT,
-              })
-              .pipe(Effect.orDie)
-            const known = new Set(
-              existing.map(row =>
-                materialiseKey(row.householdId, row.occasionId, row.fireAt),
-              ),
+          const deferred = new Map<string, string>()
+          for (const draft of drafts) {
+            const source = byId.get(draft.occasionId)!
+            if (
+              known.has(
+                materialiseKey(source.householdId, source.id, draft.fireAt),
+              )
             )
+              continue
+            if (materialised.length >= limit) {
+              if (!deferred.has(source.id))
+                deferred.set(source.id, draft.dueDate)
+              continue
+            }
             const created = yield* createDrafts({
-              householdId: householdId as HouseholdId,
-              rows,
+              householdId: source.householdId,
+              rows: [source],
               range: input.range,
               known,
               limit: limit - materialised.length,
             })
             materialised.push(...created)
           }
+
+          const from = shiftDay(input.range.to, 1).slice(0, 10) as LocalDate
+          const to = shiftDay(input.range.to, 370).slice(0, 10) as LocalDate
+          const future = occasionAdvanceReminders({
+            occasions: sources.filter(row => row.yearly),
+            range: { from, to },
+          })
+          const dates = new Map<string, string>()
+          for (const draft of future) {
+            if (!dates.has(draft.occasionId))
+              dates.set(draft.occasionId, draft.dueDate)
+          }
+
+          yield* occasions
+            .advanceSchedule(
+              sources.map(row => {
+                const first = shiftDay(
+                  row.originDate,
+                  -(row.advanceReminderDays ?? 0),
+                ).slice(0, 10)
+                const next =
+                  dates.get(row.id) ??
+                  (first > input.range.to
+                    ? first
+                    : row.yearly
+                      ? to
+                      : '9999-12-31')
+                return {
+                  id: row.id,
+                  version: row.version,
+                  on: deferred.get(row.id) ?? next,
+                }
+              }),
+            )
+            .pipe(Effect.orDie)
           return materialised
         })
 

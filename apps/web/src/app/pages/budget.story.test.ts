@@ -19,6 +19,7 @@ import {
   BudgetMessage,
   BudgetPageNoDeps,
   MoveLeftover,
+  SaveCategory,
   parseTomanInput,
 } from './budget'
 
@@ -109,7 +110,17 @@ it.effect('renders the month view and opens the setup category dialog', () =>
     scene.loaded('mirror', snapshot())
     scene.expect(HtmlLocator.role('heading', { name: 'بودجه' }))
     scene.expect(HtmlLocator.role('heading', { name: 'خرج خانه' }))
+    assert.isUndefined(
+      scene.query(HtmlLocator.role('button', { name: 'بستن ماه' })),
+    )
+    assert.isUndefined(
+      scene.query(
+        HtmlLocator.role('heading', { name: 'مانده‌های آمادهٔ انتقال' }),
+      ),
+    )
+    scene.click(HtmlLocator.role('button', { name: 'مرور و تسویهٔ ماه' }))
     scene.expect(HtmlLocator.role('heading', { name: 'مانده‌های آمادهٔ انتقال' }))
+    scene.expect(HtmlLocator.role('button', { name: 'بستن ماه' }))
 
     scene.click(HtmlLocator.role('button', { name: 'تنظیمات' }))
     scene.expect(HtmlLocator.role('heading', { name: 'دسته‌بندی‌ها' }))
@@ -161,4 +172,57 @@ it.effect('issues a leftover move with the current month fingerprint', () =>
 
     assert.deepStrictEqual(story.model.maybeBusyKey, Option.none())
   }),
+)
+
+it.effect('starts with category creation before amount or monthly review', () =>
+  Effect.gen(function* () {
+    const scene = yield* HtmlScene.make(BudgetPageNoDeps, { preferences })
+
+    scene.loaded('mirror', { ...snapshot(), mirror: emptyMirrorSnapshot() })
+    assert.isUndefined(
+      scene.query(HtmlLocator.role('button', { name: 'مرور و تسویهٔ ماه' })),
+    )
+    assert.isUndefined(
+      scene.query(HtmlLocator.role('region', { name: 'خلاصهٔ مالی ماه' })),
+    )
+    scene.click(HtmlLocator.role('button', { name: 'ساخت دسته و ثبت تراکنش' }))
+    scene.expect(HtmlLocator.role('textbox', { name: 'نام دسته' }))
+    assert.isUndefined(
+      scene.query(HtmlLocator.role('textbox', { name: 'مبلغ (تومان)' })),
+    )
+  }),
+)
+
+it.effect(
+  'keeps the transaction draft when creating a category inline and selects the saved category',
+  () =>
+    Effect.gen(function* () {
+      const story = yield* Story.make(BudgetPageNoDeps, { preferences })
+      story
+        .given({ ...story.model, now: TODAY_NOW, selectedMonthKey: MONTH_KEY })
+        .loaded('mirror', snapshot())
+
+      story
+        .send(BudgetMessage.RequestedOpenCreateTransaction())
+        .send(BudgetMessage.UpdatedTxAmount({ value: '۳۰۰۰۰' }))
+        .send(BudgetMessage.UpdatedTxNote({ value: 'نان' }))
+        .send(BudgetMessage.PickedTxDate({ value: '2026-12-01' }))
+        .send(BudgetMessage.RequestedOpenCreateCategory())
+        .send(BudgetMessage.UpdatedCategoryName({ value: 'خوراک' }))
+        .send(BudgetMessage.SubmittedCategoryForm())
+        .resolve(
+          SaveCategory,
+          BudgetMessage.CompletedSaveCategory({
+            name: 'خوراک',
+            categoryId: 'new-category',
+          }),
+        )
+
+      assert.isTrue(story.model.isTxFormOpen)
+      assert.isFalse(story.model.isCategoryFormOpen)
+      assert.strictEqual(story.model.txCategoryId, 'new-category')
+      assert.strictEqual(story.model.txAmount, '۳۰۰۰۰')
+      assert.strictEqual(story.model.txNote, 'نان')
+      assert.strictEqual(story.model.txDate, '2026-12-01')
+    }),
 )

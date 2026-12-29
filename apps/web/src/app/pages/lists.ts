@@ -895,17 +895,26 @@ const listCard = (
       h.div.class('flex flex-wrap items-center justify-end gap-1.5').children(
         isPending ? pendingBadge(h) : undefined,
         hasSyncError ? errorBadge(h) : undefined,
-        actionButton(h, {
-          onClick: ListsMessage.ClickedDeleteList({
-            listId: list.id,
-            title: list.title,
-            itemIds,
-          }),
-          size: 'sm',
-          variant: 'ghost',
-          class: 'text-error',
-          ariaLabel: `حذف فهرست ${list.title}`,
-        }).children('حذف'),
+        h.details.class('min-w-0').children(
+          h.summary
+            .class(
+              'flex min-h-11 cursor-pointer items-center px-3 text-sm text-primary',
+            )
+            .children('بیشتر'),
+          h.div.class('flex flex-wrap gap-2').children(
+            actionButton(h, {
+              onClick: ListsMessage.ClickedDeleteList({
+                listId: list.id,
+                title: list.title,
+                itemIds,
+              }),
+              size: 'sm',
+              variant: 'ghost',
+              class: 'text-error',
+              ariaLabel: `حذف فهرست ${list.title}`,
+            }).children('حذف'),
+          ),
+        ),
       ),
     )
 }
@@ -1545,30 +1554,39 @@ const detailBody = (
         itemsView.doneCount,
       )} انجام‌شده${list.visibility === 'private' ? ' · خصوصی' : ''}`,
       actions: h.div.class('flex flex-wrap items-center gap-1.5').children(
-        DialogTrigger(h, {
-          props: { open: model.isEditOpen, popupId: 'list-edit' },
-          onPress: ListDetailMessage.RequestedOpenEdit({
-            title: list.title,
-            color: list.color,
-            icon: list.icon,
-            sort: list.sort,
-            checkedPlacement: list.checkedPlacement,
-            visibility: list.visibility,
-          }),
-        })
-          .class('btn btn-soft btn-sm')
-          .children('ویرایش فهرست'),
-        actionButton(h, {
-          size: 'sm',
-          variant: 'ghost',
-          class: 'text-error',
-          disabled: model.isDeletingList,
-          onClick: ListDetailMessage.ClickedDeleteList({
-            listId: list.id,
-            title: list.title,
-            itemIds: Array.map(items, item => item.id),
-          }),
-        }).children('حذف فهرست'),
+        h.details.class('min-w-0').children(
+          h.summary
+            .class(
+              'flex min-h-11 cursor-pointer items-center px-3 text-sm text-primary',
+            )
+            .children('بیشتر'),
+          h.div.class('flex flex-wrap gap-2').children(
+            DialogTrigger(h, {
+              props: { open: model.isEditOpen, popupId: 'list-edit' },
+              onPress: ListDetailMessage.RequestedOpenEdit({
+                title: list.title,
+                color: list.color,
+                icon: list.icon,
+                sort: list.sort,
+                checkedPlacement: list.checkedPlacement,
+                visibility: list.visibility,
+              }),
+            })
+              .class('btn btn-soft btn-sm')
+              .children('ویرایش فهرست'),
+            actionButton(h, {
+              size: 'sm',
+              variant: 'ghost',
+              class: 'text-error',
+              disabled: model.isDeletingList,
+              onClick: ListDetailMessage.ClickedDeleteList({
+                listId: list.id,
+                title: list.title,
+                itemIds: Array.map(items, item => item.id),
+              }),
+            }).children('حذف فهرست'),
+          ),
+        ),
       ),
     }),
     itemsView.total > 0

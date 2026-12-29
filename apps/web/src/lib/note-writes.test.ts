@@ -384,3 +384,146 @@ describe('notes row projection inputs', () => {
     store.close()
   })
 })
+
+describe('field-level note saves', () => {
+  test('creates the initial title and body in one local transaction', async () => {
+    const store = await open()
+    const id = uuidV7()
+    const writes: Array<Parameters<LocalStore['writeLocal']>[0]> = []
+    const content = { title: 'سفر', text: 'متن\n\nسفر' }
+    await createNoteInMirror(
+      {
+        ...store,
+        writeLocal: write => {
+          writes.push(write)
+
+          return store.writeLocal(write)
+        },
+      },
+      id,
+      NOW,
+      content,
+    )
+    expect(writes).toHaveLength(1)
+    expect(writes[0]?.patch).toMatchObject({
+      title: content.title,
+      plainText: content.text,
+      body: textToNoteBody(content.text),
+      visibility: 'private',
+    })
+    store.close()
+  })
+
+  test('a body-only save cannot reverse a rename and a conflicting save leaves the mirror alone', async () => {
+    const store = await open()
+    const id = uuidV7()
+    await store.mergeServer([
+      {
+        entityType: 'note',
+        entityId: id,
+        version: 2,
+        updatedAt: NOW,
+        deletedAt: null,
+        data: { id, title: 'تازه', body: textToNoteBody('متن') },
+      },
+    ])
+    const baseline = { baseTitle: 'قبلی', baseText: 'متن', sequence: 1 }
+    expect(
+      await saveNoteContentInMirror(
+        store,
+        id,
+        { title: 'قبلی', text: 'من' },
+        NOW,
+        baseline,
+      ),
+    ).toBe('saved')
+    expect((await store.pending())[0]?.patch).toEqual({
+      body: textToNoteBody('من'),
+      plainText: 'من',
+    })
+    expect((await store.get('note', id))?.data.title).toBe('تازه')
+    expect(
+      await saveNoteContentInMirror(
+        store,
+        id,
+        { title: 'قبلی', text: 'دیگری' },
+        NOW,
+        baseline,
+      ),
+    ).toBe('conflict')
+    expect((await store.get('note', id))?.data.plainText).toBe('من')
+    store.close()
+  })
+
+  test('renaming preserves unfamiliar structured nodes and never clears a newer draft', async () => {
+    const store = await open()
+    const id = uuidV7()
+
+    const body = {
+      type: 'doc',
+      content: [{ type: 'heading', content: [{ type: 'text', text: 'تیتر' }] }],
+    }
+
+    await store.mergeServer([
+      {
+        entityType: 'note',
+        entityId: id,
+        version: 2,
+        updatedAt: NOW,
+        deletedAt: null,
+        data: { id, title: 'قبلی', body },
+      },
+    ])
+    const baseline = { baseTitle: 'قبلی', baseText: 'تیتر', sequence: 1 }
+    const edit = { title: 'تازه', text: 'تیتر' }
+    await saveNoteDraft(store, id, {
+      ...baseline,
+      ...edit,
+      version: 2,
+      savedAt: NOW,
+      sequence: 2,
+    })
+    await saveNoteContentInMirror(store, id, edit, NOW, baseline)
+    expect((await store.pending())[0]?.patch).toEqual({ title: 'تازه' })
+    expect((await store.get('note', id))?.data.body).toEqual(body)
+    expect((await readNoteDraft(store, id))?.sequence).toBe(2)
+    store.close()
+  })
+})
+
+test('never flattens a newer document with inline marks', async () => {
+  const store = await open()
+  const id = uuidV7()
+
+  const body = {
+    type: 'doc',
+    content: [
+      {
+        type: 'paragraph',
+        content: [{ type: 'text', text: 'تیتر', marks: [{ type: 'bold' }] }],
+      },
+    ],
+  }
+
+  await store.mergeServer([
+    {
+      entityType: 'note',
+      entityId: id,
+      version: 2,
+      updatedAt: NOW,
+      deletedAt: null,
+      data: { id, title: 'قبلی', body },
+    },
+  ])
+  expect(
+    await saveNoteContentInMirror(
+      store,
+      id,
+      { title: 'قبلی', text: 'جایگزین' },
+      NOW,
+    ),
+  ).toBe('conflict')
+  expect((await store.get('note', id))?.data.body).toEqual(body)
+  expect(await store.pending()).toHaveLength(0)
+  store.close()
+})

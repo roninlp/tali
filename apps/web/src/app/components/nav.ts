@@ -92,7 +92,7 @@ export const NAV_ITEMS: Readonly<Record<AppSection, NavItem>> = {
   Capture: {
     section: 'Capture',
     href: AppRoute.Capture.href(),
-    label: 'کپچر',
+    label: 'ثبت از متن',
     icon: sparklesIcon,
   },
   Settings: {

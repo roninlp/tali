@@ -26,7 +26,13 @@ export const AppRoute = Route.union({
     params: { noteId: Schema.String },
   }),
   Habits: Route.make('/habits'),
-  Calendar: Route.make('/calendar'),
+  Calendar: Route.make('/calendar', {
+    search: {
+      date: Schema.optional(Schema.String),
+      event: Schema.optional(Schema.String),
+      occasion: Schema.optional(Schema.String),
+    },
+  }),
   Budget: Route.make('/budget'),
   Reminders: Route.make('/reminders'),
   Capture: Route.make('/capture'),
@@ -55,7 +61,7 @@ export const routeTitle = (route: AppRoute): string =>
     Calendar: () => 'تقویم',
     Budget: () => 'بودجه',
     Reminders: () => 'یادآورها',
-    Capture: () => 'کپچر',
+    Capture: () => 'ثبت چند مورد از متن',
     Settings: () => 'تنظیمات',
     PushHealth: () => 'وضعیت اعلان‌ها',
     NotFound: () => 'پیدا نشد',

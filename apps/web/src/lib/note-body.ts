@@ -4,7 +4,7 @@ import {
   type NoteParagraph,
   type NoteTextDocument,
   type NoteTextNode,
-  extractNotePlainText,
+  noteDocumentText,
   plainTextToNoteBody,
 } from '@tali/domain'
 
@@ -64,19 +64,19 @@ const NoteTextDocumentSchema = Schema.Struct({
 
 const asNoteDocument = Schema.decodeUnknownOption(NoteTextDocumentSchema)
 
+// Preserve marks and nodes introduced by newer clients. A title-only edit
+// can leave these intact. To change their text, first make a private copy.
+export const editableNoteBody = (body: NoteData['body']): boolean =>
+  body === null ||
+  body === undefined ||
+  Option.isSome(asNoteDocument(body, { onExcessProperty: 'error' }))
+
 const asString = Schema.decodeUnknownOption(Schema.String)
 
 const asStringArray = Schema.decodeUnknownOption(Schema.Array(Schema.String))
 
 /** Text for a paragraph-shaped doc; anything else falls back to extraction. */
-export const noteTextFromBody = (body: NoteData['body']): string =>
-  Option.match(asNoteDocument(body), {
-    onNone: () => extractNotePlainText(body),
-    onSome: document =>
-      document.content
-        .map(paragraph => paragraph.content.map(node => node.text).join(''))
-        .join('\n'),
-  })
+export const noteTextFromBody = noteDocumentText
 
 /** The editor's text, preferring the body and falling back to `plainText`. */
 export const noteTextFromData = (data: NoteData): string => {

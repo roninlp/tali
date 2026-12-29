@@ -4,6 +4,8 @@
 - **Deciders:** Tali owner + developer (wayfinder #67); delivery details marked _(default)_ are the architect's, amendable until #61 lands. The 07:00 push cap recorded in #67 is **not** adopted here — see §10.
 - **Related:** tickets #67 (firing mechanism), #60 (reminder aggregate), #61 (delivery), #13 (scheduling policy), #4 (Web Push research), #3 (Alchemy cron), #44 (`alchemy dev`), #20 (push shell), ADR-0002 (the owner's time zone), ADR-0004 (the reserved `ReminderLink`)
 
+The active sweep now uses [bounded queue delivery for bursts](0015-reminder-overflow.md). That decision supersedes the original ten-per-minute capacity and overflow assumptions below.
+
 ## Context
 
 `docs/reminder-policy-draft.md` settled *what* a reminder does — quiet hours

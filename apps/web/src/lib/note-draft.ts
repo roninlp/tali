@@ -1,26 +1,13 @@
 import { Option, Schema } from 'effect'
 
-/**
- * Crash-safe note drafts.
- *
- * The draft lives in the local store's `drafts` object store, so it survives a
- * reload or a sudden close even when the debounced mirror write never ran. It
- * records the note version the editor was based on:
- *
- * - If a local mutation for the note is still queued, the draft is the user's
- *   newest intent and wins on reopen.
- * - Otherwise, if the mirror still shows the exact text the draft extends
- *   (`baseText`), the draft wins even when the version moved — that version
- *   bump is our own ack, not a remote text change.
- * - A draft whose `baseText` no longer matches and whose version is behind
- *   loses: a remote edit landed while this device was closed, and applying the
- *   draft would clobber newer server text.
- */
-
+/** Older IndexedDB drafts contain just text, version and a timestamp. */
 export const NoteDraft = Schema.Struct({
   /** The note version the text was written against. */
   version: Schema.Int,
   text: Schema.String,
+  title: Schema.optional(Schema.String),
+  baseTitle: Schema.optional(Schema.String),
+  sequence: Schema.optional(Schema.Int),
   /** ISO instant, for diagnostics. */
   savedAt: Schema.String,
   /**
@@ -105,4 +92,59 @@ export const reconcileDraft = (input: {
   }
 
   return { apply: false, reason: 'server-newer' }
+}
+
+export const NoteEdit = Schema.Struct({
+  title: Schema.String,
+  text: Schema.String,
+  baseTitle: Schema.String,
+  baseText: Schema.String,
+  sequence: Schema.Int,
+  version: Schema.Int,
+})
+
+export type NoteEdit = typeof NoteEdit.Type
+
+export interface NoteFields {
+  readonly title: string
+  readonly text: string
+}
+
+/** A remote change to one field never makes the other field dirty. */
+export const reconcileNoteEdit = (edit: NoteEdit, current: NoteFields) => {
+  const titleDirty =
+    edit.title !== edit.baseTitle && edit.title !== current.title
+
+  const bodyDirty = edit.text !== edit.baseText && edit.text !== current.text
+
+  return {
+    title: titleDirty ? edit.title : current.title,
+    text: bodyDirty ? edit.text : current.text,
+    baseTitle: titleDirty ? edit.baseTitle : current.title,
+    baseText: bodyDirty ? edit.baseText : current.text,
+    dirty: titleDirty || bodyDirty,
+    conflict:
+      (titleDirty && edit.baseTitle !== current.title) ||
+      (bodyDirty && edit.baseText !== current.text),
+  }
+}
+
+export const recoverNoteEdit = (
+  draft: NoteDraft | undefined,
+  current: NoteFields,
+  version: number,
+): NoteEdit => {
+  const baseText = draft?.baseText ?? current.text
+
+  return {
+    title: draft?.title ?? current.title,
+    text:
+      draft?.text === '' && draft.baseText === undefined
+        ? current.text
+        : (draft?.text ?? current.text),
+    baseTitle: draft?.baseTitle ?? current.title,
+    baseText,
+    sequence: draft?.sequence ?? 0,
+    version: draft?.version ?? version,
+  }
 }

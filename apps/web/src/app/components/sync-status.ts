@@ -65,7 +65,7 @@ const describe = (snapshot: SyncSnapshot): SyncDescription => {
 }
 
 const PILL_CLASS =
-  'badge badge-sm h-7 gap-1.5 border-base-300 bg-base-100 px-2.5 text-[0.72rem] whitespace-nowrap text-base-content/70'
+  'inline-flex min-h-7 min-w-0 items-center gap-1 rounded-full bg-base-100 px-1 text-[0.72rem] leading-tight wrap-anywhere text-base-content/70 sm:px-2.5'
 
 export const SyncPill = Html.component({
   name: 'SyncPill',

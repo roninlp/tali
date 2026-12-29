@@ -125,6 +125,7 @@ const PushHealthPageDef = Html.component({
 
           const canEnable =
             value.isSupported &&
+            value.permission !== 'denied' &&
             isConfigured &&
             value.environment.isSecure &&
             !value.isBusy

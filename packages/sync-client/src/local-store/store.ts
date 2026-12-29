@@ -1,4 +1,4 @@
-import { entityKey, uuidV7 } from '@tali/domain'
+import { entityKey, uuidV7, sameSyncValue } from '@tali/domain'
 
 import {
   coalesceOutboxEntry,
@@ -6,7 +6,7 @@ import {
   nextMirrorRecord,
   withoutSyncError,
 } from './coalescing'
-import { countFailedRows, failedRows, liveRows, trashedRows } from './mirror'
+import { liveRows, trashedRows } from './mirror'
 import type {
   DraftRecord,
   EntityRef,
@@ -35,7 +35,7 @@ import type {
  * without importing any framework code.
  */
 
-const DB_VERSION = 1
+const DB_VERSION = 2
 const MIRROR = 'mirror'
 const OUTBOX = 'outbox'
 const META = 'meta'
@@ -99,6 +99,10 @@ export const openLocalStore = async (
         })
         mirror.createIndex('byEntityType', 'entityType')
       }
+      const existing = request.transaction!.objectStore(MIRROR)
+      if (!existing.indexNames.contains('bySyncError')) {
+        existing.createIndex('bySyncError', 'syncError.code')
+      }
       if (!upgraded.objectStoreNames.contains(OUTBOX)) {
         const outbox = upgraded.createObjectStore(OUTBOX, {
           keyPath: 'seq',
@@ -128,12 +132,24 @@ export const openLocalStore = async (
   const listeners = new Set<LocalStoreListener>()
   let closed = false
 
-  const notify = () => {
-    for (const listener of listeners) listener()
+  const notify: LocalStoreListener = changes => {
+    const refs = changes?.map(({ entityType, entityId }) => ({
+      entityType,
+      entityId,
+    }))
+    for (const listener of listeners) listener(refs)
   }
 
   const ensureOpen = () => {
     if (closed) throw new Error('The local store is closed')
+  }
+
+  const records = (entityType: EntityRef['entityType']) => {
+    ensureOpen()
+    const tx = db.transaction(MIRROR, 'readonly')
+    return requestResult<Array<MirrorRecord>>(
+      tx.objectStore(MIRROR).index('byEntityType').getAll(entityType),
+    )
   }
 
   const store: LocalStore = {
@@ -143,41 +159,60 @@ export const openLocalStore = async (
     },
 
     async list(entityType) {
+      return liveRows(await records(entityType))
+    },
+
+    async listPartitioned(entityType) {
+      const rows = await records(entityType)
+      return { live: liveRows(rows), trashed: trashedRows(rows) }
+    },
+
+    async readChanges(refs) {
       ensureOpen()
-      const tx = db.transaction(MIRROR, 'readonly')
-      const index = tx.objectStore(MIRROR).index('byEntityType')
-      const rows = (await requestResult(
-        index.getAll(entityType),
-      )) as ReadonlyArray<MirrorRecord>
-      return liveRows(rows)
+      const tx = db.transaction([MIRROR, OUTBOX], 'readonly')
+      const mirror = tx.objectStore(MIRROR)
+      const outbox = tx.objectStore(OUTBOX)
+      const byEntity = outbox.index('byEntity')
+      const [changes, pending, failed] = await Promise.all([
+        Promise.all(
+          refs.map(async ref => {
+            const key = [ref.entityType, ref.entityId]
+            const [row, queued] = await Promise.all([
+              requestResult<MirrorRecord | undefined>(mirror.get(key)),
+              requestResult(byEntity.getKey(key)),
+            ])
+            return { ref, row, queued }
+          }),
+        ),
+        requestResult(outbox.count()),
+        requestResult(mirror.index('bySyncError').count()),
+      ])
+      return {
+        pending,
+        failed,
+        rows: changes.flatMap(({ row }) => (row === undefined ? [] : [row])),
+        pendingKeys: changes.flatMap(({ ref, queued }) =>
+          queued === undefined ? [] : [entityKey(ref)],
+        ),
+      }
     },
 
     async listFailed() {
       ensureOpen()
       const tx = db.transaction(MIRROR, 'readonly')
-      const rows = (await requestResult(
-        tx.objectStore(MIRROR).getAll(),
-      )) as ReadonlyArray<MirrorRecord>
-      return failedRows(rows)
+      return requestResult<Array<MirrorRecord>>(
+        tx.objectStore(MIRROR).index('bySyncError').getAll(),
+      )
     },
 
     async failedCount() {
       ensureOpen()
       const tx = db.transaction(MIRROR, 'readonly')
-      const rows = (await requestResult(
-        tx.objectStore(MIRROR).getAll(),
-      )) as ReadonlyArray<MirrorRecord>
-      return countFailedRows(rows)
+      return requestResult(tx.objectStore(MIRROR).index('bySyncError').count())
     },
 
     async listTrashed(entityType) {
-      ensureOpen()
-      const tx = db.transaction(MIRROR, 'readonly')
-      const index = tx.objectStore(MIRROR).index('byEntityType')
-      const rows = (await requestResult(
-        index.getAll(entityType),
-      )) as ReadonlyArray<MirrorRecord>
-      return trashedRows(rows)
+      return trashedRows(await records(entityType))
     },
 
     async get(entityType, entityId) {
@@ -235,7 +270,7 @@ export const openLocalStore = async (
       }
 
       await txDone(tx)
-      notify()
+      notify([write])
       // The transaction completed, so every request in it succeeded.
       return committed!
     },
@@ -333,7 +368,7 @@ export const openLocalStore = async (
       const mirror = tx.objectStore(MIRROR)
       const byEntity = tx.objectStore(OUTBOX).index('byEntity')
 
-      let applied = 0
+      const applied: Array<EntityRef> = []
       // One indexed lookup per incoming row, not a full outbox scan per pull
       // page: the only question is whether *this* row has a pending mutation,
       // and the answer has to come from the same transaction as the put.
@@ -353,14 +388,14 @@ export const openLocalStore = async (
             const current = existing.result
             if (current !== undefined && row.version < current.version) return
             mirror.put(row)
-            applied += 1
+            applied.push(row)
           }
         }
       }
 
       await txDone(tx)
-      if (applied > 0) notify()
-      return applied
+      if (applied.length > 0) notify(applied)
+      return applied.length
     },
 
     async ack(clientMutationIds, rows = [], failures = [], resolved = []) {
@@ -376,10 +411,14 @@ export const openLocalStore = async (
       const outbox = tx.objectStore(OUTBOX)
       const byMutation = outbox.index('byClientMutationId')
 
+      const changed: Array<EntityRef> = [...rows, ...failures, ...resolved]
       for (const id of clientMutationIds) {
-        const key = byMutation.getKey(id)
+        const key = byMutation.get(id) as IDBRequest<OutboxRecord | undefined>
         key.onsuccess = () => {
-          if (key.result !== undefined) outbox.delete(key.result)
+          if (key.result !== undefined) {
+            changed.push(key.result)
+            outbox.delete(key.result.seq)
+          }
         }
       }
       // Re-anchor the entity's still-queued edits on the version the server
@@ -402,27 +441,77 @@ export const openLocalStore = async (
           })
       }
       const byEntity = outbox.index('byEntity')
+      const mirror = tx.objectStore(MIRROR)
+      const authoritative = new Map(rows.map(row => [entityKey(row), row]))
       for (const anchor of anchors.values()) {
-        const queued = byEntity.getAll([
-          anchor.entityType,
-          anchor.entityId,
-        ]) as IDBRequest<Array<OutboxRecord>>
+        const key = [anchor.entityType, anchor.entityId]
+        const row = authoritative.get(entityKey(anchor))
+        const before =
+          row?.entityType === 'note'
+            ? (mirror.get(key) as IDBRequest<MirrorRecord | undefined>)
+            : undefined
+        const queued = byEntity.getAll(key) as IDBRequest<Array<OutboxRecord>>
         queued.onsuccess = () => {
+          let visible: MirrorRecord | undefined = row
+          let conflict = false
           for (const entry of queued.result) {
-            if (
-              entry.sent === true ||
-              acked.has(entry.clientMutationId) ||
-              entry.baseVersion === anchor.version
-            )
+            if (acked.has(entry.clientMutationId)) {
+              if (
+                row?.entityType === 'note' &&
+                entry.op === 'upsert' &&
+                ['body', 'title'].some(
+                  field =>
+                    Object.hasOwn(entry.patch, field) &&
+                    (row.deletedAt !== null ||
+                      !sameSyncValue(entry.patch[field], row.data[field])),
+                )
+              ) {
+                conflict = true
+                // The old entry, private recovery note and its fresh outbox
+                // mutation change atomically. Replaying a receipt has no entry
+                // to copy and cannot duplicate the recovery note.
+                const source = { ...before?.result?.data, ...entry.patch }
+                const id = uuidV7()
+                const now = new Date().toISOString()
+                const copy: LocalWrite = {
+                  entityType: 'note',
+                  entityId: id,
+                  op: 'upsert',
+                  patch: {
+                    id,
+                    type: 'note',
+                    ownerId: userId,
+                    visibility: 'private',
+                    title:
+                      'نسخهٔ بازیابی‌شده · ' +
+                      (typeof source.title === 'string' ? source.title : ''),
+                    body: source.body ?? null,
+                    plainText: source.plainText ?? '',
+                    isPinned: false,
+                    isArchived: false,
+                    tagIds: [],
+                    createdAt: now,
+                  },
+                }
+                mirror.add(nextMirrorRecord(undefined, copy, now))
+                outbox.add(newOutboxEntry(undefined, copy, uuidV7(), now))
+                changed.push(copy)
+              }
               continue
-            outbox.put({ ...entry, baseVersion: anchor.version })
+            }
+            // A delayed ack must not replace typing queued during the request.
+            if (visible !== undefined)
+              visible = nextMirrorRecord(visible, entry, entry.clientUpdatedAt)
+            if (
+              !conflict &&
+              entry.sent !== true &&
+              entry.baseVersion !== anchor.version
+            )
+              outbox.put({ ...entry, baseVersion: anchor.version })
           }
+          if (visible !== undefined) mirror.put(visible)
         }
       }
-      const mirror = tx.objectStore(MIRROR)
-      // An authoritative row replaces the marker too: a later applied result
-      // means the mirror is no longer diverging.
-      for (const row of rows) mirror.put(row)
       for (const ref of resolved) {
         const read = mirror.get([ref.entityType, ref.entityId]) as IDBRequest<
           MirrorRecord | undefined
@@ -452,7 +541,7 @@ export const openLocalStore = async (
       }
 
       await txDone(tx)
-      notify()
+      notify(changed)
     },
 
     async retryFailed(entityType, entityId) {
@@ -484,7 +573,7 @@ export const openLocalStore = async (
       }
 
       await txDone(tx)
-      if (retried !== undefined) notify()
+      if (retried !== undefined) notify([{ entityType, entityId }])
       return retried
     },
 
@@ -503,7 +592,7 @@ export const openLocalStore = async (
         if (queued.result === undefined) mirror.delete([entityType, entityId])
       }
       await txDone(tx)
-      notify()
+      notify([{ entityType, entityId }])
     },
 
     async clearMirror() {

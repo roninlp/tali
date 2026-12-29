@@ -140,6 +140,8 @@ export type CommitEntry =
     })
 
 export interface CommitInput {
+  /** Assertions that must succeed before any entry is written. */
+  readonly before?: ReadonlyArray<Statement.Statement<unknown>>
   readonly householdId: string
   readonly entries: ReadonlyArray<CommitEntry>
   readonly now: string
@@ -437,13 +439,14 @@ export const makeSyncKit = <E>(config: SyncKitConfig<E>) => {
       // is nothing to write, so skip both the empty batch and the second ledger
       // read.
       if (planned.entries.length === 0) return new Set(planned.ids)
-      yield* sync.commit(
-        entryStatements({
+      yield* sync.commit([
+        ...(input.before ?? []),
+        ...entryStatements({
           householdId: input.householdId,
           entries: planned.entries,
           now: input.now,
         }),
-      )
+      ])
       return yield* appliedIds(input.householdId, planned.ids)
     })
 

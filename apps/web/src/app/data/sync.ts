@@ -11,21 +11,22 @@ import {
   Ref,
   Result,
   Schema,
+  Semaphore,
   Stream,
   SubscriptionRef,
 } from 'effect'
 import { Query } from 'effect/ui'
 
-import { entityKey, type SyncEntityType } from '@tali/domain'
+import { entityKey, SYNC_ENTITY_TYPES, uuidV7 } from '@tali/domain'
 import { SyncRejected, createSyncEngine, syncDelayMs } from '@tali/sync-client'
-import type { LocalStore } from '@tali/sync-client'
+import type { EntityRef, LocalStore } from '@tali/sync-client'
 
 import { syncTransport } from '../../lib/sync-transport'
 import {
   MirrorSnapshot,
   emptyMirrorSnapshot,
   pendingKeysOf,
-  readMirrorFields,
+  applyMirrorChanges,
   readMirrorSnapshot,
 } from '../../mirror'
 import {
@@ -146,85 +147,103 @@ const readSnapshot = (
     })),
   )
 
-/**
- * A local write's view of the store, recording what the write touched so the
- * snapshot re-reads only that: the written types' rows and the outbox count.
- * The failed count (a mirror scan) and the whole outbox stay as they were; the
- * store's contract leaves those to opening and to the sync pass, which the
- * write wakes. A server merge or a retried failure can move the failed count,
- * so a write that makes one gets the full read.
- */
-export type TrackedWrite = Readonly<{
-  store: LocalStore
-  /** The snapshot after the write, as a function of the one before it. */
-  readAfter: Effect.Effect<
-    (snapshot: SyncSnapshot) => SyncSnapshot,
-    Cause.UnknownError
-  >
-}>
+const changeMessage = Schema.Struct({
+  sender: Schema.String,
+  revision: Schema.Int,
+  refs: Schema.NullOr(
+    Schema.Array(
+      Schema.Struct({
+        entityType: Schema.Literals(SYNC_ENTITY_TYPES),
+        entityId: Schema.String,
+      }),
+    ),
+  ),
+})
 
-export const trackWrites = (store: LocalStore): TrackedWrite => {
-  const entityTypes = new Set<SyncEntityType>()
-  const keys = new Set<string>()
-  let needsFullRead = false
+/** Collect transaction receipts until publication. Take the keys before the
+ * asynchronous read so later writes remain dirty even if they touch the same id. */
+export const trackWrites = (store: LocalStore, channel?: BroadcastChannel) => {
+  const sender = uuidV7()
+  const revisions = new Map<string, number>()
+  const keys = new Map<string, EntityRef>()
+  let revision = 0
+  let reset = false
 
-  const tracked: LocalStore = {
-    ...store,
-    get closed() {
-      return store.closed
-    },
-    writeLocal: write => {
-      entityTypes.add(write.entityType)
-      keys.add(entityKey(write.entityType, write.entityId))
-
-      return store.writeLocal(write)
-    },
-    mergeServer: rows => {
-      needsFullRead = true
-
-      return store.mergeServer(rows)
-    },
-    retryFailed: (entityType, entityId) => {
-      needsFullRead = true
-
-      return store.retryFailed(entityType, entityId)
-    },
+  const mark = (refs?: ReadonlyArray<EntityRef>) => {
+    if (refs === undefined) reset = true
+    else for (const ref of refs) keys.set(entityKey(ref), ref)
   }
 
-  const fullRead = Effect.map(
-    readSnapshot(store),
-    read =>
-      (snapshot: SyncSnapshot): SyncSnapshot => ({ ...snapshot, ...read }),
-  )
+  const receive = (message: typeof changeMessage.Type) => {
+    const previous = revisions.get(message.sender)
+    revisions.set(message.sender, message.revision)
 
-  const writtenRead = Effect.all(
-    [
-      Effect.tryPromise(() => store.pendingCount()),
-      Effect.tryPromise(() => readMirrorFields(store, [...entityTypes])),
-    ] as const,
-    { concurrency: 'unbounded' },
-  ).pipe(
-    Effect.map(
-      ([pending, fields]) =>
-        (snapshot: SyncSnapshot): SyncSnapshot => ({
+    if (previous !== undefined && message.revision !== previous + 1)
+      return mark()
+    mark(message.refs ?? undefined)
+  }
+
+  const dispose = store.subscribe(refs => {
+    mark(refs)
+    revision += 1
+
+    try {
+      channel?.postMessage({ sender, revision, refs: refs ?? null })
+    } catch {
+      // A closing tab must not make a committed write appear to fail.
+    }
+  })
+
+  const readAfter = Effect.suspend(
+    (): Effect.Effect<
+      (snapshot: SyncSnapshot) => SyncSnapshot,
+      Cause.UnknownError
+    > => {
+      const refs = [...keys.values()]
+      const full = reset
+      keys.clear()
+      reset = false
+
+      if (full)
+        return Effect.map(
+          readSnapshot(store),
+          read => (snapshot: SyncSnapshot) => ({ ...snapshot, ...read }),
+        )
+
+      if (refs.length === 0) return Effect.succeed(snapshot => snapshot)
+
+      const touched = new Set(refs.map(ref => entityKey(ref)))
+
+      return Effect.map(
+        Effect.tryPromise(() => store.readChanges(refs)),
+        read => (snapshot: SyncSnapshot) => ({
           ...snapshot,
-          pending,
-          // A local write always leaves its entity queued.
-          pendingKeys: [...new Set([...snapshot.pendingKeys, ...keys])],
-          mirror: { ...snapshot.mirror, ...fields },
+          pending: read.pending,
+          failed: read.failed,
+          pendingKeys: [
+            ...snapshot.pendingKeys.filter(key => !touched.has(key)),
+            ...read.pendingKeys,
+          ],
+          mirror: applyMirrorChanges(snapshot.mirror, refs, read.rows),
         }),
-    ),
-  )
+      )
+    },
+  ).pipe(Effect.onError(() => Effect.sync(() => mark())))
 
   return {
-    store: tracked,
-    readAfter: Effect.suspend(() => (needsFullRead ? fullRead : writtenRead)),
+    store,
+    readAfter,
+    receive,
+    mark,
+    dispose,
+    dirty: () => reset || keys.size > 0,
   }
 }
 
 type Running = Readonly<{
   userId: string
   store: LocalStore
+  tracked: ReturnType<typeof trackWrites>
   /** Tells this user's other tabs that the shared mirror changed. */
   channel: BroadcastChannel | undefined
 }>
@@ -256,6 +275,30 @@ const openChannel = (userId: string): BroadcastChannel | undefined =>
   typeof BroadcastChannel === 'undefined'
     ? undefined
     : new BroadcastChannel(`tali-sync:${userId}`)
+
+/**
+ * A short poll lease under the pass lock. Followers still wake immediately on
+ * a local edit, reconnect or focus. Never suppress a pass when tabs cannot
+ * exchange receipts, or when storage or the clock is unreliable.
+ */
+export const pollDue = (last: number, now: number, delay: number): boolean =>
+  !Number.isFinite(last) || last <= 0 || last > now || now - last >= delay
+
+const recentPoll = (key: string, now: number, delay: number) => {
+  try {
+    return !pollDue(Number(localStorage.getItem(key)), now, delay)
+  } catch {
+    return false
+  }
+}
+
+const recordPoll = (key: string) => {
+  try {
+    localStorage.setItem(key, String(Date.now()))
+  } catch {
+    // The Web Lock still protects concurrent outbox drains.
+  }
+}
 
 const canRunPass = (snapshot: SyncSnapshot): boolean =>
   snapshot.status === 'ready' &&
@@ -357,40 +400,66 @@ export class Sync extends Context.Service<
       // Another tab wrote to (or synced) this user's mirror.
       const remoteChanges = yield* Queue.sliding<void>(1)
       const current = SubscriptionRef.get(ref)
-      const wake = Queue.offer(triggers, undefined).pipe(Effect.asVoid)
+      const immediate = yield* Ref.make(false)
 
-      // A `stop` racing a pass or write may have closed the channel already.
-      const announce = (channel: BroadcastChannel | undefined) =>
-        Effect.try({
-          try: () => channel?.postMessage('changed'),
-          catch: cause => new SyncPassFailure({ cause }),
-        }).pipe(Effect.ignore)
+      const wake = Ref.set(immediate, true).pipe(
+        Effect.andThen(Queue.offer(triggers, undefined)),
+        Effect.asVoid,
+      )
+
+      const publication = yield* Semaphore.make(1)
+      const lifecycle = yield* Semaphore.make(1)
+
+      const active = (session: Running) =>
+        Ref.get(running).pipe(
+          Effect.map(value => Option.isSome(value) && value.value === session),
+        )
 
       const closeRunning = (value: Running) =>
-        Effect.sync(() => value.channel?.close()).pipe(
-          Effect.andThen(closeStore(value.store).pipe(Effect.ignore)),
+        Effect.sync(() => {
+          value.tracked.dispose()
+          value.channel?.close()
+        }).pipe(Effect.andThen(closeStore(value.store).pipe(Effect.ignore)))
+
+      // Serialize only projection and publication. Never wait for the network
+      // before rendering a local commit. A retired session cannot publish.
+      const publish = (session: Running) =>
+        publication.withPermits(1)(
+          Effect.gen(function* () {
+            if (!session.tracked.dirty() || !(yield* active(session))) return
+            const read = yield* Effect.result(session.tracked.readAfter)
+            const now = yield* Clock.currentTimeMillis
+
+            if (!(yield* active(session))) return
+
+            if (Result.isFailure(read)) {
+              yield* SubscriptionRef.update(ref, value => ({
+                ...value,
+                maybeError: Option.some(failureMessage(read.failure)),
+              }))
+
+              return
+            }
+
+            yield* Ref.set(lastActivity, now)
+            yield* SubscriptionRef.update(ref, value => {
+              const after = read.success(value)
+
+              return { ...after, ackedAt: ackedAtAfter(value, after, now) }
+            })
+          }),
         )
 
-      const refreshNow = Effect.gen(function* () {
-        const maybeRunning = yield* Ref.get(running)
-        const base = yield* current
+      const refresh = (full: boolean) =>
+        Effect.gen(function* () {
+          const session = yield* Ref.get(running)
 
-        if (Option.isNone(maybeRunning) || base.status !== 'ready') return
+          if (Option.isNone(session) || (yield* current).status !== 'ready')
+            return
 
-        const read = yield* Effect.result(
-          readSnapshot(maybeRunning.value.store),
-        )
-
-        if (Result.isSuccess(read)) {
-          const now = yield* Clock.currentTimeMillis
-
-          yield* SubscriptionRef.update(ref, value => ({
-            ...value,
-            ...read.success,
-            ackedAt: ackedAtAfter(value, read.success, now),
-          }))
-        }
-      })
+          if (full) session.value.tracked.mark()
+          yield* publish(session.value)
+        })
 
       const runPass = Effect.gen(function* () {
         const maybeRunning = yield* Ref.get(running)
@@ -398,6 +467,22 @@ export class Sync extends Context.Service<
         if (Option.isNone(maybeRunning)) return
 
         const { store, userId, channel } = maybeRunning.value
+        const base = yield* current
+        const force = yield* Ref.getAndSet(immediate, false)
+
+        const delay = syncDelayMs(
+          {
+            failures: 0,
+            visibility: base.isVisible ? 'visible' : 'hidden',
+            lastActivity: yield* Ref.get(lastActivity),
+            now: yield* Clock.currentTimeMillis,
+          },
+          () => 0.5,
+        )
+
+        const locks = passLocks()
+        const shared = channel !== undefined && locks !== undefined
+        const leaseKey = 'tali:poll:' + userId
         yield* SubscriptionRef.update(ref, value => ({
           ...value,
           isSyncing: true,
@@ -408,9 +493,20 @@ export class Sync extends Context.Service<
         const result = yield* Effect.result(
           Effect.tryPromise({
             try: () =>
-              withPassLock(passLocks(), `tali-sync:${userId}`, () =>
-                engine.sync(store),
-              ),
+              withPassLock(locks, `tali-sync:${userId}`, async () => {
+                if (
+                  shared &&
+                  !force &&
+                  base.pending === 0 &&
+                  recentPoll(leaseKey, Date.now(), delay)
+                )
+                  return false
+                await engine.sync(store)
+
+                if (shared) recordPoll(leaseKey)
+
+                return true
+              }),
             catch: cause => new SyncPassFailure({ cause }),
           }).pipe(
             Effect.timeoutOrElse({
@@ -423,8 +519,18 @@ export class Sync extends Context.Service<
           ),
         )
 
-        const maybeAfter = yield* Effect.result(readSnapshot(store))
-        yield* announce(channel)
+        yield* publish(maybeRunning.value)
+
+        if (!(yield* active(maybeRunning.value))) return
+
+        if (Result.isSuccess(result) && result.success !== true) {
+          yield* SubscriptionRef.update(ref, value => ({
+            ...value,
+            isSyncing: false,
+          }))
+
+          return
+        }
 
         const unauthorized =
           Result.isFailure(result) &&
@@ -432,40 +538,26 @@ export class Sync extends Context.Service<
           result.failure.cause instanceof SyncRejected &&
           result.failure.cause.code === 'Unauthorized'
 
-        const now = yield* Clock.currentTimeMillis
-        const after = Result.isSuccess(maybeAfter) ? maybeAfter.success : {}
-
         yield* SubscriptionRef.update(ref, value => ({
           ...value,
-          ...after,
-          ackedAt: Result.isSuccess(maybeAfter)
-            ? ackedAtAfter(value, maybeAfter.success, now)
-            : value.ackedAt,
           isSyncing: false,
-          hasSyncedOnce: true,
+          hasSyncedOnce: value.hasSyncedOnce || Result.isSuccess(result),
           isHalted: Result.isSuccess(result)
             ? false
             : value.isHalted || unauthorized,
-          maybeError: Result.isSuccess(result)
-            ? Option.none()
-            : Option.some(failureMessage(result.failure)),
+          maybeError: Result.isFailure(result)
+            ? Option.some(failureMessage(result.failure))
+            : maybeRunning.value.tracked.dirty()
+              ? value.maybeError
+              : Option.none(),
         }))
 
         if (Result.isSuccess(result)) {
           yield* Ref.set(failures, 0)
-          yield* Ref.set(lastActivity, now)
         } else {
           yield* Ref.update(failures, count => count + 1)
         }
-      }).pipe(
-        Effect.ignoreCause,
-        Effect.ensuring(
-          SubscriptionRef.update(ref, value => ({
-            ...value,
-            isSyncing: false,
-          })),
-        ),
-      )
+      }).pipe(Effect.ignoreCause)
 
       const nextDelay = Effect.gen(function* () {
         const base = yield* current
@@ -492,7 +584,7 @@ export class Sync extends Context.Service<
       )
       yield* Effect.forkScoped(
         Effect.forever(
-          Queue.take(remoteChanges).pipe(Effect.andThen(refreshNow)),
+          Queue.take(remoteChanges).pipe(Effect.andThen(refresh(false))),
         ),
       )
 
@@ -516,20 +608,20 @@ export class Sync extends Context.Service<
       return {
         snapshot: current,
         changes: SubscriptionRef.changes(ref),
-        refresh: refreshNow,
+        refresh: refresh(true),
 
         start: ({ userId, hasHousehold }) =>
           Effect.gen(function* () {
-            const existing = yield* Ref.get(running)
+            const existing = yield* Ref.getAndSet(running, Option.none())
 
             if (Option.isSome(existing)) {
               yield* closeRunning(existing.value)
-              yield* Ref.set(running, Option.none())
             }
 
             yield* SubscriptionRef.set(ref, {
               ...(yield* current),
               status: 'opening',
+              isSyncing: false,
               maybeUserId: Option.some(userId),
               hasHousehold,
               maybeError: Option.none(),
@@ -539,6 +631,7 @@ export class Sync extends Context.Service<
               // previous user's mirror must not stay on screen while the new
               // store opens (or if it fails to open).
               pending: 0,
+              ackedAt: 0,
               failed: 0,
               pendingKeys: [],
               mirror: emptyMirrorSnapshot(),
@@ -557,16 +650,20 @@ export class Sync extends Context.Service<
             }
 
             const channel = openChannel(userId)
+            const tracked = trackWrites(opened.success, channel)
 
             if (channel !== undefined) {
-              channel.onmessage = () => {
+              channel.onmessage = event => {
+                if (Schema.is(changeMessage)(event.data))
+                  tracked.receive(event.data)
+                else tracked.mark()
                 Queue.offerUnsafe(remoteChanges, undefined)
               }
             }
 
             yield* Ref.set(
               running,
-              Option.some({ userId, store: opened.success, channel }),
+              Option.some({ userId, store: opened.success, channel, tracked }),
             )
 
             const openedSnapshot = yield* Effect.result(
@@ -574,14 +671,21 @@ export class Sync extends Context.Service<
             )
 
             yield* SubscriptionRef.update(ref, (value): SyncSnapshot => {
-              const ready: SyncSnapshot = { ...value, status: 'ready' }
-
               return Result.isSuccess(openedSnapshot)
-                ? { ...ready, ...openedSnapshot.success }
-                : ready
+                ? { ...value, status: 'ready', ...openedSnapshot.success }
+                : {
+                    ...value,
+                    status: 'failed',
+                    maybeError: Option.some(
+                      failureMessage(openedSnapshot.failure),
+                    ),
+                  }
             })
+            yield* Ref.set(failures, 0)
+            yield* Ref.set(lastActivity, 0)
+            yield* refresh(false)
             yield* wake
-          }),
+          }).pipe(lifecycle.withPermits(1)),
 
         stop: Effect.gen(function* () {
           const maybeRunning = yield* Ref.getAndSet(running, Option.none())
@@ -591,7 +695,7 @@ export class Sync extends Context.Service<
           }
 
           yield* SubscriptionRef.set(ref, initialSnapshot())
-        }),
+        }).pipe(lifecycle.withPermits(1)),
 
         setHousehold: hasHousehold =>
           SubscriptionRef.update(ref, value => ({
@@ -611,22 +715,15 @@ export class Sync extends Context.Service<
 
             const now = yield* Clock.currentTimeMillis
             const instant = new Date(now).toISOString()
-            const tracked = trackWrites(maybeRunning.value.store)
+            const session = maybeRunning.value
 
             const value = yield* Effect.tryPromise({
-              try: () => run(tracked.store, instant),
+              try: () => run(session.store, instant),
               catch: cause =>
                 new SyncWriteError({ message: failureMessage(cause) }),
-            })
+            }).pipe(Effect.ensuring(publish(session)))
 
-            const read = yield* Effect.result(tracked.readAfter)
-
-            yield* SubscriptionRef.update(ref, value =>
-              Result.isSuccess(read) ? read.success(value) : value,
-            )
-            yield* announce(maybeRunning.value.channel)
-            yield* Ref.set(lastActivity, now)
-            yield* wake
+            if (yield* active(session)) yield* wake
 
             return value
           }),

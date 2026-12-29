@@ -1,4 +1,4 @@
-import { Array } from 'effect'
+import { Array, Option } from 'effect'
 
 import { buildVariantInsensitivePattern } from '@tali/domain'
 
@@ -138,4 +138,54 @@ export const searchNotesLocally = (
       },
     ]
   })
+}
+
+/**
+ * A server snippet can predate an offline edit or a visibility change. Only
+ * include live mirror rows, substituting current local matches for queued
+ * or rejected edits. Filter before taking any window of results.
+ */
+export const mergedNoteHits = (
+  rows: ReadonlyArray<NoteRow>,
+  query: string,
+  tagIds: ReadonlyArray<string>,
+  pending: ReadonlySet<string>,
+  remote: ReadonlyArray<LocalNoteHit>,
+) => {
+  const eligible = rows.filter(
+    row =>
+      row.deletedAt === null &&
+      (tagIds.length === 0 || row.tagIds.some(tag => tagIds.includes(tag))),
+  )
+
+  const byId = new Map(eligible.map(row => [row.id, row]))
+  const local = searchNotesLocally(eligible, query)
+  const matches = new Map(local.map(hit => [hit.id, hit]))
+
+  const isPending = (row: NoteRow) =>
+    pending.has(row.id) || Option.isSome(row.syncErrorCode)
+
+  const results = new Map<string, { row: NoteRow; hit: LocalNoteHit }>()
+
+  for (const hit of local) {
+    const row = byId.get(hit.id)
+
+    if (row && isPending(row)) results.set(hit.id, { row, hit })
+  }
+
+  for (const hit of remote) {
+    const row = byId.get(hit.id)
+
+    if (row && !isPending(row) && row.updatedAt <= hit.updatedAt) {
+      results.set(hit.id, { row, hit: matches.get(hit.id) ?? hit })
+    }
+  }
+
+  for (const hit of local) {
+    const row = byId.get(hit.id)
+
+    if (row && !results.has(hit.id)) results.set(hit.id, { row, hit })
+  }
+
+  return [...results.values()]
 }

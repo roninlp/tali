@@ -157,10 +157,8 @@ const resolveVapid = () => {
  * why the app also exposes the dev-only `POST /dev/reminders/sweep` route
  * (`DEV_ROUTES=1` below, never set on a deploy).
  *
- * Ticket #85 adds two nightly triggers: purge at 03:17 UTC and backup at 03:47
- * UTC. They are separate invocations so each stays inside D1's per-invocation
- * query budget; the backup runs after the purge, so it captures the pruned
- * database. The expressions and the Worker's dispatch share
+ * Trash runs hourly at :17. Backup and read-back verification run at 03:47
+ * and 04:23 UTC when enabled, each in its own invocation. Dispatch shares
  * `@tali/config`'s `CRON_EXPRESSIONS`, so the two cannot drift.
  */
 /**
@@ -276,6 +274,9 @@ interface ObservabilityOptions {
   readonly logDestinations: ReadonlyArray<string>
 }
 
+// Only overflow IDs cross the queue. The API's D1 ledger owns retries.
+const ReminderDeliveries = Cloudflare.Queues.Queue('TaliReminderDeliveries')
+
 const defineApi = (
   vapid: ReturnType<typeof resolveVapid>,
   capture: ReturnType<typeof resolveCapture>,
@@ -318,6 +319,7 @@ const defineApi = (
     crons: backupsEnabled ? [...CRON_EXPRESSIONS] : [CRON.reminder, CRON.purge],
     env: {
       DB: Database,
+      REMINDER_DELIVERIES: ReminderDeliveries,
       // Nightly backup target and its window (ticket #85). The bucket is private;
       // the Worker writes through the binding, so no API token is involved.
       ...(Backups !== undefined
@@ -396,6 +398,18 @@ export default Alchemy.Stack(
     const database = yield* Database
     const backups = Backups === undefined ? undefined : yield* Backups
     const api = yield* Api
+    const deliveries = yield* ReminderDeliveries
+    yield* Cloudflare.Queues.Consumer('TaliReminderConsumer', {
+      queueId: deliveries.queueId,
+      scriptName: api.workerName,
+      // One message contains a whole bounded group of device sends.
+      settings: {
+        batchSize: 1,
+        maxConcurrency: 8,
+        maxRetries: 2,
+        retryDelay: 3,
+      },
+    })
 
     /**
      * The web SPA. Deploy runs the package's own `vite build` and uploads

@@ -25,6 +25,7 @@ import {
   LocalDate,
   type Digits,
   formatJalaliDate,
+  isRealLocalDate,
   localizeDigits,
   toJalaliDate,
   uuidV7,
@@ -2103,8 +2104,22 @@ const weekDayCard = (
   snapshot: SyncSnapshot,
   view: CalendarView,
   digits: Digits,
+  target: {
+    readonly event?: string | undefined
+    readonly occasion?: string | undefined
+  },
 ) => {
   const label = dayLabel(day.date, digits)
+  const focused = day.date === (model.anchor || view.today)
+
+  const linkedEvent = focused
+    ? day.events.find(item => item.id === target.event)
+    : undefined
+
+  const linkedOccasion = focused
+    ? day.occasions.find(item => item.id === target.occasion)
+    : undefined
+
   const isToday = day.date === view.today
   const tasksLabel = `کارهای ${label}`
   const isStoreReady = snapshot.status === 'ready'
@@ -2117,7 +2132,8 @@ const weekDayCard = (
     .attr('aria-current', isToday ? 'date' : undefined)
     .attr('aria-label', label)
     .class(
-      'group grid min-w-0 scroll-mt-36 xl:scroll-mt-20 grid-cols-1 content-start gap-2 overflow-hidden rounded-2xl border border-base-300/80 bg-base-100 p-3 xl:p-2 shadow-panel data-[today=true]:border-primary data-[today=true]:ring-2 data-[today=true]:ring-primary/15',
+      (focused ? 'grid ' : 'hidden xl:grid ') +
+        'group min-w-0 scroll-mt-36 xl:scroll-mt-20 grid-cols-1 content-start gap-2 overflow-hidden rounded-2xl border border-base-300/80 bg-base-100 p-3 xl:p-2 shadow-panel data-[today=true]:border-primary data-[today=true]:ring-2 data-[today=true]:ring-primary/15',
     )
     .children(
       h.header
@@ -2138,7 +2154,21 @@ const weekDayCard = (
               .children(monthNameOf(day.date)),
           ),
         ),
-      taskQuickAdd(h, model, day.date, label, isStoreReady),
+      linkedEvent === undefined
+        ? undefined
+        : actionButton(h, {
+            variant: 'soft',
+            onClick: CalendarMessage.OpenedEventEditor({
+              occurrence: linkedEvent,
+            }),
+          }).children('بازکردن ' + linkedEvent.title),
+      linkedOccasion === undefined
+        ? undefined
+        : h.p
+            .class(
+              'm-0 rounded-xl bg-primary/10 p-3 font-semibold wrap-anywhere',
+            )
+            .children(linkedOccasion.title),
       day.tasks.length > 0
         ? h.ul
             .attr('aria-label', tasksLabel)
@@ -2155,7 +2185,21 @@ const weekDayCard = (
             .class('m-0 py-1 text-[0.75rem] leading-6 text-base-content/70')
             .children(emptyDayCopy)
         : undefined,
-      eventQuickAdd(h, model, day.date, label, isStoreReady),
+      h.details
+        .class('grid gap-2')
+        .children(
+          h.summary
+            .class(
+              'flex min-h-11 cursor-pointer items-center justify-center rounded-xl bg-base-200 text-sm font-medium',
+            )
+            .children('＋ افزودن'),
+          h.div
+            .class('grid gap-2 pt-2')
+            .children(
+              taskQuickAdd(h, model, day.date, label, isStoreReady),
+              eventQuickAdd(h, model, day.date, label, isStoreReady),
+            ),
+        ),
     )
 }
 
@@ -2306,6 +2350,10 @@ const weekView = (
   snapshot: SyncSnapshot,
   view: CalendarView,
   digits: Digits,
+  target: {
+    readonly event?: string | undefined
+    readonly occasion?: string | undefined
+  },
 ) =>
   h.div.class('grid min-w-0 gap-3').children(
     h.div.class('flex flex-wrap items-center justify-between gap-2').children(
@@ -2335,11 +2383,15 @@ const weekView = (
       )
       .children(
         view.week.days.map(day =>
-          h.a
+          Button(h, {
+            onPress: CalendarMessage.OpenedDayInWeek({ date: day.date }),
+          })
             .key(day.date)
-            .attr('href', `#week-${day.date}`)
             .attr('aria-label', dayLabel(day.date, digits))
-            .attr('aria-current', day.date === view.today ? 'date' : undefined)
+            .attr(
+              'aria-current',
+              day.date === (model.anchor || view.today) ? 'date' : undefined,
+            )
             .class(
               'grid place-items-center rounded-xl py-2 text-sm font-bold hover:bg-base-200 aria-[current=date]:bg-primary aria-[current=date]:text-primary-content',
             )
@@ -2357,7 +2409,7 @@ const weekView = (
       )
       .children(
         view.week.days.map(day =>
-          weekDayCard(h, day, model, snapshot, view, digits),
+          weekDayCard(h, day, model, snapshot, view, digits, target),
         ),
       ),
   )
@@ -3380,6 +3432,10 @@ const pageBody = (
   maybeServerWeek: Option.Option<CalendarWeekPayload>,
   maybeServerMonth: Option.Option<CalendarMonthPayload>,
   fetchState: CalendarFetchState,
+  target: {
+    readonly event?: string | undefined
+    readonly occasion?: string | undefined
+  },
 ) => {
   const digits = display.digits
   const today = todayIn(display.timeZone, new Date(model.now))
@@ -3411,7 +3467,7 @@ const pageBody = (
     .children(
       headerView(h, model, snapshot, fetchState, view, anchor, digits),
       model.view === 'week'
-        ? weekView(h, model, snapshot, view, digits)
+        ? weekView(h, model, snapshot, view, digits, target)
         : monthView(h, model, snapshot, view, anchor, digits),
       occasionsPanel(h, model, snapshot, view, digits),
       InlineAlert(h, Option.getOrUndefined(model.maybePageError)),
@@ -3440,6 +3496,9 @@ const calendarClock = Subscription.make(
 )
 
 const CalendarProps = Schema.Struct({
+  date: Schema.optional(Schema.String),
+  event: Schema.optional(Schema.String),
+  occasion: Schema.optional(Schema.String),
   /** The resolved display preferences the root read once for every page. */
   preferences: Preferences,
 })
@@ -3472,10 +3531,13 @@ const CalendarPageDef = Html.component({
 const closedConfirm = (): Option.Option<ConfirmTarget> => Option.none()
 
 export const CalendarPageNoDeps = CalendarPageDef.make({
-  init: () => ({
+  init: $ => ({
     now: 0,
     view: 'week',
-    anchor: '',
+    anchor:
+      $.props.date !== undefined && isRealLocalDate($.props.date)
+        ? $.props.date
+        : '',
     maybeSelectedDay: Option.none(),
     planningOpen: false,
     dirtyTaskIds: [],
@@ -4362,6 +4424,7 @@ export const CalendarPageNoDeps = CalendarPageDef.make({
           AsyncResult.value(h.queries.week),
           AsyncResult.value(h.queries.month),
           fetchState,
+          h.props,
         )
       },
     }),

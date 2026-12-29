@@ -698,6 +698,7 @@ describe('local store', () => {
 
     await store.ack([first!.clientMutationId], [serverRow(id, 7, 'اول')])
 
+    expect((await store.get('listItem', id))?.data.name).toBe('دوم')
     const queued = await store.pending()
     expect(queued.map(entry => [entry.entityId, entry.baseVersion])).toEqual([
       [id, 7],
@@ -816,4 +817,86 @@ describe('uuidV7', () => {
     expect(['8', '9', 'a', 'b']).toContain(earlier[19])
     expect(earlier < later).toBe(true)
   })
+})
+
+it('atomically preserves a lost body as one private recovery note across retries', async () => {
+  const store = await open(freshUser())
+  const id = uuidV7()
+  const remote: ServerRow = {
+    ...serverRow(id, 2, ''),
+    entityType: 'note',
+    data: {
+      title: 'shared',
+      body: 'remote',
+      visibility: 'shared',
+      tagIds: ['secret'],
+    },
+  }
+  await store.mergeServer([
+    { ...remote, version: 1, data: { ...remote.data, body: 'base' } },
+  ])
+  await store.writeLocal({
+    entityType: 'note',
+    entityId: id,
+    op: 'upsert',
+    patch: { body: 'mine', plainText: 'mine' },
+  })
+  const [entry] = await store.pending()
+  await store.ack([entry!.clientMutationId], [remote])
+  await store.ack([entry!.clientMutationId], [remote])
+  expect((await store.get('note', id))?.data.body).toBe('remote')
+  expect(await store.list('note')).toHaveLength(2)
+  expect(await store.pending()).toMatchObject([
+    {
+      patch: {
+        body: 'mine',
+        visibility: 'private',
+        tagIds: [],
+        ownerId: store.userId,
+      },
+    },
+  ])
+  store.close()
+})
+
+it('upgrades a populated v1 store with pending and failed writes intact', async () => {
+  const user = freshUser()
+  const id = uuidV7()
+  await new Promise<void>((resolve, reject) => {
+    const req = indexedDB.open('tali.mirror.v1.' + user, 1)
+    req.onupgradeneeded = () => {
+      const mirror = req.result.createObjectStore('mirror', {
+        keyPath: ['entityType', 'entityId'],
+      })
+      mirror.createIndex('byEntityType', 'entityType')
+      mirror.put({
+        ...serverRow(id, 1, 'local'),
+        syncError: { code: 'InvalidPatch' },
+      })
+      const queue = req.result.createObjectStore('outbox', {
+        keyPath: 'seq',
+        autoIncrement: true,
+      })
+      queue.createIndex('byClientMutationId', 'clientMutationId', {
+        unique: true,
+      })
+      queue.createIndex('byEntity', ['entityType', 'entityId'])
+      queue.add({
+        entityId: id,
+        entityType: 'listItem',
+        clientMutationId: uuidV7(),
+        patch: { name: 'local' },
+      })
+    }
+    req.onerror = () => reject(req.error)
+    req.onsuccess = () => {
+      req.result.close()
+      resolve()
+    }
+  })
+  const store = await open(user)
+  expect(await store.failedCount()).toBe(1)
+  expect(await store.pendingCount()).toBe(1)
+  expect((await store.listFailed())[0]?.data.name).toBe('local')
+  store.close()
 })

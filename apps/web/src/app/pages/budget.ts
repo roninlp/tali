@@ -32,7 +32,6 @@ import {
   type SavingsPotRow,
   budgetMonthFingerprintOf,
   budgetMonthTitle,
-  budgetTransactionMonthKey,
   buildBudgetMonthView,
   currentBudgetMonthKey,
   moneyLabel,
@@ -68,6 +67,7 @@ import {
   updateBudgetTransactionInMirror,
   updateSavingsPotInMirror,
 } from '../../lib/budget-writes'
+import { parseTomanInput } from '../../lib/toman'
 import { Digits, Preferences, WeekStart } from '../../preferences-model'
 import { clockEvents } from '../../ui/dom-stream'
 import { MirrorQuery, Sync } from '../data/sync'
@@ -103,7 +103,12 @@ const SavingsKind = Schema.Literals(['deposit', 'withdrawal'])
 
 type SavingsKind = typeof SavingsKind.Type
 
-const TransactionFilterKind = Schema.Literals(['all', 'income', 'expense'])
+const TransactionFilterKind = Schema.Literals([
+  'all',
+  'income',
+  'expense',
+  'unresolved',
+])
 
 type TransactionFilterKind = typeof TransactionFilterKind.Type
 
@@ -142,6 +147,7 @@ const BudgetModel = Schema.Struct({
   digits: Digits,
   weekStart: WeekStart,
   activeTab: BudgetTab,
+  isReviewingMonth: Schema.Boolean,
   selectedMonthKey: Schema.String,
   openSelectKey: Schema.Option(Schema.String),
   announcement: Schema.String,
@@ -223,6 +229,8 @@ type BudgetModel = typeof BudgetModel.Type
 export const BudgetMessage = UiSchema.TaggedEnum({
   TickedClock: { now: Schema.Int },
   SelectedTab: { tab: BudgetTab },
+  ToggledMonthReview: {},
+  RequestedUnresolvedTransactions: {},
   PressedPreviousMonth: {},
   PressedNextMonth: {},
   RequestedOpenSelect: { key: Schema.String },
@@ -277,7 +285,7 @@ export const BudgetMessage = UiSchema.TaggedEnum({
   SelectedCategoryKind: { kind: CategoryKind },
   SelectedCategoryColor: { color: Schema.String },
   SubmittedCategoryForm: {},
-  CompletedSaveCategory: { name: Schema.String },
+  CompletedSaveCategory: { name: Schema.String, categoryId: Schema.String },
   FailedSaveCategory: { message: Schema.String },
   ClickedToggleCategoryArchived: {
     categoryId: Schema.String,
@@ -366,46 +374,7 @@ export type BudgetMessage = typeof BudgetMessage.Type
 
 const OFFLINE_SETTLEMENT_MESSAGE = 'برای تسویه به اینترنت نیاز است.'
 
-const DECIMAL_DIGIT_OFFSET = 0x06f0
-const ARABIC_DIGIT_OFFSET = 0x0660
-const PERSIAN_DIGIT_ZERO = 0x06f0
-const PERSIAN_DIGIT_NINE = 0x06f9
-const ARABIC_DIGIT_ZERO = 0x0660
-const ARABIC_DIGIT_NINE = 0x0669
-
-const latinizeDigits = (value: string): string =>
-  [...value]
-    .map(character => {
-      const code = character.charCodeAt(0)
-
-      if (code >= PERSIAN_DIGIT_ZERO && code <= PERSIAN_DIGIT_NINE) {
-        return String(code - DECIMAL_DIGIT_OFFSET)
-      }
-
-      if (code >= ARABIC_DIGIT_ZERO && code <= ARABIC_DIGIT_NINE) {
-        return String(code - ARABIC_DIGIT_OFFSET)
-      }
-
-      return character
-    })
-    .join('')
-
-/**
- * Parse a whole-toman amount typed with Latin, Persian or Arabic digits and
- * optional grouping separators. Zero is accepted; callers decide whether the
- * field requires a positive amount.
- */
-export const parseTomanInput = (raw: string): number | null => {
-  const normalized = latinizeDigits(raw).replace(/[,\s٬،_]/g, '')
-
-  if (!/^\d+$/.test(normalized)) {
-    return null
-  }
-
-  const amount = Number(normalized)
-
-  return Number.isSafeInteger(amount) ? amount : null
-}
+export { parseTomanInput }
 
 const BUDGET_COLORS: ReadonlyArray<{
   readonly value: string
@@ -619,7 +588,7 @@ export class SaveCategory extends Command.Service<SaveCategory>()(
         Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis
 
-          yield* sync.write((store, instant) =>
+          const categoryId = yield* sync.write((store, instant) =>
             Option.match(draft.maybeId, {
               onNone: () =>
                 createBudgetCategoryInMirror(
@@ -647,6 +616,7 @@ export class SaveCategory extends Command.Service<SaveCategory>()(
           )
 
           return BudgetMessage.CompletedSaveCategory({
+            categoryId,
             name: draft.name.trim(),
           })
         }).pipe(
@@ -2276,7 +2246,10 @@ const groupCard = (
   isBusy: boolean,
 ) => {
   const isClosed = view.status === 'closed'
-  const canSettle = snapshot.isOnline && !isBusy && !isClosed
+
+  const canSettle =
+    snapshot.isOnline && !isBusy && !isClosed && view.unresolvedCount === 0
+
   const color = group.color ?? paletteColorFor(group.groupId)
   const activePots = activePotsOf(snapshot.mirror.savingsPots)
 
@@ -2293,6 +2266,7 @@ const groupCard = (
   )
 
   const isPendingLeftover =
+    model.isReviewingMonth &&
     !isClosed &&
     !group.leftoverMoved &&
     (group.remaining > 0 || group.leftoverAmount > 0)
@@ -2474,6 +2448,25 @@ const monthTab = (
   const bulkPotId = chosenPotIdOf(model, snapshot.mirror.savingsPots)
   const pending = view.pendingLeftoverGroups
 
+  if (
+    !isClosed &&
+    snapshot.mirror.budgetCategories.length === 0 &&
+    snapshot.mirror.budgetGroups.length === 0 &&
+    snapshot.mirror.budgetTransactions.length === 0 &&
+    snapshot.mirror.budgetMonths.length === 0 &&
+    snapshot.mirror.budgetGroupMonths.length === 0
+  ) {
+    return EmptyState(h, {
+      title: 'اولین دسته را بسازید',
+      description:
+        'برای ثبت هزینه یا درآمد، یک دسته مثل «خواربار» یا «حقوق» بسازید. بعد می‌توانید برای هزینه‌ها سهمیهٔ ماهانه تعیین کنید.',
+      icon: budgetIcon(h, 'size-6'),
+      action: actionButton(h, {
+        onClick: BudgetMessage.RequestedOpenCreateTransaction(),
+      }).children('ساخت دسته و ثبت تراکنش'),
+    })
+  }
+
   return h.div.class('grid gap-4').children(
     h.section
       .attr('aria-label', 'بازهٔ ماه بودجه')
@@ -2513,24 +2506,38 @@ const monthTab = (
             `${longDate(view.range.start, model.digits)} تا ${longDate(view.range.end, model.digits)}`,
           ),
         h.div.class('flex flex-wrap items-center gap-2').children(
-          view.status === 'open'
-            ? actionButton(h, {
-                variant: 'neutral',
-                size: 'sm',
-                disabled:
-                  !snapshot.isOnline || isBusy || view.hasPendingLeftovers,
-                onClick: BudgetMessage.RequestedMonthAction({
-                  action: 'close',
-                }),
-              }).children('بستن ماه')
-            : actionButton(h, {
-                variant: 'outline',
-                size: 'sm',
-                disabled: !snapshot.isOnline || isBusy,
-                onClick: BudgetMessage.RequestedMonthAction({
-                  action: 'reopen',
-                }),
-              }).children('بازگشایی ماه'),
+          actionButton(h, {
+            variant: 'outline',
+            disabled: isBusy,
+            onClick: BudgetMessage.ToggledMonthReview(),
+          })
+            .attr('aria-expanded', model.isReviewingMonth ? 'true' : 'false')
+            .children(
+              model.isReviewingMonth ? 'پایان مرور' : 'مرور و تسویهٔ ماه',
+            ),
+          !model.isReviewingMonth
+            ? undefined
+            : view.status === 'open'
+              ? actionButton(h, {
+                  variant: 'neutral',
+                  size: 'sm',
+                  disabled:
+                    !snapshot.isOnline ||
+                    isBusy ||
+                    view.hasPendingLeftovers ||
+                    view.unresolvedCount > 0,
+                  onClick: BudgetMessage.RequestedMonthAction({
+                    action: 'close',
+                  }),
+                }).children('بستن ماه')
+              : actionButton(h, {
+                  variant: 'outline',
+                  size: 'sm',
+                  disabled: !snapshot.isOnline || isBusy,
+                  onClick: BudgetMessage.RequestedMonthAction({
+                    action: 'reopen',
+                  }),
+                }).children('بازگشایی ماه'),
           isClosed
             ? h.span
                 .class('text-[0.72rem] leading-6 text-base-content/70')
@@ -2539,12 +2546,29 @@ const monthTab = (
                 )
             : undefined,
         ),
-        !snapshot.isOnline
+        model.isReviewingMonth && !snapshot.isOnline
           ? h.p
               .class('m-0 text-[0.72rem] leading-6 text-warning')
               .children(OFFLINE_SETTLEMENT_MESSAGE)
           : undefined,
-        view.status === 'open' && !view.hasPendingLeftovers
+        view.unresolvedCount > 0
+          ? h.div.class('grid gap-2 text-warning').children(
+              h.p
+                .class('m-0 text-[0.8rem] leading-6')
+                .children(
+                  `${localizeDigits(view.unresolvedCount, model.digits)} تراکنش با دستهٔ نامشخص در جمع‌ها نیامده است. پیش از انتقال مانده یا بستن ماه، همگام‌سازی کنید یا دستهٔ آن‌ها را تغییر دهید.`,
+                ),
+              actionButton(h, {
+                variant: 'outline',
+                size: 'sm',
+                onClick: BudgetMessage.RequestedUnresolvedTransactions(),
+              }).children('بررسی تراکنش‌ها'),
+            )
+          : undefined,
+        model.isReviewingMonth &&
+          view.status === 'open' &&
+          !view.hasPendingLeftovers &&
+          view.unresolvedCount === 0
           ? h.p
               .class('m-0 text-[0.72rem] leading-6 text-base-content/70')
               .children(
@@ -2597,7 +2621,7 @@ const monthTab = (
           view.totals.remaining < 0 ? 'text-error' : undefined,
         ),
       ),
-    !isClosed && pending.length > 0
+    model.isReviewingMonth && !isClosed && pending.length > 0
       ? h.section
           .attr('aria-label', 'انتقال مانده‌های ماه')
           .class('panel grid gap-3 p-4')
@@ -2645,6 +2669,7 @@ const monthTab = (
                       disabled:
                         !snapshot.isOnline ||
                         isBusy ||
+                        view.unresolvedCount > 0 ||
                         bulkPotId === '' ||
                         pending.length === 0,
                       onClick: BudgetMessage.ClickedMoveAllLeftovers({
@@ -2709,7 +2734,6 @@ const TransactionsList = (
   snapshot: SyncSnapshot,
   view: BudgetMonthView,
 ) => {
-  const selected = selectedMonthKeyOf(model)
   const isClosed = view.status === 'closed'
   const categories = snapshot.mirror.budgetCategories
   const cards = snapshot.mirror.budgetCards
@@ -2724,17 +2748,14 @@ const TransactionsList = (
     }
   }
 
-  const monthTransactions = snapshot.mirror.budgetTransactions.filter(
-    transaction => budgetTransactionMonthKey(transaction) === selected,
+  const categoryById = new Map(
+    categories.map(category => [category.id, category]),
   )
 
-  const filtered = monthTransactions
+  const filtered = view.transactions
     .filter(transaction => {
-      const category = categories.find(
-        entry => entry.id === transaction.categoryId,
-      )
-
-      const kind = category?.kind ?? 'expense'
+      const kind =
+        categoryById.get(transaction.categoryId)?.kind ?? 'unresolved'
 
       if (model.txFilterKind !== 'all' && kind !== model.txFilterKind) {
         return false
@@ -2777,9 +2798,9 @@ const TransactionsList = (
   }> = []
 
   for (const transaction of filtered) {
-    const existing = days.find(day => day.date === transaction.date)
+    const existing = days.at(-1)
 
-    if (existing === undefined) {
+    if (existing === undefined || existing.date !== transaction.date) {
       days.push({ date: transaction.date, rows: [transaction] })
     } else {
       existing.rows.push(transaction)
@@ -2798,6 +2819,7 @@ const TransactionsList = (
     { value: 'all', label: 'همه' },
     { value: 'income', label: 'درآمد' },
     { value: 'expense', label: 'هزینه' },
+    { value: 'unresolved', label: 'دستهٔ نامشخص' },
   ]
 
   const groupItems = [
@@ -2852,7 +2874,7 @@ const TransactionsList = (
           items: cardItems,
         }),
       ),
-    monthTransactions.length === 0
+    view.transactions.length === 0
       ? EmptyState(
           h,
           isClosed
@@ -2893,13 +2915,11 @@ const TransactionsList = (
                     .children(longDate(day.date, model.digits)),
                   h.ul.class('m-0 grid list-none gap-2 p-0').children(
                     day.rows.map(transaction => {
-                      const category = categories.find(
-                        entry => entry.id === transaction.categoryId,
-                      )
+                      const category = categoryById.get(transaction.categoryId)
 
                       const cardName = cardNameOf(cards, transaction.cardId)
                       const isIncome = category?.kind === 'income'
-                      const label = `${isIncome ? '+' : '−'}${moneyLabel(transaction.amount, model.digits)}`
+                      const label = `${category === undefined ? '' : isIncome ? '+' : '−'}${moneyLabel(transaction.amount, model.digits)}`
                       const title = `${category?.name ?? 'دستهٔ نامشخص'} ${label}`
 
                       return h.li
@@ -2920,9 +2940,11 @@ const TransactionsList = (
                                     .class(
                                       classNames(
                                         'font-semibold tabular-nums',
-                                        isIncome
-                                          ? 'text-success'
-                                          : 'text-error',
+                                        category === undefined
+                                          ? 'text-warning'
+                                          : isIncome
+                                            ? 'text-success'
+                                            : 'text-error',
                                       ),
                                     )
                                     .children(label),
@@ -3586,7 +3608,12 @@ const transactionDialog = (
     props: { open: model.isTxFormOpen },
     onEmit: {
       RequestedOpen: () => undefined,
-      RequestedClose: () => BudgetMessage.RequestedCloseTransactionForm(),
+      RequestedClose: () =>
+        model.isSaving
+          ? undefined
+          : model.isCategoryFormOpen
+            ? BudgetMessage.RequestedCloseCategoryForm()
+            : BudgetMessage.RequestedCloseTransactionForm(),
       Settled: () => undefined,
     },
     view: dialog =>
@@ -3597,83 +3624,108 @@ const transactionDialog = (
             dialog.popup(h.div.class(DIALOG_POPUP_CLASS)).children(
               dialog
                 .title(h.h2.class('m-0 text-lg font-bold'))
-                .children(isEditing ? 'ویرایش تراکنش' : 'تراکنش تازه'),
+                .children(
+                  model.isCategoryFormOpen
+                    ? 'دستهٔ تازه'
+                    : isEditing
+                      ? 'ویرایش تراکنش'
+                      : 'تراکنش تازه',
+                ),
               dialog
                 .description(
                   h.p.class('m-0 text-sm leading-7 text-base-content/70'),
                 )
                 .children(
-                  'مبلغ، دسته و تاریخ را وارد کنید. مبلغ به تومان و عدد صحیح است.',
+                  model.isCategoryFormOpen
+                    ? 'یک دسته برای هزینه یا درآمد بسازید. پس از ذخیره، همین دسته برای تراکنش انتخاب می‌شود.'
+                    : 'مبلغ، دسته و تاریخ را وارد کنید. مبلغ به تومان و عدد صحیح است.',
                 ),
-              Form(h, {
-                key: 'budget-transaction-form',
-                onEmit: {
-                  Submitted: () => BudgetMessage.SubmittedTransactionForm(),
-                },
-                view: form =>
-                  form.root(h.form.class('grid gap-3')).children(
-                    InlineAlert(h, txError),
-                    textField(h, {
-                      key: 'budget-tx-amount',
-                      id: 'budget-tx-amount',
-                      label: 'مبلغ (تومان)',
-                      value: model.txAmount,
-                      placeholder: 'مثلاً ۱۲۵٬۰۰۰',
-                      autoComplete: 'off',
-                      disabled: model.isSaving,
-                      required: true,
-                      invalid: txError !== undefined,
-                      onUpdate: value =>
-                        BudgetMessage.UpdatedTxAmount({ value }),
-                    }),
-                    budgetSelect(h, model, {
-                      key: 'tx-category',
-                      label: 'دسته',
-                      value: model.txCategoryId,
-                      items: categoryItems,
-                      disabled: model.isSaving,
-                    }),
-                    budgetSelect(h, model, {
-                      key: 'tx-card',
-                      label: 'کارت (اختیاری)',
-                      value: model.txCardId,
-                      items: cardItems,
-                      disabled: model.isSaving,
-                    }),
-                    pickerTrigger(h, {
-                      id: 'budget-tx-date',
-                      label: 'تاریخ',
-                      placeholder: 'انتخاب تاریخ',
-                      value: pickerDisplayValue('date', model.txDate) ?? '',
-                      disabled: model.isSaving,
-                      onClick: BudgetMessage.RequestedOpenTxDatePicker(),
-                    }),
-                    textAreaField(h, {
-                      key: 'budget-tx-note',
-                      id: 'budget-tx-note',
-                      label: 'یادداشت (اختیاری)',
-                      value: model.txNote,
-                      rows: 2,
-                      disabled: model.isSaving,
-                      onUpdate: value => BudgetMessage.UpdatedTxNote({ value }),
-                    }),
-                    visibleCategories.length === 0
-                      ? h.p
-                          .class('m-0 text-[0.76rem] leading-6 text-warning')
-                          .children('ابتدا در تب تنظیمات یک دسته بسازید.')
-                      : undefined,
-                    h.div.class('flex justify-end gap-2').children(
-                      Button(h, {
-                        element: dialog.close(h.button.class('btn btn-ghost')),
-                      }).children('انصراف'),
-                      actionButton(h, {
-                        type: 'submit',
-                        loading: model.isSaving,
-                        disabled: model.txAmount.trim() === '',
-                      }).children(isEditing ? 'ذخیرهٔ تراکنش' : 'افزودن تراکنش'),
-                    ),
-                  ),
-              }),
+              model.isCategoryFormOpen
+                ? categoryForm(h, model)
+                : Form(h, {
+                    key: 'budget-transaction-form',
+                    onEmit: {
+                      Submitted: () => BudgetMessage.SubmittedTransactionForm(),
+                    },
+                    view: form =>
+                      form.root(h.form.class('grid gap-3')).children(
+                        InlineAlert(h, txError),
+                        visibleCategories.length === 0
+                          ? h.p
+                              .class('m-0 text-sm leading-6 text-warning')
+                              .children('برای ثبت تراکنش ابتدا یک دسته بسازید.')
+                          : undefined,
+                        budgetSelect(h, model, {
+                          key: 'tx-category',
+                          label: 'دسته',
+                          value: model.txCategoryId,
+                          items: categoryItems,
+                          disabled:
+                            model.isSaving || visibleCategories.length === 0,
+                        }),
+                        actionButton(h, {
+                          variant: 'outline',
+                          disabled: model.isSaving,
+                          onClick: BudgetMessage.RequestedOpenCreateCategory(),
+                        }).children('ساخت دستهٔ تازه'),
+                        textField(h, {
+                          key: 'budget-tx-amount',
+                          id: 'budget-tx-amount',
+                          label: 'مبلغ (تومان)',
+                          value: model.txAmount,
+                          placeholder: 'مثلاً ۱۲۵٬۰۰۰',
+                          autoComplete: 'off',
+                          disabled: model.isSaving,
+                          required: true,
+                          invalid: txError !== undefined,
+                          onUpdate: value =>
+                            BudgetMessage.UpdatedTxAmount({ value }),
+                        }),
+                        budgetSelect(h, model, {
+                          key: 'tx-card',
+                          label: 'کارت (اختیاری)',
+                          value: model.txCardId,
+                          items: cardItems,
+                          disabled: model.isSaving,
+                        }),
+                        pickerTrigger(h, {
+                          id: 'budget-tx-date',
+                          label: 'تاریخ',
+                          placeholder: 'انتخاب تاریخ',
+                          value: pickerDisplayValue('date', model.txDate) ?? '',
+                          disabled: model.isSaving,
+                          onClick: BudgetMessage.RequestedOpenTxDatePicker(),
+                        }),
+                        textAreaField(h, {
+                          key: 'budget-tx-note',
+                          id: 'budget-tx-note',
+                          label: 'یادداشت (اختیاری)',
+                          value: model.txNote,
+                          rows: 2,
+                          disabled: model.isSaving,
+                          onUpdate: value =>
+                            BudgetMessage.UpdatedTxNote({ value }),
+                        }),
+                        h.div.class('flex justify-end gap-2').children(
+                          Button(h, {
+                            element: dialog.close(
+                              h.button.class('btn btn-ghost'),
+                            ),
+                          }).children('انصراف'),
+                          actionButton(h, {
+                            type: 'submit',
+                            loading: model.isSaving,
+                            disabled:
+                              model.txAmount.trim() === '' ||
+                              !visibleCategories.some(
+                                category => category.id === model.txCategoryId,
+                              ),
+                          }).children(
+                            isEditing ? 'ذخیرهٔ تراکنش' : 'افزودن تراکنش',
+                          ),
+                        ),
+                      ),
+                  }),
             ),
           ),
         ),
@@ -3821,7 +3873,7 @@ const monthActionDialog = (h: Html.H<BudgetMessage>, model: BudgetModel) => {
   })
 }
 
-const categoryDialog = (h: Html.H<BudgetMessage>, model: BudgetModel) => {
+const categoryForm = (h: Html.H<BudgetMessage>, model: BudgetModel) => {
   const isEditing = Option.isSome(model.maybeEditingCategoryId)
   const error = Option.getOrUndefined(model.maybeCategoryError)
 
@@ -3833,9 +3885,92 @@ const categoryDialog = (h: Html.H<BudgetMessage>, model: BudgetModel) => {
     { value: 'income', label: 'درآمد' },
   ]
 
+  return Form(h, {
+    key: 'budget-category-form',
+    onEmit: {
+      Submitted: () => BudgetMessage.SubmittedCategoryForm(),
+    },
+    view: form =>
+      form.root(h.form.class('grid gap-3')).children(
+        InlineAlert(h, error),
+        textField(h, {
+          key: 'budget-category-name',
+          id: 'budget-category-name',
+          label: 'نام دسته',
+          value: model.categoryName,
+          placeholder: 'مثلاً خواربار',
+          autoComplete: 'off',
+          disabled: model.isSaving,
+          required: true,
+          invalid: error !== undefined,
+          onUpdate: value => BudgetMessage.UpdatedCategoryName({ value }),
+        }),
+        RadioGroup(h, {
+          key: 'budget-category-kind',
+          props: {
+            value: model.categoryKind,
+            items: kinds.map(item => ({ value: item.value })),
+            disabled: model.isSaving || isEditing,
+          },
+          onEmit: {
+            Picked: ({ value }) => {
+              const maybeKind = asCategoryKind(value)
+
+              return Option.isNone(maybeKind)
+                ? undefined
+                : BudgetMessage.SelectedCategoryKind({
+                    kind: maybeKind.value,
+                  })
+            },
+          },
+          view: group =>
+            group
+              .root(h.div.attr('aria-label', 'نوع دسته').class('segmented'))
+              .children(
+                kinds.map(item =>
+                  group
+                    .radio({
+                      element: h.button.class(SEGMENTED_OPTION_CLASS),
+                      value: item.value,
+                    })
+                    .children(item.label),
+                ),
+              ),
+        }),
+        isEditing
+          ? h.p
+              .class('m-0 text-[0.72rem] leading-6 text-base-content/70')
+              .children('نوع دسته هنگام ویرایش ثابت می‌ماند.')
+          : undefined,
+        swatchField(h, {
+          key: 'budget-category-color',
+          title: 'رنگ',
+          selected: model.categoryColor,
+          disabled: model.isSaving,
+          onSelect: color => BudgetMessage.SelectedCategoryColor({ color }),
+        }),
+        h.div.class('flex justify-end gap-2').children(
+          actionButton(h, {
+            variant: 'ghost',
+            disabled: model.isSaving,
+            onClick: BudgetMessage.RequestedCloseCategoryForm(),
+          }).children(model.isTxFormOpen ? 'بازگشت به تراکنش' : 'انصراف'),
+          actionButton(h, {
+            type: 'submit',
+            loading: model.isSaving,
+            disabled: model.categoryName.trim() === '',
+          }).children(isEditing ? 'ذخیرهٔ دسته' : 'افزودن دسته'),
+        ),
+      ),
+  })
+}
+
+const categoryDialog = (h: Html.H<BudgetMessage>, model: BudgetModel) => {
+  const isEditing = Option.isSome(model.maybeEditingCategoryId)
+
   return Dialog(h, {
     key: 'budget-category-dialog',
-    props: { open: model.isCategoryFormOpen },
+    props: { open: model.isCategoryFormOpen && !model.isTxFormOpen },
     onEmit: {
       RequestedOpen: () => undefined,
       RequestedClose: () => BudgetMessage.RequestedCloseCategoryForm(),
@@ -3843,111 +3978,32 @@ const categoryDialog = (h: Html.H<BudgetMessage>, model: BudgetModel) => {
     },
     view: dialog =>
       h.div.children(
-        dialog.portal(h.div)?.children(
-          dialog.backdrop(h.div.class('app-dialog-backdrop')),
-          dialog.viewport(h.div.class(DIALOG_VIEWPORT_CLASS)).children(
-            dialog.popup(h.div.class(DIALOG_POPUP_CLASS)).children(
-              dialog
-                .title(h.h2.class('m-0 text-lg font-bold'))
-                .children(isEditing ? 'ویرایش دسته' : 'دستهٔ تازه'),
-              dialog
-                .description(
-                  h.p.class('m-0 text-sm leading-7 text-base-content/70'),
-                )
-                .children(
-                  isEditing
-                    ? 'نام و رنگ دسته را تغییر دهید. نوع دسته پس از ساخت قابل تغییر نیست.'
-                    : 'نوع دسته (درآمد یا هزینه) و رنگ آن را انتخاب کنید.',
-                ),
-              Form(h, {
-                key: 'budget-category-form',
-                onEmit: {
-                  Submitted: () => BudgetMessage.SubmittedCategoryForm(),
-                },
-                view: form =>
-                  form.root(h.form.class('grid gap-3')).children(
-                    InlineAlert(h, error),
-                    textField(h, {
-                      key: 'budget-category-name',
-                      id: 'budget-category-name',
-                      label: 'نام دسته',
-                      value: model.categoryName,
-                      placeholder: 'مثلاً خواربار',
-                      autoComplete: 'off',
-                      disabled: model.isSaving,
-                      required: true,
-                      invalid: error !== undefined,
-                      onUpdate: value =>
-                        BudgetMessage.UpdatedCategoryName({ value }),
-                    }),
-                    RadioGroup(h, {
-                      key: 'budget-category-kind',
-                      props: {
-                        value: model.categoryKind,
-                        items: kinds.map(item => ({ value: item.value })),
-                        disabled: model.isSaving || isEditing,
-                      },
-                      onEmit: {
-                        Picked: ({ value }) => {
-                          const maybeKind = asCategoryKind(value)
-
-                          return Option.isNone(maybeKind)
-                            ? undefined
-                            : BudgetMessage.SelectedCategoryKind({
-                                kind: maybeKind.value,
-                              })
-                        },
-                      },
-                      view: group =>
-                        group
-                          .root(
-                            h.div
-                              .attr('aria-label', 'نوع دسته')
-                              .class('segmented'),
-                          )
-                          .children(
-                            kinds.map(item =>
-                              group
-                                .radio({
-                                  element: h.button.class(
-                                    SEGMENTED_OPTION_CLASS,
-                                  ),
-                                  value: item.value,
-                                })
-                                .children(item.label),
-                            ),
-                          ),
-                    }),
-                    isEditing
-                      ? h.p
-                          .class(
-                            'm-0 text-[0.72rem] leading-6 text-base-content/70',
-                          )
-                          .children('نوع دسته هنگام ویرایش ثابت می‌ماند.')
-                      : undefined,
-                    swatchField(h, {
-                      key: 'budget-category-color',
-                      title: 'رنگ',
-                      selected: model.categoryColor,
-                      disabled: model.isSaving,
-                      onSelect: color =>
-                        BudgetMessage.SelectedCategoryColor({ color }),
-                    }),
-                    h.div.class('flex justify-end gap-2').children(
-                      Button(h, {
-                        element: dialog.close(h.button.class('btn btn-ghost')),
-                      }).children('انصراف'),
-                      actionButton(h, {
-                        type: 'submit',
-                        loading: model.isSaving,
-                        disabled: model.categoryName.trim() === '',
-                      }).children(isEditing ? 'ذخیرهٔ دسته' : 'افزودن دسته'),
-                    ),
+        dialog
+          .portal(h.div)
+          ?.children(
+            dialog.backdrop(h.div.class('app-dialog-backdrop')),
+            dialog
+              .viewport(h.div.class(DIALOG_VIEWPORT_CLASS))
+              .children(
+                dialog
+                  .popup(h.div.class(DIALOG_POPUP_CLASS))
+                  .children(
+                    dialog
+                      .title(h.h2.class('m-0 text-lg font-bold'))
+                      .children(isEditing ? 'ویرایش دسته' : 'دستهٔ تازه'),
+                    dialog
+                      .description(
+                        h.p.class('m-0 text-sm leading-7 text-base-content/70'),
+                      )
+                      .children(
+                        isEditing
+                          ? 'نام و رنگ دسته را تغییر دهید. نوع دسته پس از ساخت قابل تغییر نیست.'
+                          : 'نوع دسته (درآمد یا هزینه) و رنگ آن را انتخاب کنید.',
+                      ),
+                    categoryForm(h, model),
                   ),
-              }),
-            ),
+              ),
           ),
-        ),
       ),
   })
 }
@@ -4685,6 +4741,7 @@ export const BudgetPageNoDeps = BudgetPageDef.make({
       digits: $.props.preferences.digits,
       weekStart: $.props.preferences.weekStart,
       activeTab: 'month',
+      isReviewingMonth: false,
       selectedMonthKey: '',
       openSelectKey: Option.none<string>(),
       announcement: '',
@@ -4738,12 +4795,27 @@ export const BudgetPageNoDeps = BudgetPageDef.make({
       return $.evolve({ now })
     },
 
-    SelectedTab: ($, { tab }) => $.evolve({ activeTab: tab }),
+    SelectedTab: ($, { tab }) =>
+      $.evolve({ activeTab: tab, isReviewingMonth: false }),
+
+    RequestedUnresolvedTransactions: $ =>
+      $.evolve({
+        activeTab: 'transactions',
+        isReviewingMonth: false,
+        txFilterKind: 'unresolved',
+        txFilterCategoryId: '',
+        txFilterGroupId: '',
+        txFilterCardId: '',
+      }),
+
+    ToggledMonthReview: $ =>
+      $.evolve({ isReviewingMonth: !$.model.isReviewingMonth }),
 
     PressedPreviousMonth: $ => {
       const selected = selectedMonthKeyOf($.model)
 
       return $.evolve({
+        isReviewingMonth: false,
         selectedMonthKey: shiftBudgetMonthKey(selected, -1),
       })
     },
@@ -4759,6 +4831,7 @@ export const BudgetPageNoDeps = BudgetPageDef.make({
       const next = shiftBudgetMonthKey(selected, 1)
 
       return $.evolve({
+        isReviewingMonth: false,
         selectedMonthKey: next > current ? current : next,
       })
     },
@@ -4866,6 +4939,10 @@ export const BudgetPageNoDeps = BudgetPageDef.make({
 
       return $.evolve({
         ...emptyTransactionForm(),
+        ...emptyCategoryForm(DEFAULT_BUDGET_COLOR),
+        isCategoryFormOpen: !snapshot.mirror.budgetCategories.some(
+          category => category.archivedAt === null,
+        ),
         txDate: todayOf($.model),
         isTxFormOpen: true,
         isSaving: false,
@@ -5426,9 +5503,13 @@ export const BudgetPageNoDeps = BudgetPageDef.make({
       )
     },
 
-    CompletedSaveCategory: ($, { name }) =>
+    CompletedSaveCategory: ($, { name, categoryId }) =>
       $.evolve({
         ...emptyCategoryForm(DEFAULT_BUDGET_COLOR),
+        txCategoryId: $.model.isTxFormOpen ? categoryId : $.model.txCategoryId,
+        maybeTxError: $.model.isTxFormOpen
+          ? Option.none()
+          : $.model.maybeTxError,
         isCategoryFormOpen: false,
         isSaving: false,
         announcement: `دسته ذخیره شد: ${name}`,

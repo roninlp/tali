@@ -103,6 +103,8 @@ const settlementMessageForTag = (tag: string | undefined): string => {
   switch (tag) {
     case 'BudgetMonthStale':
       return 'این ماه تغییر کرده است؛ دوباره بررسی کنید.'
+    case 'BudgetCategoryUnresolved':
+      return 'دستهٔ بعضی تراکنش‌ها پیدا نشد. همگام‌سازی کنید یا دستهٔ آن‌ها را تغییر دهید.'
     case 'BudgetMonthClosed':
       return 'این ماه بسته شده است؛ برای تغییر ابتدا آن را باز کنید.'
     case 'BudgetMonthNotClosed':

@@ -27,6 +27,11 @@ test('flow 3: a shared list updates live across devices', async ({
   await expect(alicePage).toHaveURL(/\/lists\/[0-9a-z-]+$/)
   const listId = new URL(alicePage.url()).pathname.split('/').pop()!
   // The default is household-shared; assert it instead of trusting the form.
+  await alicePage
+    .locator('main summary')
+    .filter({ hasText: 'بیشتر' })
+    .first()
+    .click()
   await alicePage.getByRole('button', { name: 'ویرایش فهرست' }).click()
   const edit = alicePage.getByRole('dialog', { name: 'ویرایش فهرست' })
   await expect(edit.getByRole('radio', { name: 'مشترک با خانه' })).toBeChecked()

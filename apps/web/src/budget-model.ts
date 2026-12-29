@@ -1,7 +1,6 @@
 import { Array, Option, Schema } from 'effect'
 
 import {
-  type BudgetCategoryKind,
   type BudgetMonthFingerprintInput,
   type Digits,
   type SavingsEntryKind,
@@ -180,12 +179,6 @@ const readStringArray = (
 ): ReadonlyArray<string> =>
   Option.getOrElse(asStringArray(record.data[key]), () => [])
 
-const readCategoryKind = (
-  record: MirrorRecord,
-  key: string,
-): BudgetCategoryKind =>
-  Option.getOrElse(asCategoryKind(record.data[key]), () => 'expense')
-
 const readMonthStatus = (
   record: MirrorRecord,
   key: string,
@@ -200,16 +193,23 @@ const readSavingsEntryKind = (
 
 // ── Mirror projections ────────────────────────────────────────────────────
 
-export const toBudgetCategoryRow = (record: MirrorRecord): BudgetCategoryRow =>
-  BudgetCategoryRow.make({
+export const toBudgetCategoryRow = (
+  record: MirrorRecord,
+): BudgetCategoryRow | undefined => {
+  const kind = asCategoryKind(record.data.kind)
+
+  if (Option.isNone(kind)) return undefined
+
+  return BudgetCategoryRow.make({
     id: mirrorId(record),
     name: mirrorText(record, 'name'),
-    kind: readCategoryKind(record, 'kind'),
+    kind: kind.value,
     color: mirrorNullableString(record, 'color'),
     archivedAt: mirrorNullableString(record, 'archivedAt'),
     createdAt: mirrorCreatedAt(record),
     ...mirrorMeta(record),
   })
+}
 
 export const toBudgetCardRow = (record: MirrorRecord): BudgetCardRow =>
   BudgetCardRow.make({
@@ -292,7 +292,10 @@ export const toSavingsEntryRow = (record: MirrorRecord): SavingsEntryRow =>
 
 export const budgetCategoryRowsFromMirror = (
   records: ReadonlyArray<MirrorRecord>,
-): ReadonlyArray<BudgetCategoryRow> => Array.map(records, toBudgetCategoryRow)
+): ReadonlyArray<BudgetCategoryRow> =>
+  Array.getSomes(
+    records.map(record => Option.fromUndefinedOr(toBudgetCategoryRow(record))),
+  )
 
 export const budgetCardRowsFromMirror = (
   records: ReadonlyArray<MirrorRecord>,
@@ -435,6 +438,9 @@ export interface BudgetMonthView {
   readonly pendingLeftoverGroups: Array<BudgetGroupSummary>
   readonly overspentGroups: Array<BudgetGroupSummary>
   readonly hasPendingLeftovers: boolean
+  /** Rows with a missing category stay editable and outside classified totals. */
+  readonly unresolvedCount: number
+  readonly transactions: ReadonlyArray<BudgetTransactionRow>
 }
 
 export interface BudgetMonthViewInput {
@@ -456,9 +462,41 @@ interface EffectiveBudgetGroup {
   readonly categoryIds: string[]
 }
 
-const sumAmounts = (
-  rows: ReadonlyArray<Readonly<{ readonly amount: number }>>,
-): number => rows.reduce((sum, row) => sum + row.amount, 0)
+// Mirror arrays are immutable snapshots. Keep the index only as long as
+// its source array, so unrelated updates and month navigation reuse it.
+const monthIndex = <Row>(keyOf: (row: Row) => string | null) => {
+  const cache = new WeakMap<ReadonlyArray<Row>, Map<string, Array<Row>>>()
+
+  return (rows: ReadonlyArray<Row>, key: string): ReadonlyArray<Row> => {
+    let index = cache.get(rows)
+
+    if (index === undefined) {
+      index = new Map()
+
+      for (const row of rows) {
+        const month = keyOf(row)
+
+        if (month === null) continue
+
+        const bucket = index.get(month)
+
+        if (bucket === undefined) index.set(month, [row])
+        else bucket.push(row)
+      }
+
+      cache.set(rows, index)
+    }
+
+    return index.get(key) ?? []
+  }
+}
+
+const transactionsFor = monthIndex<BudgetTransactionRow>(
+  budgetTransactionMonthKey,
+)
+
+const snapshotsFor = monthIndex<BudgetGroupMonthRow>(row => row.monthKey)
+const savingsFor = monthIndex<SavingsEntryRow>(row => row.sourceMonthKey)
 
 /**
  * Everything the budget month screen draws, computed from the mirror rows.
@@ -481,16 +519,14 @@ export const buildBudgetMonthView = (
 
   const snapshots = new Map<string, EffectiveBudgetGroup>()
 
-  for (const row of input.groupMonths) {
-    if (row.monthKey === input.monthKey) {
-      snapshots.set(row.groupId, {
-        groupId: row.groupId,
-        name: row.name,
-        color: row.color,
-        allocation: row.allocation,
-        categoryIds: [...row.categoryIds],
-      })
-    }
+  for (const row of snapshotsFor(input.groupMonths, input.monthKey)) {
+    snapshots.set(row.groupId, {
+      groupId: row.groupId,
+      name: row.name,
+      color: row.color,
+      allocation: row.allocation,
+      categoryIds: [...row.categoryIds],
+    })
   }
 
   for (const group of input.groups) {
@@ -505,52 +541,75 @@ export const buildBudgetMonthView = (
     }
   }
 
-  const monthTransactions = input.transactions.filter(
-    transaction =>
-      transaction.date >= range.start && transaction.date <= range.end,
-  )
+  const monthTransactions = transactionsFor(input.transactions, input.monthKey)
+  const spending = new Map<string, { total: number; weeks: number[] }>()
+  const weekTotals = weekSlices.map(() => 0)
+  let income = 0
+  let expense = 0
+  let unresolvedCount = 0
 
-  const kindOf = (categoryId: string): BudgetCategoryKind =>
-    categoryById.get(categoryId)?.kind ?? 'expense'
+  for (const transaction of monthTransactions) {
+    const { categoryId, amount, date } = transaction
+    const category = categoryById.get(categoryId)
 
-  const expenseTransactions = monthTransactions.filter(
-    transaction => kindOf(transaction.categoryId) === 'expense',
-  )
+    if (category === undefined) {
+      unresolvedCount += 1
+      continue
+    }
 
-  const incomeTransactions = monthTransactions.filter(
-    transaction => kindOf(transaction.categoryId) === 'income',
-  )
+    if (category.kind === 'income') {
+      income += amount
+      continue
+    }
+
+    expense += amount
+
+    const totals = spending.get(categoryId) ?? {
+      total: 0,
+      weeks: weekSlices.map(() => 0),
+    }
+
+    const week = weekSlices.findIndex(
+      slice => date >= slice.start && date <= slice.end,
+    )
+
+    totals.total += amount
+    totals.weeks[week] = (totals.weeks[week] ?? 0) + amount
+    weekTotals[week] = (weekTotals[week] ?? 0) + amount
+    spending.set(categoryId, totals)
+  }
+
+  const moves = new Map<string, { first: SavingsEntryRow; amount: number }>()
+
+  for (const entry of savingsFor(input.savingsEntries, input.monthKey)) {
+    if (entry.kind !== 'deposit' || entry.sourceGroupId === null) continue
+
+    const move = moves.get(entry.sourceGroupId) ?? { first: entry, amount: 0 }
+    move.amount += entry.amount
+    moves.set(entry.sourceGroupId, move)
+  }
 
   const groups: Array<BudgetGroupSummary> = [...snapshots.values()].map(
     snapshot => {
-      const categoryIds = new Set(snapshot.categoryIds)
-
-      const groupExpenses = expenseTransactions.filter(transaction =>
-        categoryIds.has(transaction.categoryId),
+      const categories = [...new Set(snapshot.categoryIds)].map(id =>
+        spending.get(id),
       )
 
-      const spent = sumAmounts(groupExpenses)
+      const spent = categories.reduce(
+        (sum, item) => sum + (item?.total ?? 0),
+        0,
+      )
+
       const remaining = snapshot.allocation - spent
-
-      const leftovers = input.savingsEntries.filter(
-        entry =>
-          entry.kind === 'deposit' &&
-          entry.sourceMonthKey === input.monthKey &&
-          entry.sourceGroupId === snapshot.groupId,
-      )
-
-      const leftover = leftovers[0]
-
-      const leftoverAmount = sumAmounts(leftovers)
-
+      const move = moves.get(snapshot.groupId)
+      const leftover = move?.first
+      const leftoverAmount = move?.amount ?? 0
       const expectedLeftover = Math.max(remaining, 0)
 
-      const weeks = weekSlices.map(slice => {
-        const weekSpent = sumAmounts(
-          groupExpenses.filter(
-            transaction =>
-              transaction.date >= slice.start && transaction.date <= slice.end,
-          ),
+      const weeks = weekSlices.map((slice, index) => {
+        const weekSpent = categories.reduce(
+          (sum, item) => sum + (item?.weeks[index] ?? 0),
+          0,
         )
 
         const quota = budgetWeeklyQuota(
@@ -602,11 +661,7 @@ export const buildBudgetMonthView = (
   const categoryBreakdown = input.categories
     .filter(category => category.kind === 'expense')
     .map(category => {
-      const spent = sumAmounts(
-        expenseTransactions.filter(
-          transaction => transaction.categoryId === category.id,
-        ),
-      )
+      const spent = spending.get(category.id)?.total ?? 0
 
       const groupId = groupIdByCategory.get(category.id) ?? null
 
@@ -630,7 +685,7 @@ export const buildBudgetMonthView = (
     snapshot => snapshot.allocation,
   )
 
-  const weeklyTotals = weekSlices.map(slice => {
+  const weeklyTotals = weekSlices.map((slice, index) => {
     const quota = allocations.reduce(
       (sum, allocation) =>
         sum +
@@ -638,12 +693,7 @@ export const buildBudgetMonthView = (
       0,
     )
 
-    const spent = sumAmounts(
-      expenseTransactions.filter(
-        transaction =>
-          transaction.date >= slice.start && transaction.date <= slice.end,
-      ),
-    )
+    const spent = weekTotals[index] ?? 0
 
     return {
       start: slice.start,
@@ -656,8 +706,6 @@ export const buildBudgetMonthView = (
   })
 
   const allocated = allocations.reduce((sum, allocation) => sum + allocation, 0)
-  const expense = sumAmounts(expenseTransactions)
-  const income = sumAmounts(incomeTransactions)
   const status = input.month?.status ?? 'open'
 
   const pendingLeftoverGroups =
@@ -694,6 +742,8 @@ export const buildBudgetMonthView = (
     pendingLeftoverGroups,
     overspentGroups,
     hasPendingLeftovers: pendingLeftoverGroups.length > 0,
+    unresolvedCount,
+    transactions: monthTransactions,
   }
 }
 
@@ -738,35 +788,28 @@ export interface BudgetMonthFingerprintSource {
 export const budgetMonthFingerprintOf = (
   input: BudgetMonthFingerprintSource,
 ): string => {
-  const range = budgetMonthRange(input.monthKey)
-
   const fingerprintInput: BudgetMonthFingerprintInput = {
     monthKey: input.monthKey,
     status: input.month?.status ?? null,
-    transactions: input.transactions
-      .filter(
-        transaction =>
-          transaction.date >= range.start && transaction.date <= range.end,
-      )
-      .map(transaction => ({
+    transactions: transactionsFor(input.transactions, input.monthKey).map(
+      transaction => ({
         id: transaction.id,
         amount: transaction.amount,
         categoryId: transaction.categoryId,
         cardId: transaction.cardId,
         date: transaction.date,
         note: transaction.note,
-      })),
-    groupMonths: input.groupMonths
-      .filter(row => row.monthKey === input.monthKey)
-      .map(row => ({
-        id: row.id,
-        groupId: row.groupId,
-        monthKey: row.monthKey,
-        name: row.name,
-        color: row.color,
-        allocation: row.allocation,
-        categoryIds: [...row.categoryIds],
-      })),
+      }),
+    ),
+    groupMonths: snapshotsFor(input.groupMonths, input.monthKey).map(row => ({
+      id: row.id,
+      groupId: row.groupId,
+      monthKey: row.monthKey,
+      name: row.name,
+      color: row.color,
+      allocation: row.allocation,
+      categoryIds: [...row.categoryIds],
+    })),
     groups: input.groups.map(row => ({
       id: row.id,
       name: row.name,
@@ -778,9 +821,8 @@ export const budgetMonthFingerprintOf = (
       id: row.id,
       kind: row.kind,
     })),
-    savingsEntries: input.savingsEntries
-      .filter(row => row.sourceMonthKey === input.monthKey)
-      .map(row => ({
+    savingsEntries: savingsFor(input.savingsEntries, input.monthKey).map(
+      row => ({
         id: row.id,
         potId: row.potId,
         amount: row.amount,
@@ -788,7 +830,8 @@ export const budgetMonthFingerprintOf = (
         date: row.date,
         sourceMonthKey: row.sourceMonthKey,
         sourceGroupId: row.sourceGroupId,
-      })),
+      }),
+    ),
   }
 
   return budgetMonthFingerprint(fingerprintInput)

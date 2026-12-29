@@ -70,12 +70,12 @@ Query and Subscription spans.
 | Route | Component | Notes |
 | --- | --- | --- |
 | `/login`, `/register`, `/household` | `pages/{login,register,household}.ts` | `Field`/`Input`/`Button`, session events, invite-code panel |
-| `/today` | `pages/today.ts` | dashboard from the mirror plus `GET /today`, floating create overlay for task/habit/event/occasion/note |
+| `/today` | `pages/today.ts` | local agenda, date navigation and inline task/list item/expense/private note capture |
 | `/tasks` | `pages/tasks.ts` | day-bucket board, filters/sort with saved per-user view, create/edit dialogs, picker, confirm |
 | `/lists`, `/lists/:id` | `pages/lists.ts` | index + detail, items, reorder via menu actions, edit dialogs |
-| `/notes`, `/notes/:id`, `/notes/trash` | `pages/notes.ts` | index with tag filter + debounced search, editor with autosave subscription, trash restore/retry |
-| `/habits` | `pages/habits.ts` | tap-to-cycle logging, streaks/rates, monthly heatmap, presets |
-| `/calendar` | `pages/calendar.ts` | Jalali week/month grids, event/occasion editing, recurring-scope prompt, planning panel |
+| `/notes`, `/notes/:id`, `/notes/trash` | `pages/notes.ts` | tagged search, reader and editor in `pages/note-editor.ts`, local draft recovery, trash restore/retry |
+| `/habits` | `pages/habits.ts` | tap to complete or clear, explicit exceptions, streaks/rates, monthly heatmap, presets |
+| `/calendar` | `pages/calendar.ts` | Jalali week/month grids, selected-day mobile agenda, event/occasion editing, recurring-scope prompt, planning panel |
 | `/reminders` | `pages/reminders.ts` | ledger `Query`, Done/Snooze/Dismiss commands, visibility switch, service-worker action subscription |
 | `/capture` | `pages/capture.ts` | free-text dissect/commit flow, local draft, history query, Jalali pickers |
 | `/settings` | `pages/settings.ts` | theme gallery + mode, display preferences, password change, push panel, sign out |
@@ -104,20 +104,17 @@ against `fake-indexeddb`.
 
 These are behavioural deltas from the Foldkit app, not missing wiring:
 
-- **Today** — the week strip navigates days (today merges the server read model;
-  every other day is mirror-only), quick-add is inline with an undo bar, and
-  `c` / `j` / `k` / Space are the keyboard cursor. The section-order editor
-  still lives in Settings rather than on the page; create forms cover the
-  common fields (no task tags/description, no habit custom icon, no
-  event/occasion visibility editing).
+- **Today** — the compact agenda prioritizes the next commitment and open
+  tasks. Habit creation lives in Habits. Dated event and occasion actions
+  open Calendar. Quick entry keeps a draft per mode while the page is open.
 - **Tasks** — drag-to-board is replaced by move buttons; quick-add and inline
   editing became dialogs; inline project/tag creation is not ported; the undo
   is an inline row rather than a toast.
-- **Notes** — leaving a note within the 120 ms draft / 700 ms save debounce can
-  lose the mirror save (the draft usually survives); no trash purge action
-  (server-owned); no Ctrl+K/Alt+N shortcuts or focus-on-load.
+- **Notes** — title and body are journaled locally and the writer survives
+  internal navigation. Trash expiry remains server-owned. Unsupported rich
+  documents can be read and copied without rewriting their source.
 - **Habits** — no undo toast after delete.
-- **Calendar** — no phone-only month agenda; task titles are not links (no task
+- **Calendar** — task titles are not links (no task
   detail route); ETag/304 handling is replaced by the query cache; the legacy
   scope-id minting command was folded into the commit.
 - **Lists** — reorder is menu-based (no drag); checking is undone by clicking

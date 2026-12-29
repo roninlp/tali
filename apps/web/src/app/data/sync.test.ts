@@ -15,6 +15,7 @@ import {
   initialSnapshot,
   type PassLocks,
   runCadence,
+  pollDue,
   trackWrites,
   withPassLock,
 } from './sync'
@@ -160,7 +161,7 @@ it.effect('a local write re-reads only what it wrote', () =>
     const before: SyncSnapshot = {
       ...initialSnapshot(),
       status: 'ready',
-      failed: 3,
+      failed: 0,
       pendingKeys: [entityKey('note', 'n1')],
       mirror: yield* Effect.promise(() => readMirrorSnapshot(store)),
     }
@@ -192,9 +193,9 @@ it.effect('a local write re-reads only what it wrote', () =>
     // opening and the sync pass, never for each keystroke.
     assert.strictEqual(failedCount.mock.calls.length, 0)
     assert.strictEqual(pending.mock.calls.length, 0)
-    assert.deepStrictEqual(list.mock.calls, [['task']])
+    assert.deepStrictEqual(list.mock.calls, [])
 
-    assert.strictEqual(after.failed, 3)
+    assert.strictEqual(after.failed, 0)
     assert.strictEqual(after.pending, 1)
     assert.deepStrictEqual(after.pendingKeys, [
       entityKey('note', 'n1'),
@@ -228,3 +229,65 @@ it('an ack shows up as queued keys leaving the outbox', () => {
     9,
   )
 })
+
+it('lets a follower take over a stale poll or a clock rollback', () => {
+  assert.isFalse(pollDue(1000, 10001, 10000))
+  assert.isTrue(pollDue(1000, 11000, 10000))
+  assert.isTrue(pollDue(1000, 30, 10000))
+  assert.isTrue(pollDue(Number.NaN, 30, 10000))
+})
+
+it.effect(
+  'publishes key-only receipts, handles a remote gap and skips empty readback',
+  () =>
+    Effect.gen(function* () {
+      const store = yield* Effect.promise(() => openLocalStore(uuidV7()))
+      const channel = new BroadcastChannel(uuidV7())
+      const sent = vi.spyOn(channel, 'postMessage')
+      const tracked = trackWrites(store, channel)
+      const changes = vi.spyOn(store, 'readChanges')
+      const all = vi.spyOn(store, 'list')
+      const partitions = vi.spyOn(store, 'listPartitioned')
+      const initial = initialSnapshot()
+      assert.strictEqual((yield* tracked.readAfter)(initial), initial)
+      assert.strictEqual(changes.mock.calls.length, 0)
+      assert.strictEqual(all.mock.calls.length, 0)
+      assert.strictEqual(partitions.mock.calls.length, 0)
+      assert.strictEqual(sent.mock.calls.length, 0)
+      const ref = { entityType: 'note' as const, entityId: uuidV7() }
+
+      const row = {
+        ...ref,
+        version: 1,
+        updatedAt: '2026-10-23T00:00:00Z',
+        deletedAt: null,
+        data: { title: 'private words' },
+      }
+
+      yield* Effect.promise(() => store.mergeServer([row]))
+      const live = (yield* tracked.readAfter)(initial)
+      assert.strictEqual(live.mirror.notes.length, 1)
+      assert.deepStrictEqual(changes.mock.calls, [[[ref]]])
+      assert.isFalse(JSON.stringify(sent.mock.calls).includes('private words'))
+      yield* Effect.promise(() =>
+        store.mergeServer([{ ...row, deletedAt: row.updatedAt, version: 2 }]),
+      )
+      const trash = (yield* tracked.readAfter)(live)
+      assert.strictEqual(trash.mirror.notes.length, 0)
+      assert.strictEqual(trash.mirror.trashedNotes.length, 1)
+      assert.strictEqual(trash.mirror.tasks, live.mirror.tasks)
+      yield* Effect.promise(() =>
+        store.removeFromMirror(ref.entityType, ref.entityId),
+      )
+      const removed = (yield* tracked.readAfter)(trash)
+      assert.strictEqual(removed.mirror.trashedNotes.length, 0)
+      assert.strictEqual(all.mock.calls.length, 0)
+      tracked.receive({ sender: 'peer', revision: 1, refs: [ref] })
+      tracked.receive({ sender: 'peer', revision: 3, refs: [] })
+      yield* tracked.readAfter
+      assert.isTrue(all.mock.calls.length > 0)
+      tracked.dispose()
+      store.close()
+      channel.close()
+    }),
+)

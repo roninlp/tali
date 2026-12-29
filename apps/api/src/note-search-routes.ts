@@ -29,6 +29,7 @@ import {
  * - `q` — the text to search for. It is normalized (folded) server-side
  *   before it reaches FTS5, so the Arabic and Farsi spellings of the same
  *   word find each other. An empty query returns no hits.
+ * - `tags` — comma-separated tag IDs (any match, before ranking).
  * - `limit` — how many hits to return (1…100, default 50).
  *
  * Authorization is not re-implemented here: the repository scopes the query
@@ -51,6 +52,7 @@ export const NoteSearchRoutes = HttpRouter.use(router =>
 
         const url = requestUrl(request)
         const query = url.searchParams.get('q') ?? ''
+        const tagIds = url.searchParams.get('tags')?.split(',').filter(Boolean)
         const rawLimit = url.searchParams.get('limit')
         const limit =
           rawLimit === null ? undefined : Number.parseInt(rawLimit, 10)
@@ -64,6 +66,7 @@ export const NoteSearchRoutes = HttpRouter.use(router =>
           viewer,
           query,
           limit === undefined || Number.isNaN(limit) ? undefined : limit,
+          tagIds,
         )
         // Encode through the shared schema: the wire shape is the contract,
         // not whatever object the composition happened to build.

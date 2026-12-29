@@ -140,25 +140,23 @@ The api entry stays a plain `async fetch(request, env)` module: Alchemy binds
 consumes. State is `localState()` under `.alchemy/state` during dev and
 `Cloudflare.state()` when deploying.
 
-The Worker also runs three cron triggers: the per-minute reminder sweep
-(ADR-0005), the nightly 30-day trash purge, and the nightly D1 backup to R2.
-The last two are decided in ADR-0009; restoring a dump is documented in
-`docs/backup-restore.md`.
+The Worker sweeps reminders every minute and purges 30-day trash hourly.
+The [reminder queue](docs/adr/0015-reminder-overflow.md) handles bursts above
+the inline push budget. The API Worker consumes its own overflow messages.
+With backups enabled, it writes a nightly D1 dump to R2 and separately verifies
+the stored bytes. See [the restore runbook](docs/backup-restore.md).
 
-## The list vertical (`ListItem`)
+## How a list edit reaches another device
 
-1. **`packages/domain`** — `ListItem` (the FR-LIST-01/02 aggregate),
-   `ListItemCreate`, `ListItemNotFound`, `Change`/`SyncPullResponse`
-   (sync envelope).
-2. **`packages/sql`** — `migrations/` + `PlanningListItemRepo`
-   (`@effect/sql-d1` `SqlClient`) and the sync registry (`sync-registry.ts`).
-3. **`packages/rpc`** — `ApiRpcs` (`CreateListItem` / `ListListItems` /
-   `SetListItemChecked`) + derived `ApiClient` type.
-4. **`apps/api`** — `ListService` layer → RPC handlers → `RpcServer.layerHttp`
-   at `/rpc`; plain-HTTP `/sync/pull`; served as a Cloudflare Worker via
-   `HttpRouter.toWebHandler` + `D1Client.layer`.
-5. **`apps/web`** — Effect UI shell; the browser calls a derived
-   `RpcClient` (`effect/rpc` + `FetchHttpClient`) over HTTP directly at `/rpc`.
+1. The Effect UI page in `apps/web/src/app/pages/lists.ts` writes to the
+   session's IndexedDB mirror and outbox. The page observes the local result.
+2. `packages/sync-client` pushes queued mutations to the Worker. The service
+   in `apps/api/src/sync-service.ts` checks household access and versions.
+3. `packages/sql/src/sync-registry.ts` defines the persisted list and item
+   fields. The SQL repository batches the write and change feed entry.
+4. Other devices pull from their saved cursors and project changed keys into
+   the mirror. Tabs on the same origin exchange invalidations without sending
+   list content through the broadcast channel.
 
 Migrations are applied by Alchemy (deploy) and by the local D1 provider (dev),
 because D1 has no interactive transactions and Effect's `Migrator` cannot run on

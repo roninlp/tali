@@ -97,10 +97,6 @@ const LoginPage = Component.lazy('LoginPage', () =>
   import('./pages/login').then(module => module.LoginPage),
 )
 
-const NotePage = Component.lazy('NotePage', () =>
-  import('./pages/notes').then(module => module.NotePage),
-)
-
 const NotesPage = Component.lazy('NotesPage', () =>
   import('./pages/notes').then(module => module.NotesPage),
 )
@@ -615,7 +611,11 @@ const signedInPage = (
       }),
     Today: () =>
       TodayPage(h, {
-        props: { preferences, displayName: session.user.displayName },
+        props: {
+          preferences,
+          displayName: session.user.displayName,
+          householdId: session.householdId ?? undefined,
+        },
         fallback: result => pageFallback(h, result),
       }),
     Tasks: () =>
@@ -646,7 +646,14 @@ const signedInPage = (
       }),
     Notes: () =>
       NotesPage(h, {
+        key: session.user.id,
+        props: {
+          preferences,
+          today: model.today,
+          householdId: session.householdId ?? undefined,
+        },
         onEmit: {
+          ClosedNote: () => AppMessage.ReturnedToNotes(),
           CreatedNote: ({ noteId }) => AppMessage.OpenedNote({ noteId }),
         },
         fallback: result => pageFallback(h, result),
@@ -659,12 +666,17 @@ const signedInPage = (
         fallback: result => pageFallback(h, result),
       }),
     Note: noteRoute =>
-      NotePage(h, {
-        key: noteRoute.params.noteId,
-        props: { noteId: noteRoute.params.noteId },
+      NotesPage(h, {
+        key: session.user.id,
+        props: {
+          noteId: noteRoute.params.noteId,
+          preferences,
+          today: model.today,
+          householdId: session.householdId ?? undefined,
+        },
         onEmit: {
-          Archived: () => AppMessage.ReturnedToNotes(),
-          Trashed: () => AppMessage.ReturnedToNotes(),
+          CreatedNote: ({ noteId }) => AppMessage.OpenedNote({ noteId }),
+          ClosedNote: () => AppMessage.ReturnedToNotes(),
         },
         fallback: result => pageFallback(h, result),
       }),
@@ -676,9 +688,10 @@ const signedInPage = (
         props: { preferences },
         fallback: result => pageFallback(h, result),
       }),
-    Calendar: () =>
+    Calendar: ({ search }) =>
       CalendarPage(h, {
-        props: { preferences },
+        key: JSON.stringify(search),
+        props: { preferences, ...search },
         fallback: result => pageFallback(h, result),
       }),
     Budget: () =>
@@ -1095,7 +1108,7 @@ const AppDefinition = Html.component({
           h.queries.preferences,
         )
 
-        const actions = h.div.class('flex items-center gap-1').children(
+        const actions = h.div.class('flex min-w-0 items-center gap-1').children(
           SyncStatus(h),
           themeToggle,
           AccountMenu(h, {

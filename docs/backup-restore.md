@@ -8,19 +8,21 @@ Ticket: [#85](https://github.com/roninlp/tali/issues/85) · Decision record:
 | UTC cron | Job | Entry point |
 | --- | --- | --- |
 | `* * * * *` | Reminder sweep (pre-existing, ADR-0005) | `scheduled()` → `runReminderSweep` |
-| `17 3 * * *` | Trash purge | `scheduled()` → `runTrashPurge` |
+| `17 * * * *` | Trash purge | `scheduled()` → `runTrashPurge` |
 | `47 3 * * *` | D1 backup to R2 | `scheduled()` → `runD1Backup` |
+| `23 4 * * *` | Read back today's R2 dump and check its manifest | `scheduled()` → `verifyD1Backup` |
 
-All three are declared in `infra/alchemy.run.ts`. `alchemy dev` does **not**
-run cron triggers, so local verification uses the workerd scheduled route (see
-below) or the test suite.
+The schedule lives in `packages/config` and is bound by `infra/alchemy.run.ts`.
+With `TALI_BACKUPS=off` only reminders and purge run. For repeatable local
+checks, invoke the scheduled route or run the tests below.
 
 The purge hard-deletes rows whose `deletedAt` is older than
 `TRASH_RETENTION_DAYS` (30) across every sync-registered aggregate, together
 with their `change_feed` rows (each leaves one fresh removal row that tells
 every mirror to drop it) and derived state (`notes_fts`, `item_tags`) in one D1
-batch per chunk. It is bounded to 40 rows per aggregate per night, so a
-large backlog can take more than one night. Each run logs one JSON line:
+batch per chunk. It is bounded to 40 rows per aggregate per run and rotates the starting
+aggregate hourly. Watch `oldestOverdueMs` and repeated `capped` results.
+Each run logs one JSON line.
 
 ```json
 {"event":"trash.purge","at":"2026-10-23T03:17:00.000Z","cutoff":"2026-09-23T03:17:00.000Z","purged":3,"entities":[{"entityType":"note","selected":3,"purged":3}],"queries":12,"capped":false}
@@ -71,10 +73,13 @@ specific nominal time immediately:
 pnpm dev          # api on :8787 with local D1 + local R2
 
 # Purge (03:17 UTC)
-curl -X POST "http://localhost:8787/cdn-cgi/handler/scheduled?cron=17+3+*+*+*&time=1792725420000"
+curl -X POST "http://localhost:8787/cdn-cgi/handler/scheduled?cron=17+*+*+*+*&time=1792725420000"
 
 # Backup (03:47 UTC)
 curl -X POST "http://localhost:8787/cdn-cgi/handler/scheduled?cron=47+3+*+*+*&time=1792727220000"
+
+# Verify the uploaded bytes (04:23 UTC)
+curl -X POST "http://localhost:8787/cdn-cgi/handler/scheduled?cron=23+4+*+*+*&time=1792729380000"
 
 # The per-minute reminder sweep still works
 curl -X POST "http://localhost:8787/cdn-cgi/handler/scheduled?cron=*+*+*+*+*"
@@ -192,15 +197,18 @@ operational:
 
 1. With an Alchemy profile/`CLOUDFLARE_API_TOKEN` available:
    ```sh
-   pnpm stack:plan     # expect TaliDatabase, TaliBackups, TaliApi with 3 crons
+   pnpm stack:plan     # expect TaliDatabase, TaliBackups, TaliApi with 4 crons
    pnpm stack:deploy
    ```
-2. Confirm in the dashboard (Worker → Settings → Triggers) that all three cron
+2. Confirm in the dashboard (Worker → Settings → Triggers) that all four cron
    expressions exist, and that the Worker has an `r2_bucket` binding for
    `TaliBackups` (no public access).
-3. Wait for one 03:17/03:47 UTC cycle (or temporarily use a near-future cron in
-   a staging stage). Check Workers Logs for `trash.purge` and `d1.backup` with
-   `"capped":false` and no `*.failed` line.
+3. Wait for one 03:17/03:47/04:23 UTC cycle (or temporarily use a near-future cron in
+   a staging stage). Check Workers Logs for `trash.purge`, `d1.backup`
+   and `d1.backup.verified`. Alert on failed invocations,
+   `d1.backup.verification_failed` or no verification by 05:00 UTC. An absent
+   verification can mean the cron itself never ran. A successful byte check
+   still needs a separate import drill.
 4. List R2 and confirm the dated `.sql` + `manifest.json` pair, then perform the
    restore steps above against a throwaway D1 database.
 5. Record the deployed run (stage, date, manifest hash) on the ticket. That is
@@ -227,7 +235,10 @@ operational:
   every row.
 - `wrangler d1 execute --file` is subject to D1's statement-size limit. The dump
   splits `INSERT`s at 60 KB / 100 rows, measured in UTF-8 bytes (so Persian text
-  gets the same margin). A single row larger than the 60 KB budget cannot be
-  split, so the backup fails loudly instead of writing an unimportable file.
+  gets the same margin). Oversized text
+  cells are staged as byte chunks and reconstructed before insertion. Hex
+  encoding can double their contribution to the dump. Monitor manifest bytes.
+  The import checks pot balances before enabling write guards and rebuilds
+  note search from the saved rows, including recoverable trash.
 - Retention deletes by UTC date. A backup re-run later on the same date
   overwrites that date's pair instead of creating a second nightly copy.

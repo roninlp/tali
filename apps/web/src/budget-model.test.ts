@@ -325,12 +325,7 @@ describe('budget mirror projections', () => {
           createdAt: '2025-03-01T08:00:00.000Z',
         }),
       ]),
-    ).toEqual([
-      expect.objectContaining({
-        id: 'cat-2',
-        kind: 'expense',
-      }),
-    ])
+    ).toEqual([])
 
     expect(
       budgetCardRowsFromMirror([
@@ -592,6 +587,27 @@ describe('buildBudgetMonthView', () => {
       month: undefined,
       ...overrides,
     })
+
+  it('keeps unclassified transactions visible without counting them as spending', () => {
+    const rows = [transactionRow({ categoryId: 'offline' })]
+    const before = buildView({ transactions: rows })
+    expect(before.transactions).toEqual(rows)
+    expect(before.unresolvedCount).toBe(1)
+    expect(before.totals).toMatchObject({ expense: 0, income: 0 })
+    expect(before.weeklyTotals.every(row => row.spent === 0)).toBe(true)
+
+    const after = buildView({
+      transactions: rows,
+      categories: [categoryRow({ id: 'offline', kind: 'income' })],
+    })
+
+    expect(after.transactions).toBe(before.transactions)
+    expect(after.unresolvedCount).toBe(0)
+    expect(after.totals).toMatchObject({ expense: 0, income: 1000 })
+    expect(
+      buildView({ transactions: rows, monthKey: '1404-02' }).transactions,
+    ).toHaveLength(0)
+  })
 
   it('builds group budgets, week quotas, breakdown and totals for a month', () => {
     const view = buildView()

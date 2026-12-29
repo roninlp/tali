@@ -1,0 +1,163 @@
+Test configuration
+App deployed only to an intercepted document request inside an isolated Chrome session. Session, push, mirror, note loader and write outcomes are test doubles. Actual page update logic, subscriptions, BrowserRouter and commands. This measures write dispatch, not IndexedDB latency or server behavior.
+Body control, stay open ~1.77s -> two calls (draft / commit). Title control -> one call.
+Navigation after 40ms for body, 40ms for title, 260ms for body, 260ms for title in order. Each records location and write invocation times on the page's performance clock ~1.77s later.
+after typing تغییر من [
+  'https://tali.invalid/notes/n0',
+  [ 1001.5999999996275, 1581.699999999255 ],
+  'پرش به محتوا\n' +
+    'ت\n' +
+    'همگام\n' +
+    'آ\n' +
+    'یادداشت‌ها\n' +
+    'ذخیره نشد؛ دوباره تلاش می‌شود.\n' +
+    'یادداشت\n' +
+    'عنوان\n' +
+    'برچسب‌ها\n' +
+    'خانه\n' +
+    'متن (ساده یا مارک‌داون)\n' +
+    'پین‌شده\n' +
+    'آرشیو\n' +
+    'اشتراک با خانه\n' +
+    'انتقال به سطل زباله\n' +
+    '\n' +
+    'امروز\n' +
+    'کارها\n' +
+    'تقویم\n' +
+    'یادداشت‌ها\n' +
+    'بیشت'
+]
+34-slow 390 844 375 993
+after typing تغییر من [
+  'https://tali.invalid/notes',
+  [],
+  'پرش به محتوا\n' +
+    'ت\n' +
+    'همگام\n' +
+    'آ\n' +
+    'یادداشت‌ها\n' +
+    '\n' +
+    'نوشته‌های خانه با ذخیرهٔ خودکار\n' +
+    '\n' +
+    'یادداشت تازه\n' +
+    'سطل زباله\n' +
+    'جست‌وجو در یادداشت‌ها\n' +
+    'فیلتر برچسب\n' +
+    'همه‌ی برچسب‌ها\n' +
+    'پین‌شده\n' +
+    '1\n' +
+    'برنامه سفر به رشت\n' +
+    'خانه\n' +
+    '\n' +
+    '## روز اول - [ ] خرید بلیط'
+]
+35-exit 390 844 375 1365
+after typing تغییر من [
+  'https://tali.invalid/notes',
+  [],
+  'پرش به محتوا\n' +
+    'ت\n' +
+    'همگام\n' +
+    'آ\n' +
+    'یادداشت‌ها\n' +
+    '\n' +
+    'نوشته‌های خانه با ذخیرهٔ خودکار\n' +
+    '\n' +
+    'یادداشت تازه\n' +
+    'سطل زباله\n' +
+    'جست‌وجو در یادداشت‌ها\n' +
+    'فیلتر برچسب\n' +
+    'همه‌ی برچسب‌ها\n' +
+    'پین‌شده\n' +
+    '1\n' +
+    'برنامه سفر به رشت\n' +
+    'خانه\n' +
+    '\n' +
+    '## روز اول - [ ] خرید بلیط'
+]
+36-exit-title 390 844 375 1365
+after typing تغییر من [
+  'https://tali.invalid/notes',
+  [ 696.0999999996275 ],
+  'پرش به محتوا\n' +
+    'ت\n' +
+    'همگام\n' +
+    'آ\n' +
+    'یادداشت‌ها\n' +
+    '\n' +
+    'نوشته‌های خانه با ذخیرهٔ خودکار\n' +
+    '\n' +
+    'یادداشت تازه\n' +
+    'سطل زباله\n' +
+    'جست‌وجو در یادداشت‌ها\n' +
+    'فیلتر برچسب\n' +
+    'همه‌ی برچسب‌ها\n' +
+    'پین‌شده\n' +
+    '1\n' +
+    'برنامه سفر به رشت\n' +
+    'خانه\n' +
+    '\n' +
+    '## روز اول - [ ] خرید بلیط'
+]
+37-mid 390 844 375 1365
+after typing تغییر من [
+  'https://tali.invalid/notes',
+  [],
+  'پرش به محتوا\n' +
+    'ت\n' +
+    'همگام\n' +
+    'آ\n' +
+    'یادداشت‌ها\n' +
+    '\n' +
+    'نوشته‌های خانه با ذخیرهٔ خودکار\n' +
+    '\n' +
+    'یادداشت تازه\n' +
+    'سطل زباله\n' +
+    'جست‌وجو در یادداشت‌ها\n' +
+    'فیلتر برچسب\n' +
+    'همه‌ی برچسب‌ها\n' +
+    'پین‌شده\n' +
+    '1\n' +
+    'برنامه سفر به رشت\n' +
+    'خانه\n' +
+    '\n' +
+    '## روز اول - [ ] خرید بلیط'
+]
+38-mid-title 390 844 375 1365
+39-test 390 844 568 1968
+Remote title probe. A version 2 mirror row replaced the original title with عنوان تازه while the editor was clean and the body unchanged. The mock store read also returned version 2 data. After an edit to body only, recorded client patch follows.
+After remote برنامه سفر به رشت
+after typing تغییر من [
+  'https://tali.invalid/notes/n0?remote',
+  [
+    {
+      title: 'برنامه سفر به رشت',
+      body: [Object],
+      plainText: 'تغییر من'
+    }
+  ],
+  'پرش به محتوا\n' +
+    'ت\n' +
+    'همگام\n' +
+    'آ\n' +
+    'یادداشت‌ها\n' +
+    'ذخیره شد\n' +
+    'یادداشت\n' +
+    'عنوان\n' +
+    'برچسب‌ها\n' +
+    'خانه\n' +
+    'متن (ساده یا مارک‌داون)\n' +
+    'پین‌شده\n' +
+    'آرشیو\n' +
+    'اشتراک با خانه\n' +
+    'انتقال به سطل زباله\n' +
+    '\n' +
+    'امروز\n' +
+    'کارها\n' +
+    'تقویم\n' +
+    'یادداشت‌ها\n' +
+    'بیشتر'
+]
+44-remote 390 844 375 993
+shortcut [ 699, 'today-quick-title', -346.625 ]
+41-shortcut 1440 750 1425 1449

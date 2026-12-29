@@ -44,11 +44,11 @@ const waitForStatus = async text => {
 
 /**
  * Today's quick-add, as the gate flow drives it: type the title into the
- * «افزودن سریع» box (due «امروز» by default) and submit, so the task lands in
+ * «چه کاری؟» box (due «امروز» by default) and submit, so the task lands in
  * «کارهای امروز».
  */
 const addTask = async title => {
-  const input = page.getByRole('textbox', { name: 'افزودن سریع' })
+  const input = page.getByRole('textbox', { name: 'چه کاری؟' })
   await input.fill(title)
   await page.getByRole('button', { name: 'افزودن', exact: true }).click()
   await expect(input).toHaveValue('')

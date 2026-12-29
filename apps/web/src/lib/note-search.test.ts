@@ -2,7 +2,7 @@ import { Option } from 'effect'
 import { describe, expect, test } from 'vite-plus/test'
 
 import { NoteRow } from '../mirror'
-import { markMatches, searchNotesLocally } from './note-search'
+import { markMatches, searchNotesLocally, mergedNoteHits } from './note-search'
 
 /**
  * The offline search.
@@ -87,4 +87,38 @@ describe('searchNotesLocally', () => {
     expect(hits).toHaveLength(1)
     expect(hits[0]?.segments.some(segment => segment.match)).toBe(true)
   })
+})
+
+test('intersects local and ranked results with tags, dropping stale, trashed and invisible hits', () => {
+  const rows = [
+    row({ id: 'archived', tagIds: ['a'], isArchived: true, text: 'نان' }),
+    row({ id: 'new', tagIds: ['b'], text: 'نان' }),
+    row({ id: 'changed', tagIds: ['a'], text: 'آب' }),
+    row({ id: 'wrong-tag', tagIds: ['c'], text: 'نان' }),
+    row({
+      id: 'deleted',
+      tagIds: ['a'],
+      text: 'نان',
+      deletedAt: '2026-10-20T12:00:00Z',
+    }),
+  ]
+
+  const remote = ['wrong-tag', 'deleted', 'changed', 'hidden', 'archived'].map(
+    id => ({
+      id,
+      title: 'نان',
+      segments: [],
+      updatedAt: '2026-10-20T12:00:00Z',
+    }),
+  )
+
+  const result = mergedNoteHits(
+    rows,
+    'نان',
+    ['a', 'b'],
+    new Set(['changed', 'new']),
+    remote,
+  )
+
+  expect(result.map(item => item.row.id)).toEqual(['new', 'archived'])
 })

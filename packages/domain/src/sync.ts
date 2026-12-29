@@ -279,3 +279,21 @@ export type SyncErrorCode = (typeof SYNC_ERROR_CODES)[number]
  * rather than inventing `message`/`retryable` values the server never sent.
  */
 export const decodeErrorEnvelope = Schema.decodeUnknownOption(ErrorEnvelope)
+
+/**
+ * One field's value against the client's base. A missing value is `null` on
+ * both sides (the client records a field its mirror lacked as `null`), and
+ * object keys are compared in sorted order, so a reordered timing or
+ * frequency object still counts as unchanged.
+ */
+export const sameSyncValue = (a: unknown, b: unknown): boolean =>
+  canonicalJson(a) === canonicalJson(b)
+
+const canonicalJson = (value: unknown): string =>
+  JSON.stringify(value ?? null, (_key, inner: unknown) =>
+    inner !== null && typeof inner === 'object' && !Array.isArray(inner)
+      ? Object.fromEntries(
+          Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : 1)),
+        )
+      : inner,
+  )

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>تالی · نمونهٔ امروز و یادداشت‌ها</title>
+<style>
+@font-face{font-family:Vazirmatn;src:url(../../../apps/web/src/fonts/vazirmatn-variable.woff2)}
+*{box-sizing:border-box}body{margin:0 auto;max-width:760px;font:15px/1.7 Vazirmatn,Tahoma,sans-serif;color:var(--foreground,#193c35)}
+main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+section{min-width:0;background:#f8faf7;color:#173b33;border:1px solid #d6e0d9;border-radius:20px;padding:16px;box-shadow:0 3px 6px #193c3508}
+button,input,textarea,select{font:inherit;color:inherit;min-width:0}
+button,select{cursor:pointer}button,input,textarea,select{border:0;background:none;padding:0}
+button{color:#086650;min-height:44px;font-weight:650}button:hover{background:#e5efea}button:focus-visible,input:focus-visible,select:focus-visible,[contenteditable]:focus-visible{outline:2px solid #087659;outline-offset:2px}
+h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:-.4px}h2{font-size:16px;margin:17px 0 2px}
+header,.row,.line,footer{display:flex;align-items:center;gap:8px}header,.line{justify-content:space-between}
+small,.small,time{color:#526a61;font-size:13px}header{min-height:44px}
+.next{background:#dcefe5;margin:13px 0;padding:13px 15px;border-radius:12px;border-inline-start:4px solid #13745b}
+.next b{display:block;font-size:18px}.next time{color:#166049;font-weight:650}
+.row{min-height:48px;overflow-wrap:anywhere;border-bottom:1px solid #dce5de}
+.row time,.row small{margin-inline-start:auto;white-space:nowrap}.late{color:#9e3b18}
+label.row{cursor:pointer}input[type=checkbox]{appearance:none;flex:none;border:1.5px solid #679087;width:21px;height:21px;border-radius:6px;cursor:pointer;margin:0 0 0 3px;display:grid;place-items:center}
+input[type=checkbox]:checked{background:#136a55;border-color:#136a55}input:checked:after{content:'✓';color:white;font:bold 16px/1 sans-serif}input:checked+span{color:#597269;text-decoration:line-through}
+form{margin-top:16px;padding:8px;background:white;border:1px solid #b9d1c6;border-radius:15px}
+.modes{display:grid;grid-template-columns:repeat(4,1fr);margin:0 0 6px;gap:2px}
+.modes button{font-size:14px;font-weight:550;border-radius:9px;color:#405f56}
+.modes [aria-pressed=true]{color:#085742;background:#deefe6;font-weight:800}
+.entry{display:flex;gap:6px;align-items:center}.entry input,.entry textarea{width:100%;padding:5px;font-size:16px}.add{background:#106854;color:white;min-width:48px;border-radius:11px;font-size:23px}
+.add:hover{background:#084e40}.context{font-size:13px;padding:1px 5px;color:#4b665e;display:flex;align-items:center;gap:7px;min-height:30px}
+select{max-width:100%;font-weight:600;color:#12654e;padding:4px 0}
+#status{font-size:13px;overflow-wrap:anywhere;color:#265f50;min-height:25px;padding-top:5px}
+[hidden]{display:none!important}.paper{margin-top:13px;border-radius:12px;border:1px solid #dbe5dc;background:white;padding:15px;overflow-wrap:anywhere}
+.paper h1:empty:before{content:"عنوان اختیاری";color:#60796f;font-weight:400}.paper h1{font-size:22px;margin:6px 0 12px}.paper p{line-height:2}.paper h2{color:#175b49}.paper .row{border:0;min-height:44px}
+.noteHead{color:#567067;font-size:13px}.noteHead b{color:#8e571e}
+footer{padding-top:10px;justify-content:space-around}footer button{padding:0 8px;font-size:14px}
+#search{width:100%;border:1px solid #b9d1c6;border-radius:10px;padding:10px;background:white;margin:10px 0}
+#library button,#newNotes button{display:block;text-align:start;width:100%;padding:9px 0;border-bottom:1px solid #d7e3dc;overflow-wrap:anywhere}
+#library small{display:block}#library{min-height:410px}
+.hint{font-size:12px;margin:10px 0;text-align:center;color:var(--muted-foreground,#586d64)}
+[contenteditable]{white-space:pre-wrap;min-height:26px;flex:1}
+@media(max-width:620px){main{grid-template-columns:minmax(0,1fr)}section{max-width:415px;width:100%;margin:auto;padding:14px}}
+</style>
+<main>
+<section>
+<header><h1>امروز</h1><time>سه‌شنبه، ۸ دی</time></header>
+<div class="next"><time>برنامهٔ بعدی · ۱۶:۳۰</time><b>جلسه با طراح</b><small>اتاق جلسه · ۳۰ دقیقه</small></div>
+<h2>کارهای امروز</h2>
+<div id="tasks">
+<label class="row"><input type="checkbox"><span>پرداخت قبض برق</span><small class="late">از دیروز</small></label>
+<label class="row"><input type="checkbox"><span>خرید نان</span></label>
+<label class="row"><input type="checkbox"><span>تماس با تعمیرکار</span><time>۱۸:۰۰</time></label>
+</div>
+<details><summary style="cursor:pointer;padding:12px 0;color:#236250">عادت امروز · پیاده‌روی</summary><label class="row"><input type="checkbox"><span>۲۰ دقیقه پیاده‌روی</span></label></details>
+<form id="capture">
+<div class="modes" aria-label="نوع ثبت" role="group">
+<button type="button" aria-pressed="true">کار</button><button type="button" aria-pressed="false">فهرست</button><button type="button" aria-pressed="false">هزینه</button><button type="button" aria-pressed="false">یادداشت</button>
+</div>
+<div class="entry"><textarea id="thought" aria-label="یادداشت" rows="2" placeholder="بنویس…" hidden></textarea><input id="value" aria-label="کار" placeholder="چه کاری داری؟" autocomplete="off" required><button class="add" aria-label="افزودن">＋</button></div>
+<div class="context"><span id="where">امروز · مشترک با خانه</span><select id="target" aria-label="فهرست" hidden><option>خرید خانه</option><option>وسایل سفر</option></select><select id="category" aria-label="دستهٔ هزینه" hidden><option value="">انتخاب دسته</option><option>خوراک</option><option>رفت‌وآمد</option><option>خانه</option></select></div>
+</form>
+<div id="status" role="status"></div><details id="history" hidden><summary style="cursor:pointer">ثبت‌های اخیر</summary><div id="entries"></div></details>
+</section>
+<section>
+<header><button id="back">‹ یادداشت‌ها</button><small id="state" role="status">خصوصی</small></header>
+<div id="library" hidden><h1>یادداشت‌ها</h1><input type="search" id="search" placeholder="جست‌وجو در متن و عنوان" aria-label="جست‌وجو"><div id="results"></div></div>
+<div id="editor">
+<article class="paper">
+<div class="line noteHead"><b id="pinned">سنجاق‌شده</b><span>سفر · امروز</span></div>
+<h1 contenteditable="plaintext-only" aria-label="عنوان یادداشت" id="title">سفر به رشت</h1>
+<div id="blocks">
+<p contenteditable="plaintext-only" aria-label="متن یادداشت">پنج‌شنبه صبح راه بیفتیم تا قبل از ظهر به رشت برسیم.</p>
+<h2 contenteditable="plaintext-only" aria-label="تیتر">قبل از حرکت</h2>
+<label class="row"><input type="checkbox" checked><span contenteditable="plaintext-only">رزرو اقامتگاه</span></label>
+<label class="row"><input type="checkbox"><span contenteditable="plaintext-only">خرید بلیت برگشت</span></label>
+<label class="row"><input type="checkbox"><span contenteditable="plaintext-only">برداشتن شارژر</span></label>
+<h2 contenteditable="plaintext-only" aria-label="تیتر">نشانی</h2>
+<p contenteditable="plaintext-only" dir="auto">رشت، میدان شهرداری، ابتدای خیابان سعدی</p>
+</div></article>
+<footer><button id="check">＋ چک‌لیست</button><button id="heading">＋ تیتر</button><button id="para">＋ متن</button></footer>
+</div>
+</section>
+</main><p class="hint">نمونهٔ تعاملی با داده‌های آزمایشی · تغییرها با بارگذاری دوباره پاک می‌شوند.</p>
+<script>
+const $=s=>document.querySelector(s), modes=[...document.querySelectorAll('.modes button')], thought=$('#thought'),statusLine=$('#status'), drafts=['','','','']
+let mode=0,input=$('#value')
+modes.forEach((b,i)=>b.onclick=()=>{
+drafts[mode]=input.value; mode=i;input=$('#value'); input.hidden=i===3;input.required=i!==3;thought.hidden=i!==3;thought.required=i===3;if(i===3)input=thought;input.value=drafts[i];modes.forEach(x=>x.setAttribute('aria-pressed',String(x===b)))
+input.placeholder=['چه کاری داری؟','مثلاً شیر و نان','مبلغ به تومان','بنویس…'][i];input.inputMode=i===2?'numeric':'text';input.setAttribute('aria-label',b.textContent);$('#where').textContent=['امروز · مشترک با خانه','مشترک با خانه','تومان · امروز · مشترک','خصوصی'][i]
+$('#target').hidden=i!==1;$('#category').hidden=i!==2;statusLine.textContent='';input.focus()})
+function row(text,check=false){const label=document.createElement('label');label.className='row';const box=document.createElement('input');box.type='checkbox';box.checked=check;const span=document.createElement('span');span.textContent=text;label.append(box,span);return label}
+const doc=()=>({title:$('#title').innerText,content:[...$('#blocks').children].map(el=>[el.tagName,el.innerText,!!el.querySelector(':checked')]),meta:$('#pinned').textContent,tag:$('.noteHead span').textContent})
+let current=0;const notes=[doc(),{title:'هزینه‌های خانه',content:[['P','قبض آب و برق، خریدهای این هفته']],meta:'خصوصی',tag:'خانه · دیروز'}]
+function openNote(i){current=i;const n=notes[i];$('#title').textContent=n.title;$('#pinned').textContent=n.meta;$('.noteHead span').textContent=n.tag;$('#blocks').replaceChildren();n.content.forEach(([tag,text,done])=>insert(tag,text,done,false));$('#editor').hidden=false;$('#library').hidden=true;$('#back').textContent='‹ یادداشت‌ها';$('#state').textContent='خصوصی'}
+function list(){const v=$('#search').value.trim();$('#results').replaceChildren();notes.forEach((n,i)=>{const summary=n.content.map(c=>c[1]).join(' ');if(!(n.title+' '+summary).includes(v))return;const b=document.createElement('button');b.textContent=n.title||summary.slice(0,42)||'بی‌عنوان';const s=document.createElement('small');s.textContent=summary.slice(0,60);b.append(s);b.onclick=()=>openNote(i);$('#results').append(b)});if(!$('#results').children.length)$('#results').textContent='یادداشتی پیدا نشد.'}
+$('#back').onclick=()=>{if($('#editor').hidden){openNote(current);return}notes[current]=doc();$('#editor').hidden=true;$('#library').hidden=false;$('#back').textContent='بازگشت به نوشته';$('#search').value='';list()}
+$('#search').oninput=list
+function insert(tag,text='',done=false,focus=true){const el=tag==='LABEL'?row(text,done):document.createElement(tag);const target=tag==='LABEL'?el.lastChild:el;target.contentEditable='plaintext-only';target.textContent=text;target.setAttribute('aria-label',tag==='LABEL'?'مورد چک‌لیست':tag==='H2'?'تیتر':'متن');$('#blocks').append(el);if(focus)target.focus()}
+$('#editor').oninput=()=>{notes[current]=doc();$('#state').textContent='خصوصی · ویرایش شد'}
+$('#check').onclick=()=>insert('LABEL');$('#heading').onclick=()=>insert('H2');$('#para').onclick=()=>insert('P')
+thought.onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey))$('#capture').requestSubmit()};$('#capture').onsubmit=e=>{e.preventDefault();let text=input.value.trim();if(!text)return
+if(mode===2){if(!$('#category').value){statusLine.textContent='دستهٔ هزینه را انتخاب کنید.';$('#category').focus();return}text=text.replace(/[۰-۹٠-٩]/g,d=>d.charCodeAt(0)%16).replace(/[,٬ ]/g,'');if(!/^\d+$/.test(text)||!Number.isSafeInteger(+text)||+text<1){statusLine.textContent='مبلغ را به تومان و با عدد صحیح مثبت وارد کنید.';return}text=(+text).toLocaleString('fa-IR')+' تومان · '+$('#category').value}
+if(mode===0)$('#tasks').prepend(row(text))
+if(mode===1)text=$('#target').value+' · '+text
+if(mode===3){notes[current]=doc();notes.push({title:'',content:[['P',text]],meta:'خصوصی',tag:'امروز'});openNote(notes.length-1)}
+const item=document.createElement('div');item.className='row';item.textContent=modes[mode].textContent+' · '+text;$('#entries').prepend(item);$('#history').hidden=false;statusLine.textContent='ثبت شد · '+text;drafts[mode]='';input.value='';input.focus()}
+</script></html>

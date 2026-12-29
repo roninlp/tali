@@ -1,3 +1,4 @@
+import { normalizePersian } from '@tali/domain'
 import { Effect } from 'effect'
 import { D1Client } from '@effect/sql-d1'
 
@@ -117,41 +118,70 @@ const terminate = (statement: string): string => {
   return trimmed.endsWith(';') ? trimmed : `${trimmed};`
 }
 
+// SQL files stay directly importable. For a very large row, stage its cells
+// as raw bytes. Only cast back to text after all chunks have been joined so
+// a multi-byte code point split across statements is preserved.
+const cellTable = '"__tali_restore_cells"'
+const stagedInsert = (
+  prefix: string,
+  values: ReadonlyArray<unknown>,
+): string[] => {
+  const statements = [
+    `CREATE TABLE ${cellTable} (id INTEGER PRIMARY KEY, value BLOB NOT NULL);`,
+  ]
+  const expressions = values.map((value, index) => {
+    const bytes =
+      typeof value === 'string' ? encoder.encode(value) : bytesOf(value)
+    if (bytes === undefined) return sqlValue(value)
+    statements.push(`INSERT INTO ${cellTable} VALUES (${index}, X'');`)
+    for (let offset = 0; offset < bytes.length; offset += 24000) {
+      const chunk = sqlValue(bytes.subarray(offset, offset + 24000))
+      statements.push(
+        `UPDATE ${cellTable} SET value=CAST(value || ${chunk} AS BLOB) WHERE id=${index};`,
+      )
+    }
+    const cell = `(SELECT value FROM ${cellTable} WHERE id=${index})`
+    return typeof value === 'string' ? `CAST(${cell} AS TEXT)` : cell
+  })
+  statements.push(
+    `${prefix}(${expressions.join(', ')});`,
+    `DROP TABLE ${cellTable};`,
+  )
+  return statements
+}
+
 const insertStatements = (table: DumpTable): ReadonlyArray<string> => {
   if (table.rows.length === 0) return []
   const columns = [...new Set(table.rows.flatMap(row => Object.keys(row)))]
-  const columnList = columns.map(quoteIdent).join(', ')
+  const prefix = `INSERT INTO ${quoteIdent(table.name)} (${columns.map(quoteIdent).join(', ')}) VALUES\n  `
+  const overhead = utf8Bytes(prefix) + 1
+  const separator = ',\n  '
   const statements: Array<string> = []
   let rows: Array<string> = []
-  let bytes = 0
-
+  let bytes = overhead
   const flush = () => {
     if (rows.length === 0) return
-    const statement = `INSERT INTO ${quoteIdent(table.name)} (${columnList}) VALUES\n  ${rows.join(',\n  ')};`
-    // A single row larger than D1's statement limit cannot be split; fail the
-    // backup loudly instead of writing a file that cannot be imported.
-    if (utf8Bytes(statement) > MAX_INSERT_BYTES) {
-      throw new Error(
-        `backup: one ${table.name} row exceeds the ${MAX_INSERT_BYTES}-byte INSERT limit`,
-      )
-    }
-    statements.push(statement)
+    statements.push(prefix + rows.join(separator) + ';')
     rows = []
-    bytes = 0
+    bytes = overhead
   }
 
   for (const row of table.rows) {
-    const values = columns.map(column => sqlValue(row[column]))
-    const rendered = `(${values.join(', ')})`
-    const rowBytes = utf8Bytes(rendered) + 3
-    if (
-      rows.length > 0 &&
-      (bytes + rowBytes > MAX_INSERT_BYTES || rows.length >= MAX_INSERT_ROWS)
-    ) {
+    const values = columns.map(column => row[column])
+    const rendered = `(${values.map(sqlValue).join(', ')})`
+    const size = utf8Bytes(rendered)
+    if (size + overhead > MAX_INSERT_BYTES || rendered.includes('\0')) {
       flush()
+      statements.push(...stagedInsert(prefix, values))
+      continue
     }
+    if (
+      bytes + separator.length + size > MAX_INSERT_BYTES ||
+      rows.length >= MAX_INSERT_ROWS
+    )
+      flush()
+    bytes += size + (rows.length ? separator.length : 0)
     rows.push(rendered)
-    bytes += rowBytes
   }
   flush()
   return statements
@@ -181,10 +211,22 @@ export const renderSqlDump = (input: RenderDumpInput): string => {
   ]
 
   for (const statement of input.schema) {
-    lines.push(terminate(statement.sql))
+    if (statement.type !== 'trigger') lines.push(terminate(statement.sql))
   }
   for (const table of orderedTables(input.tables, input.schema)) {
     lines.push(...insertStatements(table))
+  }
+  // A withdrawal can precede its funding deposit in a perfectly valid dump.
+  // Check final balances before enabling runtime guards or derived-state writes.
+  if (input.tables.some(table => table.name === 'savings_entries')) {
+    lines.push(
+      'CREATE TABLE "__tali_restore_check" (balance INTEGER CHECK(balance >= 0));',
+      `INSERT INTO "__tali_restore_check" SELECT SUM(CASE kind WHEN 'deposit' THEN amount ELSE -amount END) FROM savings_entries WHERE deleted_at IS NULL GROUP BY household_id, pot_id;`,
+      'DROP TABLE "__tali_restore_check";',
+    )
+  }
+  for (const statement of input.schema) {
+    if (statement.type === 'trigger') lines.push(terminate(statement.sql))
   }
   if (input.tables.some(table => table.name === SYNC_EPOCH_TABLE)) {
     lines.push(ROTATE_SYNC_EPOCH)
@@ -252,20 +294,35 @@ export const dumpDatabase: Effect.Effect<
   const names = kept
     .filter(statement => statement.type === 'table')
     .map(statement => statement.name)
+  // Rebuild the derived index from this exact snapshot, including any
+  // committed edits whose index was stale. Trashed rows still need their
+  // index for restore, and the live search joins back to notes.
+  const sourceNames = names.filter(name => name !== 'notes_fts')
   const results =
-    names.length === 0
+    sourceNames.length === 0
       ? []
       : yield* sql.batch(
-          names.map(
+          sourceNames.map(
             name =>
               sql<Record<string, unknown>>`SELECT * FROM ${sql.literal(name)}`,
           ),
         )
-  const tables: Array<DumpTable> = names.map((name, index) => ({
+  const tables: Array<DumpTable> = sourceNames.map((name, index) => ({
     name,
     rows: (results[index] ?? []) as ReadonlyArray<Record<string, unknown>>,
   }))
 
+  if (names.includes('notes_fts')) {
+    const notes = tables.find(table => table.name === 'notes')
+    tables.push({
+      name: 'notes_fts',
+      rows: (notes?.rows ?? []).map(row => ({
+        note_id: row.id,
+        search_title: normalizePersian(String(row.title ?? '')),
+        search_body: normalizePersian(String(row.plain_text ?? '')),
+      })),
+    })
+  }
   // No byte count here: encoding the script just to measure it was a second
   // full-size copy while every row was still held. The backup encodes it once.
   return {

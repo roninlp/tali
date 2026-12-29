@@ -110,10 +110,30 @@ const makeHarness = () => {
       readonly noteId: string
     }[]
 
-  return { ...harness, notes, search, push, pushNote, indexRows }
+  return { ...harness, notes, search, push, pushNote, indexRows, noteSearch }
 }
 
 describe('note search', () => {
+  it('applies the any-tag filter before limiting ranked hits', async () => {
+    const h = makeHarness()
+    const first = uuidV7()
+    const second = uuidV7()
+    const tag = uuidV7()
+    await h.pushNote({ id: first, plainText: 'نان نان نان' })
+    await h.pushNote({ id: second, plainText: 'نان و پنیر' })
+    h.db
+      .prepare('UPDATE notes SET tag_ids = ? WHERE id = ?')
+      .run(JSON.stringify([tag]), second)
+
+    const result = await h.noteSearch(service =>
+      service.search({ userId: USER_A, householdId: HOUSEHOLD }, 'نان', 1, [
+        uuidV7(),
+        tag,
+      ]),
+    )
+    expect(result.hits.map(hit => hit.id)).toEqual([second])
+  })
+
   it('finds a note written in another Persian spelling', async () => {
     const h = makeHarness()
     const id = uuidV7() as NoteId

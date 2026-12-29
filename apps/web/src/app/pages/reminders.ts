@@ -1,4 +1,4 @@
-import { Array, Cause, Effect, Option, Schema, Stream } from 'effect'
+import { Array, Effect, Option, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import {
   Command,
@@ -653,7 +653,7 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
               h.span.class('spinner spinner-sm'),
               'در حال خواندن دفتر ارسال…',
             ),
-        onFailure: failure =>
+        onFailure: () =>
           h.div
             .class(
               'panel flex flex-wrap items-center justify-between gap-3 p-4',
@@ -663,10 +663,9 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
                 .attr('role', 'alert')
                 .class('m-0 text-sm text-error')
                 .children(
-                  Option.getOrElse(
-                    Cause.findErrorOption(failure.cause),
-                    () => 'خواندن یادآورها ممکن نشد.',
-                  ),
+                  model.isHistory
+                    ? 'خواندن تاریخچهٔ یادآورها ممکن نشد.'
+                    : 'فهرست یادآورهای بی‌پاسخ بارگیری نشد.',
                 ),
               actionButton(h, {
                 variant: 'outline',

@@ -54,7 +54,7 @@ import {
   shiftHabitMonth,
   toggleHabitWeekday,
 } from '../../habits-model'
-import { habitEntryStatusOf, tapHabitEntry } from '../../lib/habit-log'
+import { clearHabitEntryInMirror, tapHabitEntry } from '../../lib/habit-log'
 import {
   createHabitInMirror,
   deleteHabitInMirror,
@@ -87,7 +87,7 @@ import { JalaliPicker, pickerDisplayValue, pickerTrigger } from '../ui/picker'
  * `Sync.write`, so the IndexedDB row and its outbox entry commit in one
  * transaction and the mirror stream carries the result back.
  *
- * One dialog creates and edits a habit with the legacy presets. A tap cycles
+ * One dialog creates and edits a habit with the legacy presets. A tap sets or clears
  * today's status, delete asks for confirmation first, and the monthly Jalali
  * heatmap renders the same raw entry statuses the streak counts, so the two
  * cannot disagree.
@@ -193,11 +193,15 @@ export const HabitsMessage = UiSchema.TaggedEnum({
   ConfirmedDeleteHabit: {},
   CompletedDeleteHabit: { habitId: Schema.String, title: Schema.String },
   FailedDeleteHabit: { message: Schema.String },
-  ClickedTapHabit: { habitId: Schema.String, title: Schema.String },
+  ClickedTapHabit: {
+    habitId: Schema.String,
+    title: Schema.String,
+    status: Schema.NullOr(HabitEntryStatusSchema),
+  },
   CompletedTapHabit: {
     habitId: Schema.String,
     title: Schema.String,
-    status: HabitEntryStatusSchema,
+    status: Schema.NullOr(HabitEntryStatusSchema),
   },
   FailedTapHabit: { message: Schema.String },
   SelectedHabitWindow: { window: HabitWindowDays },
@@ -413,7 +417,7 @@ export class SetHabitVisibility extends Command.Service<SetHabitVisibility>()(
 
 /**
  * One tap against today: the day's row is upserted (never a second row) and
- * its status cycles Done → Partial → Missed through `tapHabitEntry`.
+ * exceptions are explicit and a second tap clears the log.
  */
 export class TapHabit extends Command.Service<TapHabit>()('habits/TapHabit', {
   args: {
@@ -421,6 +425,7 @@ export class TapHabit extends Command.Service<TapHabit>()('habits/TapHabit', {
     title: Schema.String,
     localDate: Schema.String,
     timeZone: Schema.String,
+    status: Schema.NullOr(HabitEntryStatusSchema),
   },
   success: HabitsMessage,
 }) {
@@ -429,6 +434,7 @@ export class TapHabit extends Command.Service<TapHabit>()('habits/TapHabit', {
       const sync = yield* Sync
 
       return (tap: {
+        readonly status: HabitEntryStatus | null
         readonly habitId: string
         readonly title: string
         readonly localDate: string
@@ -437,17 +443,19 @@ export class TapHabit extends Command.Service<TapHabit>()('habits/TapHabit', {
         Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis
 
-          const record = yield* sync.write((store, instant) =>
-            tapHabitEntry(store, {
+          const status = tap.status
+          yield* sync.write(async (store, instant) => {
+            const input = {
               habitId: tap.habitId,
               localDate: tap.localDate,
               timeZone: tap.timeZone,
-              id: uuidV7(now),
               now: instant,
-            }),
-          )
+            }
 
-          const status: HabitEntryStatus = habitEntryStatusOf(record) ?? 'done'
+            if (status === null) await clearHabitEntryInMirror(store, input)
+            else
+              await tapHabitEntry(store, { ...input, status, id: uuidV7(now) })
+          })
 
           return HabitsMessage.CompletedTapHabit({
             habitId: tap.habitId,
@@ -1257,7 +1265,7 @@ const habitCard = (
   const tileStyle = `background: color-mix(in oklch, ${tone} 16%, var(--color-base-100)); color: color-mix(in oklch, ${tone} 72%, var(--color-base-content))`
 
   const tickClass = classNames(
-    'grid size-10 flex-none place-items-center rounded-full border-[1.5px] p-0 text-lg transition-colors hover:border-primary disabled:opacity-55',
+    'grid size-11 flex-none place-items-center rounded-full border-[1.5px] p-0 text-lg transition-colors hover:border-primary disabled:opacity-55',
     HABIT_TICK_CLASS[statusTone],
   )
 
@@ -1314,10 +1322,12 @@ const habitCard = (
           size: 'sm',
           circle: true,
           disabled: isBusy || snapshot.status !== 'ready',
-          ariaLabel: `تغییر وضعیت امروز ${habit.title}`,
-          title: 'هر ضربه: انجام شد → نیمه → از دست رفت',
+          ariaLabel:
+            (status === null ? 'انجام شد ' : 'لغو ثبت امروز ') + habit.title,
+          title: status === null ? 'انجام شد' : 'لغو ثبت امروز',
           class: tickClass,
           onClick: HabitsMessage.ClickedTapHabit({
+            status: status === null ? 'done' : null,
             habitId: habit.id,
             title: habit.title,
           }),
@@ -1329,33 +1339,53 @@ const habitCard = (
               .children(habitStatusIcon(status)),
           ),
       ),
-      h.div
-        .class('flex flex-wrap items-center gap-1.5')
-        .children(
-          h.span
-            .class(HABIT_STATUS_BADGE_CLASS[statusTone])
-            .children(habitStatusLabel(status)),
-          h.span
+      h.div.class('flex flex-wrap items-center gap-1.5').children(
+        h.span
+          .class(HABIT_STATUS_BADGE_CLASS[statusTone])
+          .children(habitStatusLabel(status)),
+        h.details.class('min-w-0').children(
+          h.summary
             .class(
-              habit.visibility === 'private'
-                ? 'badge badge-ghost badge-sm'
-                : 'badge badge-secondary badge-sm',
+              'inline-flex min-h-11 cursor-pointer items-center px-2 text-sm text-primary',
             )
-            .children(
-              habit.visibility === 'private' ? 'خصوصی' : 'مشترک با خانه',
+            .children('وضعیت دیگر'),
+          h.div.class('flex flex-wrap gap-1').children(
+            (['done', 'partial', 'missed'] as const).map(choice =>
+              choice === status
+                ? undefined
+                : actionButton(h, {
+                    variant: 'ghost',
+                    size: 'sm',
+                    class: 'min-h-11',
+                    disabled: isBusy || snapshot.status !== 'ready',
+                    onClick: HabitsMessage.ClickedTapHabit({
+                      habitId: habit.id,
+                      title: habit.title,
+                      status: choice,
+                    }),
+                  }).children(habitStatusLabel(choice)),
             ),
-          isPending
-            ? h.span
-                .attr('aria-label', 'در انتظار همگام‌سازی')
-                .class('badge badge-ghost badge-sm')
-                .children('در انتظار')
-            : undefined,
-          habit.hasSyncError
-            ? h.span
-                .class('badge badge-error badge-sm')
-                .children('خطا در همگام‌سازی')
-            : undefined,
+          ),
         ),
+        h.span
+          .class(
+            habit.visibility === 'private'
+              ? 'badge badge-ghost badge-sm'
+              : 'badge badge-secondary badge-sm',
+          )
+          .children(habit.visibility === 'private' ? 'خصوصی' : 'مشترک با خانه'),
+        isPending
+          ? h.span
+              .attr('aria-label', 'در انتظار همگام‌سازی')
+              .class('badge badge-ghost badge-sm')
+              .children('در انتظار')
+          : undefined,
+        habit.hasSyncError
+          ? h.span
+              .class('badge badge-error badge-sm')
+              .children('خطا در همگام‌سازی')
+          : undefined,
+      ),
       habit.description === null
         ? undefined
         : h.p
@@ -1836,7 +1866,7 @@ export const HabitsPageNoDeps = HabitsPageDef.make({
     FailedDeleteHabit: ($, { message }) =>
       $.evolve({ maybePageError: Option.some(message) }),
 
-    ClickedTapHabit: ($, { habitId, title }) => {
+    ClickedTapHabit: ($, { habitId, title, status }) => {
       if (
         Option.isSome($.model.maybeBusyId) ||
         !AsyncResult.isSuccess($.queries.mirror) ||
@@ -1850,6 +1880,7 @@ export const HabitsPageNoDeps = HabitsPageDef.make({
         maybePageError: Option.none(),
       }).run(
         TapHabit.make({
+          status,
           habitId,
           title,
           localDate: currentToday($.model),

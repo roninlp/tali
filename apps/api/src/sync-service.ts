@@ -23,9 +23,11 @@ import {
   type ValidationIssue,
   type Visibility,
   visibilityPolicyOf,
+  sameSyncValue,
 } from '@tali/domain'
 import {
   entityKey,
+  isBudgetEntity,
   SyncRepo,
   SyncRepoLive,
   type AppliedMutation,
@@ -54,6 +56,12 @@ import {
 
 /** The retained `change_feed` window; the nightly purge enforces it. */
 export const FEED_RETENTION_MS = 90 * 24 * 60 * 60 * 1000
+// Soft cap for hydrated JSON. Always admit one row so a large note can
+// progress. Feed metadata and visibility cascades are never truncated.
+const MAX_PAGE_DATA_BYTES = 512 * 1024
+const encodedSize = (row: SyncEntityRow) =>
+  new TextEncoder().encode(JSON.stringify(row)).byteLength
+
 const DEFAULT_PULL_LIMIT = 500
 const MAX_PULL_LIMIT = 1000
 const MAX_PUSH_ENTRIES = 200
@@ -359,7 +367,7 @@ const inheritedParentRef = (row: {
  * considered visible here so restoring it does not lose the child rows; the
  * parent's own tombstone already hides the list/habit from the UI.
  */
-const parentAllowsChild = (
+const visibleToMember = (
   parent: Pick<SyncEntityState, 'householdId' | 'ownerId' | 'visibility'>,
   viewer: { readonly householdId: string; readonly userId: string },
 ): boolean =>
@@ -404,27 +412,9 @@ const violatesInvariant = (
   }
   return !(
     stored?.field === issue.field &&
-    sameValue(previous[issue.field], data[issue.field])
+    sameSyncValue(previous[issue.field], data[issue.field])
   )
 }
-
-/**
- * One field's value against the client's base. A missing value is `null` on
- * both sides (the client records a field its mirror lacked as `null`), and
- * object keys are compared in sorted order, so a reordered timing or
- * frequency object still counts as unchanged.
- */
-const sameValue = (a: unknown, b: unknown): boolean =>
-  canonicalJson(a) === canonicalJson(b)
-
-const canonicalJson = (value: unknown): string =>
-  JSON.stringify(value ?? null, (_key, inner: unknown) =>
-    inner !== null && typeof inner === 'object' && !Array.isArray(inner)
-      ? Object.fromEntries(
-          Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : 1)),
-        )
-      : inner,
-  )
 
 /**
  * Allowlist the patch against the registry's writable fields, dropping unknown
@@ -477,10 +467,22 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
      * (the caller isolates it per entry) from a transient/infra failure (which
      * stays retryable exactly as before).
      */
-    const commitOrConstraint = (statements: ReadonlyArray<WriteStatement>) =>
+    const commitOrConstraint = (
+      statements: ReadonlyArray<WriteStatement>,
+      count: number,
+    ) =>
       repo.commit(statements).pipe(
         Effect.map(() => undefined as ConstraintFailure | undefined),
         Effect.catchTag('SqlError', error => {
+          // A stale household revision invalidates the plan as a whole.
+          // Never bisect it or acknowledge an entry as permanently rejected.
+          if (
+            errorTexts(error).some(text =>
+              text.includes('budget_revision_stale'),
+            )
+          ) {
+            return Effect.fail(new SyncContended({ count }))
+          }
           const constraint = constraintFailureOf(error)
           return constraint === undefined
             ? Effect.die(error)
@@ -510,6 +512,16 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
           }
         }
 
+        // Read before even the row prefetch. Any intervening budget write
+        // invalidates all of the following guard decisions at commit time.
+        const budgetEntries = input.entries.filter(entry =>
+          isBudgetEntity(entry.entityType),
+        )
+        let revision =
+          budgetEntries.length === 0
+            ? 0
+            : yield* repo.budget.read(input.householdId).pipe(Effect.orDie)
+
         const deduped = yield* repo
           .findApplied({
             householdId: input.householdId,
@@ -518,11 +530,31 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
             ),
           })
           .pipe(Effect.orDie)
+        const tagRefs: Array<EntityRef> = []
+        const incomingTags = new Set<string>()
+        for (const entry of input.entries) {
+          if (
+            entry.entityType === 'tag' &&
+            entry.op === 'upsert' &&
+            entry.baseVersion === 0
+          )
+            incomingTags.add(entry.entityId)
+          if (Array.isArray(entry.patch.tagIds)) {
+            for (const id of entry.patch.tagIds)
+              if (typeof id === 'string')
+                tagRefs.push({ entityType: 'tag', entityId: id })
+          }
+        }
         const states = yield* repo
-          .findEntities(
-            input.entries.map(entry => ({
-              entityType: entry.entityType,
-              entityId: entry.entityId,
+          .findEntities([...input.entries, ...tagRefs])
+          .pipe(Effect.orDie)
+        const budget = yield* repo.budget
+          .preload(
+            input.householdId,
+            budgetEntries.map(entry => ({
+              ...entry,
+              current: states.get(entityKey(entry)),
+              clientUpdatedAt: asIso(entry.clientUpdatedAt),
             })),
           )
           .pipe(Effect.orDie)
@@ -760,6 +792,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
             statements,
           }
           groups.push(group)
+          if (isBudgetEntity(state.entityType)) budget.remember(state, previous)
           planned.set(entityKey(state), state)
           plans.push({ kind: 'write', entry, tag, state, group: group.index })
         }
@@ -836,6 +869,24 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
           const updatePatch = sanitizePatch(definition, entry.patch, {
             allowCreatedAt: false,
           })
+
+          if (
+            entry.op === 'upsert' &&
+            Array.isArray(patch.tagIds) &&
+            patch.tagIds.some(id => {
+              if (typeof id !== 'string') return true
+              const tag = planned.get(entityKey('tag', id))
+              if (tag === undefined) return !incomingTags.has(id)
+              return (
+                tag.householdId !== input.householdId ||
+                tag.deletedAt !== null ||
+                (tag.visibility === 'private' && tag.ownerId !== input.userId)
+              )
+            })
+          ) {
+            reject(entry, 'InvalidPatch', 'A tag is unavailable for this item')
+            continue
+          }
 
           // Only a `shareable` aggregate has a user-facing choice (ADR-0011).
           // A patch that tries to set a fixed or exact-inherited visibility is
@@ -1033,6 +1084,8 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
           if (definition.guard !== undefined) {
             const rejection = yield* definition
               .guard({
+                budget,
+                clientUpdatedAt: asIso(entry.clientUpdatedAt),
                 entityType: entry.entityType,
                 entityId: entry.entityId,
                 householdId: input.householdId,
@@ -1218,7 +1271,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
                   Object.keys(updatePatch).filter(
                     field =>
                       Object.hasOwn(base, field) &&
-                      sameValue(base[field], current.data[field]),
+                      sameSyncValue(base[field], current.data[field]),
                   ),
                 )
           const incomingNewer =
@@ -1301,7 +1354,23 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
         const commit = (subset: ReadonlyArray<WriteGroup>) =>
           Effect.suspend(() => {
             batchesUsed += 1
-            return commitOrConstraint(subset.flatMap(group => group.statements))
+            const statements = subset.flatMap(group => group.statements)
+            const guarded = subset.some(group =>
+              isBudgetEntity(group.state.entityType),
+            )
+            if (guarded)
+              statements.unshift(
+                repo.budget.advance(input.householdId, revision),
+              )
+            return commitOrConstraint(statements, subset.length).pipe(
+              Effect.tap(failure =>
+                Effect.sync(() => {
+                  // A rolled-back attempt consumes no revision. During isolation
+                  // only our own committed halves can advance this expectation.
+                  if (guarded && failure === undefined) revision += 1
+                }),
+              ),
+            )
           })
 
         /**
@@ -1320,7 +1389,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
          */
         const attribute = (
           subset: ReadonlyArray<WriteGroup>,
-        ): Effect.Effect<void> =>
+        ): Effect.Effect<void, SyncContended> =>
           Effect.suspend(() => {
             if (batchesUsed >= MAX_ISOLATION_BATCHES) {
               const limit: ConstraintFailure = {
@@ -1405,14 +1474,27 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
           return yield* new SyncContended({ count: contended.length })
         }
 
+        // A replay can outlive a visibility change. The original receipt
+        // is still valid, but the latest payload needs fresh authorization,
+        // including the current parent of an inherited child.
+        const receiptRefs: Array<EntityRef> = [...input.entries]
+        for (const entry of input.entries) {
+          const state = planned.get(entityKey(entry))
+          const parent = state && inheritedParentRef(state)
+          if (parent) receiptRefs.push(parent)
+        }
         const authoritative = yield* repo
-          .findEntities(
-            input.entries.map(entry => ({
-              entityType: entry.entityType,
-              entityId: entry.entityId,
-            })),
-          )
+          .findEntities(receiptRefs)
           .pipe(Effect.orDie)
+
+        const visibleReceipt = (state: SyncEntityState): boolean => {
+          if (!visibleToMember(state, input)) return false
+          if (!isInheritedChild(state.entityType)) return true
+          const ref = inheritedParentRef(state)
+          if (!ref) return orphanChildIsDeliverable(state.entityType)
+          const parent = authoritative.get(entityKey(ref))
+          return parent !== undefined && visibleToMember(parent, input)
+        }
 
         const results: Array<SyncPushResult> = plans.map(plan => {
           if (plan.kind === 'rejected') {
@@ -1442,7 +1524,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
             authoritative.get(entityKey(plan.entry)) ??
             (plan.kind === 'dedupe' ? undefined : plan.state)
           const item =
-            state === undefined || state.householdId !== input.householdId
+            state === undefined || !visibleReceipt(state)
               ? {}
               : { item: toRow(state) }
           if (plan.kind === 'dedupe') {
@@ -1538,12 +1620,13 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
           cursor: input.cursor,
           limit,
         })
-        const hasMore = rows.length > limit
+        let hasMore = rows.length > limit
         const page: ReadonlyArray<FeedRow> = hasMore
           ? rows.slice(0, limit)
           : rows
-        const nextCursor =
-          page.length > 0 ? page[page.length - 1]!.seq : input.cursor
+        let nextCursor = input.cursor
+        const emitted = new Set<string>()
+        let bytes = 0
 
         const states = yield* repo.findEntities(
           page.map(row => ({
@@ -1607,7 +1690,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
               ? orphanChildIsDeliverable(row.entityType)
               : parent === undefined
                 ? false
-                : parentAllowsChild(parent, input)
+                : visibleToMember(parent, input)
           const visible = ownVisible && inheritedVisible
 
           // A removal is owed only to a member who could hold the row: their
@@ -1635,6 +1718,18 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
             })
           }
 
+          if (visible && state !== undefined && !emitted.has(entityKey(row))) {
+            const item = toRow(state)
+            const size = encodedSize(item)
+            if (items.length > 0 && bytes + size > MAX_PAGE_DATA_BYTES) {
+              hasMore = true
+              break
+            }
+            bytes += size
+            emitted.add(entityKey(row))
+            items.push(item)
+          }
+          nextCursor = row.seq
           if (visible) {
             entries.push({
               seq: row.seq,
@@ -1648,8 +1743,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
                 state?.visibility ??
                 feedVisibility(row.entityType, row.visibility),
             })
-            if (state !== undefined) items.push(toRow(state))
-            else {
+            if (state === undefined) {
               // The row itself was hard-purged: the feed entry only advances
               // the cursor, but a mirror that still holds it must drop it.
               addRemoved(row)
@@ -1671,7 +1765,11 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
           entries,
           items,
           removed,
-          nextCursor,
+          // A quiet household can safely pass unrelated feed entries already
+          // present before the household read, even when its own page was empty.
+          nextCursor: hasMore
+            ? nextCursor
+            : Math.max(nextCursor, position.maxSeq),
           hasMore,
           resetRequired: false,
           ...epoch,
@@ -1715,7 +1813,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
           offset,
           limit,
         })
-        const hasMore = refs.length > limit
+        let hasMore = refs.length > limit
         const page = hasMore ? refs.slice(0, limit) : refs
         const hydrated = yield* repo.bootstrapEntities(page)
 
@@ -1730,7 +1828,7 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
           inheritedParentRefs.length === 0
             ? new Map<string, SyncEntityState>()
             : yield* repo.findEntities(inheritedParentRefs)
-        const items = hydrated.filter(item => {
+        const allowed = hydrated.filter(item => {
           if (!isInheritedChild(item.entityType)) return true
           const parentRef = inheritedParentRef(item)
           if (parentRef === undefined) {
@@ -1741,16 +1839,33 @@ export class SyncService extends Context.Service<SyncService>()('SyncService', {
           // A list id that names no row is not the legacy no-id shape: the
           // child is dangling (hard-purged parent) and must not seed a mirror.
           if (parent === undefined) return false
-          return parentAllowsChild(parent, input)
+          return visibleToMember(parent, input)
         })
 
         // `nextOffset` / `nextPageToken` advance over the refs consumed, not
         // the visible rows, so a filtered page can never make the client
         // re-read or skip a ref.
-        const last = page.at(-1)
+        const byKey = new Map(allowed.map(row => [entityKey(row), row]))
+        const items: Array<SyncEntityRow> = []
+        let consumed = 0
+        let bytes = 0
+        for (const ref of page) {
+          const item = byKey.get(entityKey(ref))
+          if (item !== undefined) {
+            const size = encodedSize(item)
+            if (items.length > 0 && bytes + size > MAX_PAGE_DATA_BYTES) {
+              hasMore = true
+              break
+            }
+            bytes += size
+            items.push(item)
+          }
+          consumed += 1
+        }
+        const last = page[consumed - 1]
         return {
           items,
-          nextOffset: offset + page.length,
+          nextOffset: offset + consumed,
           hasMore,
           cursor,
           ...(hasMore && last !== undefined

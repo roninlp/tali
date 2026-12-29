@@ -1,4 +1,4 @@
-import { Cause, Effect, Match, Option, Schema, Stream, Struct } from 'effect'
+import { Effect, Match, Option, Schema, Stream, Struct } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import {
   Command,
@@ -160,6 +160,7 @@ export const CaptureMessage = UiSchema.TaggedEnum({
   },
   ClickedNewCapture: {},
   ClickedToggleHistory: { captureId: Schema.String },
+  RequestedHistoryRefresh: {},
   ClickedRetryHistory: { captureId: Schema.String },
   ClickedDeleteHistory: { captureId: Schema.String },
   RequestedCloseDelete: {},
@@ -1524,6 +1525,13 @@ const historyRow = (
   })
 }
 
+export class RefreshCaptureHistory extends Command.Service<RefreshCaptureHistory>()(
+  'capture/RefreshCaptureHistory',
+  { invalidates: () => [CaptureHistoryQuery] },
+) {
+  static readonly layer = this.toLayer(() => Effect.void)
+}
+
 const historyView = (
   h: Html.H<CaptureMessage>,
   model: CaptureModel,
@@ -1542,14 +1550,17 @@ const historyView = (
             h.span.attr('aria-hidden', 'true').class('spinner spinner-sm'),
             'در حال بارگذاری…',
           ),
-      onFailure: failure =>
-        InlineAlert(
-          h,
-          Option.getOrElse(
-            Cause.findErrorOption(failure.cause),
-            () => 'خواندن کپچرهای اخیر ناموفق بود.',
+      onFailure: () =>
+        h.div
+          .class('flex flex-wrap items-center justify-between gap-2')
+          .children(
+            InlineAlert(h, 'خواندن ثبت‌های اخیر ممکن نشد.'),
+            actionButton(h, {
+              size: 'sm',
+              variant: 'outline',
+              onClick: CaptureMessage.RequestedHistoryRefresh(),
+            }).children('تلاش دوباره'),
           ),
-        ),
       onSuccess: ({ value }) =>
         value.length === 0
           ? EmptyState(h, 'هنوز کپچری ثبت نشده است.')
@@ -1651,7 +1662,7 @@ const captureView = (
     .class('page-wrap grid w-full max-w-6xl min-w-0 grid-cols-1 gap-5')
     .children(
       PageHeader(h, {
-        title: 'کپچر',
+        title: 'ثبت چند مورد از متن',
         subtitle:
           'متنت را بنویس و قبل از ثبت، کارها و رویدادهای پیشنهادی را مرور کن.',
       }),
@@ -2012,6 +2023,7 @@ export const CapturePageNoDeps = CapturePageDef.make({
           : Option.some(captureId),
       }),
 
+    RequestedHistoryRefresh: $ => $.run(RefreshCaptureHistory.make()),
     ClickedRetryHistory: ($, { captureId }) => {
       const capture = historyOf($.queries.history).find(
         row => row.id === captureId,
@@ -2140,6 +2152,7 @@ export const CapturePageNoDeps = CapturePageDef.make({
 export const CapturePage = Component.provide(CapturePageNoDeps, [
   MirrorQuery.layer,
   CaptureHistoryQuery.layer,
+  RefreshCaptureHistory.layer,
   DissectCapture.layer,
   CommitCapture.layer,
   DeleteCapture.layer,

@@ -92,7 +92,8 @@ export interface DraftRecord {
   readonly updatedAt: string
 }
 
-export type LocalStoreListener = () => void
+/** Undefined means a reset. Only keys, never payloads, leave the store. */
+export type LocalStoreListener = (changes?: ReadonlyArray<EntityRef>) => void
 
 /**
  * The store handle. Every method resolves only once IndexedDB has committed —
@@ -105,12 +106,19 @@ export interface LocalStore {
 
   /** Live rows for an entity type, newest `updatedAt` last. */
   list: (entityType: SyncEntityType) => Promise<ReadonlyArray<MirrorRecord>>
-  /**
-   * Rows whose last push was rejected, in no particular order. Failures are
-   * rare, so a mirror scan is cheaper than a schema/index bump — but it is a
-   * scan, so the caller does it only on open and after a sync pass, never on
-   * every local write.
-   */
+  /** Read live and deleted records from a single IndexedDB snapshot. */
+  listPartitioned: (entityType: SyncEntityType) => Promise<{
+    live: ReadonlyArray<MirrorRecord>
+    trashed: ReadonlyArray<MirrorRecord>
+  }>
+  /** Read the changed mirror rows and queue membership at one transaction boundary. */
+  readChanges: (refs: ReadonlyArray<EntityRef>) => Promise<{
+    rows: ReadonlyArray<MirrorRecord>
+    pendingKeys: ReadonlyArray<string>
+    pending: number
+    failed: number
+  }>
+  /** The sparse failure index contains only rows with a failure code. */
   listFailed: () => Promise<ReadonlyArray<MirrorRecord>>
   failedCount: () => Promise<number>
   /**

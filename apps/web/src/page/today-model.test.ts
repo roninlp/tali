@@ -1,13 +1,23 @@
 import { assert, describe, it } from '@effect/vitest'
 
-import { mirrorTask } from '../mirror-fixtures'
 import {
-  boundsFor,
-  overlayPendingToday,
+  HabitFrequency,
+  type HabitFrequency as Frequency,
+} from '../habits-model'
+import { CalendarTiming } from '../lib/calendar-data'
+import {
+  mirrorTask,
+  mirrorSnapshot,
+  mirrorEvent,
+  mirrorHabit,
+  mirrorOccasion,
+} from '../mirror-fixtures'
+import { boundsFor } from './tasks-model'
+import {
+  agendaForDay,
   taskCountForDay,
   tasksForDay,
   taskDayOf,
-  type TodayView,
 } from './today-model'
 
 /**
@@ -103,71 +113,150 @@ describe('taskCountForDay', () => {
   })
 })
 
-describe('overlayPendingToday', () => {
-  const view = (task: ReturnType<typeof mirrorTask>): TodayView => ({
-    today: '2026-10-30',
-    tomorrow: '2026-10-31',
-    timeZone: ZONE,
-    tasks: [task],
-    notes: [],
-    counts: { tasks: 1, overdue: 0, notes: 0 },
-  })
-
-  const serverTask = mirrorTask({
-    id: 'task-1',
-    dueDate: '2026-10-30',
-    updatedAt: '2026-10-29T08:00:00.000Z',
-  })
-
-  it('keeps a locally completed task out after its outbox entry drains', () => {
-    const completed = mirrorTask({
-      id: 'task-1',
-      dueDate: '2026-10-30',
-      status: 'done',
-      completedAt: '2026-10-30T09:00:00.000Z',
-      updatedAt: '2026-10-30T09:00:00.000Z',
+describe('the one-day agenda', () => {
+  it('groups simultaneous commitments, promoting the current event exactly once', () => {
+    const now = mirrorEvent({
+      timing: CalendarTiming.timed({
+        start: '2026-10-30T09:00:00Z',
+        end: '2026-10-30T10:00:00Z',
+      }),
     })
 
-    // The `/today` read raced the push and still answers with the open row.
-    const merged = overlayPendingToday(
-      view(serverTask),
-      { tasks: [completed], notes: [] },
-      [],
-      [],
-      NOW,
+    const appointment = mirrorEvent({
+      id: '0192f0a0-0000-7000-8000-000000000022',
+      timing: CalendarTiming.timed({
+        start: '2026-10-30T12:30:00Z',
+        end: '2026-10-30T13:00:00Z',
+      }),
+    })
+
+    const mirror = mirrorSnapshot({
+      tasks: [
+        ...rows,
+        mirrorTask({
+          id: 'timed-late',
+          dueDate: null,
+          dueAt: '2026-10-26T14:00:00Z',
+        }),
+        mirrorTask({
+          id: 'morning',
+          dueDate: null,
+          dueAt: '2026-10-30T05:30:00Z',
+        }),
+      ],
+      events: [
+        appointment,
+        now,
+        now,
+        mirrorEvent({ id: '0192f0a0-0000-7000-8000-000000000033' }),
+      ],
+      occasions: [
+        mirrorOccasion(),
+        mirrorOccasion({ originDate: '2026-12-01' }),
+      ],
+    })
+
+    const agenda = agendaForDay(mirror, bounds.today, ZONE, NOW)
+    assert.strictEqual(agenda.next?.start, Date.parse('2026-10-30T09:00:00Z'))
+    assert.deepStrictEqual(
+      agenda.timed.map(group =>
+        group.items.map(item =>
+          'event' in item ? item.event.id : item.task.id,
+        ),
+      ),
+      [[now.id], ['morning'], [appointment.id, 'timed']],
+    )
+    assert.deepStrictEqual(
+      agenda.untimed.map(task => task.id),
+      ['today'],
+    )
+    assert.strictEqual(agenda.oldestDays, 4)
+    assert.strictEqual(agenda.allDay.length, 1)
+    assert.strictEqual(agenda.occasions.length, 1)
+    assert.strictEqual(
+      agendaForDay(
+        mirror,
+        bounds.today,
+        ZONE,
+        Date.parse('2026-10-30T10:00:00Z'),
+      ).next?.start,
+      Date.parse('2026-10-30T12:30:00Z'),
+    )
+  })
+
+  it('uses the actual instant around a repeated DST hour', () => {
+    const earlier = '2026-11-01T05:45:00Z'
+    const later = '2026-11-01T06:10:00Z'
+
+    const tasks = [
+      mirrorTask({ id: 'later', dueDate: null, dueAt: later }),
+      mirrorTask({ id: 'earlier', dueDate: null, dueAt: earlier }),
+    ]
+
+    const agenda = agendaForDay(
+      mirrorSnapshot({ tasks }),
+      '2026-11-01',
+      'America/New_York',
+      Date.parse('2026-11-01T05:00:00Z'),
     )
 
     assert.deepStrictEqual(
-      merged.tasks.map(task => task.id),
-      [],
+      agenda.timed.map(group => group.start),
+      [Date.parse(earlier), Date.parse(later)],
     )
   })
 
-  it('lets a newer server edit reopen the task', () => {
-    const completed = mirrorTask({
-      id: 'task-1',
-      dueDate: '2026-10-30',
-      status: 'done',
-      completedAt: '2026-10-30T09:00:00.000Z',
-      updatedAt: '2026-10-30T09:00:00.000Z',
+  it('only offers unlogged habits due today under the active frequency and weekly quota', () => {
+    const habit = (
+      id: string,
+      frequency: Frequency,
+      startedOn = '2025-01-01',
+    ) =>
+      mirrorHabit({
+        id,
+        frequency,
+        startedOn,
+        frequencyHistory: [{ effectiveFrom: startedOn, frequency }],
+      })
+
+    const mirror = mirrorSnapshot({
+      habits: [
+        habit('daily', HabitFrequency.daily()),
+        habit('saturday', HabitFrequency.weekdays({ days: [6] })),
+        habit('friday', HabitFrequency.weekdays({ days: [5] })),
+        habit('future', HabitFrequency.daily(), '2026-11-01'),
+        habit('weekly', HabitFrequency.weekly({ times: 1 })),
+        habit('missed', HabitFrequency.daily()),
+      ],
+      habitEntries: [
+        {
+          id: '1',
+          habitId: 'weekly',
+          localDate: '2026-10-24',
+          timeZone: ZONE,
+          status: 'partial',
+          version: 1,
+          updatedAt: '',
+        },
+        {
+          id: '2',
+          habitId: 'missed',
+          localDate: bounds.today,
+          timeZone: ZONE,
+          status: 'missed',
+          version: 1,
+          updatedAt: '',
+        },
+      ],
     })
 
-    const reopened = {
-      ...serverTask,
-      updatedAt: '2026-10-30T10:00:00.000Z',
-    }
-
-    const merged = overlayPendingToday(
-      view(reopened),
-      { tasks: [completed], notes: [] },
-      [],
-      [],
-      NOW,
-    )
-
     assert.deepStrictEqual(
-      merged.tasks.map(task => task.id),
-      ['task-1'],
+      agendaForDay(mirror, bounds.today, ZONE, NOW).habits.map(row => row.id),
+      ['daily', 'friday'],
+    )
+    assert.deepStrictEqual(
+      agendaForDay(mirror, bounds.tomorrow, ZONE, NOW).habits,
+      [],
     )
   })
 })

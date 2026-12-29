@@ -72,7 +72,7 @@ export const AccountMenu = <M>(
         menu.positioner(h.div).children(
           menu
             .popup(h.div)
-            .class('float-card w-56 p-1')
+            .class('float-card w-56 max-w-[90vw] p-1')
             .children(
               menu.group({ element: h.div, group: 'account' }).children(
                 menu

@@ -215,6 +215,26 @@ export const plainTextToNoteBody = (text: string): NoteTextDocument =>
         })),
       }
 
+const plainDocument = Schema.Struct({
+  type: Schema.Literal('doc'),
+  content: Schema.Array(
+    Schema.Struct({
+      type: Schema.Literal('paragraph'),
+      content: Schema.Array(
+        Schema.Struct({ type: Schema.Literal('text'), text: Schema.String }),
+      ),
+    }),
+  ),
+})
+
+/** Preserve paragraph breaks in the editor's lossless text projection. */
+export const noteDocumentText = (body: unknown): string =>
+  Schema.is(plainDocument)(body)
+    ? body.content
+        .map(p => p.content.map(node => node.text).join(''))
+        .join('\n')
+    : extractNotePlainText(body)
+
 /**
  * Extract text from a structured note body. It walks the ProseMirror/TipTap
  * `content`/`text` shape, so the current paragraph-doc fallback and a future

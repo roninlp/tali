@@ -65,12 +65,12 @@ const statusRow = <M>(
     .class('grid gap-1 border-b border-base-300 py-2.5 last:border-b-0')
     .children(
       h.div
-        .class('flex items-center justify-between gap-2')
+        .class('flex flex-wrap items-center justify-between gap-2')
         .children(
           h.span.class('text-sm leading-7').children(label),
           h.span
             .class(
-              `inline-flex items-center gap-1.5 whitespace-nowrap text-[0.82rem] ${toneClass.text}`,
+              `inline-flex items-center gap-1.5 text-[0.82rem] ${toneClass.text}`,
             )
             .children(
               h.span
@@ -101,62 +101,80 @@ export const PushDiagnosticsRows = <M>(
   const isConfigured = snapshot.publicKey !== ''
   const isSubscribed = Option.isSome(snapshot.subscription)
 
-  return h.div.children(
-    statusRow(
-      h,
-      'پشتیبانی مرورگر',
-      snapshot.isSupported ? 'پشتیبانی می‌شود' : 'پشتیبانی نمی‌شود',
-      snapshot.isSupported ? 'ok' : 'bad',
+  const firstStep = !snapshot.environment.isSecure
+    ? 'تالی را با اتصال امن باز کنید.'
+    : !snapshot.isSupported
+      ? 'اعلان در این مرورگر در دسترس نیست. از یادآورها استفاده کنید.'
+      : snapshot.permission === 'denied'
+        ? 'اجازهٔ اعلان را در تنظیمات سایت در مرورگر فعال کنید.'
+        : !isConfigured
+          ? 'سرویس اعلان آماده نیست. بعداً وضعیت را تازه کنید.'
+          : !isSubscribed
+            ? 'اعلان‌ها را روی این دستگاه فعال کنید.'
+            : 'اعلان‌های این دستگاه فعال است.'
+
+  return h.div.class('grid gap-2').children(
+    h.p.class('m-0 text-sm leading-7').children(firstStep),
+    h.details.children(
+      h.summary
+        .class('flex min-h-11 cursor-pointer items-center text-sm text-primary')
+        .children('جزئیات فنی'),
+      statusRow(
+        h,
+        'پشتیبانی مرورگر',
+        snapshot.isSupported ? 'پشتیبانی می‌شود' : 'پشتیبانی نمی‌شود',
+        snapshot.isSupported ? 'ok' : 'bad',
+      ),
+      statusRow(
+        h,
+        'بستر امن (HTTPS یا localhost)',
+        snapshot.environment.isSecure ? 'بله' : 'خیر',
+        snapshot.environment.isSecure ? 'ok' : 'bad',
+      ),
+      statusRow(
+        h,
+        'نصب‌شده به‌عنوان برنامه',
+        snapshot.environment.isInstalled ? 'بله' : 'نه',
+        snapshot.environment.isInstalled ? 'ok' : 'warn',
+        snapshot.environment.isInstalled
+          ? undefined
+          : 'برای اعلان در iOS، تالی را از «افزودن به صفحه‌ی خانه» نصب کنید. در اندروید نصب توصیه می‌شود.',
+      ),
+      statusRow(
+        h,
+        'مجوز اعلان',
+        permission.label,
+        permission.tone,
+        snapshot.permission === 'denied'
+          ? 'مجوز را از تنظیمات سایت در مرورگر باز کنید؛ دوباره درخواست دادن از این صفحه ممکن نیست.'
+          : undefined,
+      ),
+      statusRow(
+        h,
+        'اشتراک این دستگاه',
+        isSubscribed ? 'ثبت شده' : 'ثبت نشده',
+        isSubscribed ? 'ok' : 'muted',
+      ),
+      statusRow(
+        h,
+        'کلید عمومی VAPID',
+        isConfigured ? 'تنظیم شده' : 'تنظیم نشده',
+        isConfigured ? 'ok' : 'bad',
+        isConfigured
+          ? undefined
+          : 'کلید عمومی از سرور خوانده می‌شود (GET /push/vapid). اگر تنظیم نشده باشد، VAPID_* را در محیط API بگذارید (docs/web-push-local.md).',
+      ),
+      Option.match(snapshot.maybeLastAction, {
+        onNone: () => undefined,
+        onSome: action =>
+          statusRow(
+            h,
+            'آخرین پاسخ اعلان (آزمایشی)',
+            `${actionCopy(action.action)} · ${formatActionTime(action.at)}`,
+            'ok',
+            'دکمه‌های انجام شد/بعداً نخست در صف محلی دستگاه ذخیره و سپس به دفتر ارسال فرستاده می‌شوند؛ پس از ثبت، از صف پاک می‌شوند.',
+          ),
+      }),
     ),
-    statusRow(
-      h,
-      'بستر امن (HTTPS یا localhost)',
-      snapshot.environment.isSecure ? 'بله' : 'خیر',
-      snapshot.environment.isSecure ? 'ok' : 'bad',
-    ),
-    statusRow(
-      h,
-      'نصب‌شده به‌عنوان برنامه',
-      snapshot.environment.isInstalled ? 'بله' : 'نه',
-      snapshot.environment.isInstalled ? 'ok' : 'warn',
-      snapshot.environment.isInstalled
-        ? undefined
-        : 'برای اعلان در iOS، تالی را از «افزودن به صفحه‌ی خانه» نصب کنید. در اندروید نصب توصیه می‌شود.',
-    ),
-    statusRow(
-      h,
-      'مجوز اعلان',
-      permission.label,
-      permission.tone,
-      snapshot.permission === 'denied'
-        ? 'مجوز را از تنظیمات سایت در مرورگر باز کنید؛ دوباره درخواست دادن از این صفحه ممکن نیست.'
-        : undefined,
-    ),
-    statusRow(
-      h,
-      'اشتراک این دستگاه',
-      isSubscribed ? 'ثبت شده' : 'ثبت نشده',
-      isSubscribed ? 'ok' : 'muted',
-    ),
-    statusRow(
-      h,
-      'کلید عمومی VAPID',
-      isConfigured ? 'تنظیم شده' : 'تنظیم نشده',
-      isConfigured ? 'ok' : 'bad',
-      isConfigured
-        ? undefined
-        : 'کلید عمومی از سرور خوانده می‌شود (GET /push/vapid). اگر تنظیم نشده باشد، VAPID_* را در محیط API بگذارید (docs/web-push-local.md).',
-    ),
-    Option.match(snapshot.maybeLastAction, {
-      onNone: () => undefined,
-      onSome: action =>
-        statusRow(
-          h,
-          'آخرین پاسخ اعلان (آزمایشی)',
-          `${actionCopy(action.action)} · ${formatActionTime(action.at)}`,
-          'ok',
-          'دکمه‌های انجام شد/بعداً نخست در صف محلی دستگاه ذخیره و سپس به دفتر ارسال فرستاده می‌شوند؛ پس از ثبت، از صف پاک می‌شوند.',
-        ),
-    }),
   )
 }

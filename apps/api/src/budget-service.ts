@@ -13,6 +13,7 @@ import {
 } from '@tali/sql'
 import {
   type BudgetCategoryKind,
+  BudgetCategoryUnresolved,
   BudgetConflict,
   BudgetGroup,
   BudgetGroupMonth,
@@ -322,6 +323,8 @@ const toSavingsEntry = (row: SavingsEntryRow): SavingsEntry =>
   })
 
 interface BudgetMonthState {
+  readonly revision: number
+  readonly spentByCategory: ReadonlyMap<string, number>
   readonly month: BudgetMonth | null
   readonly transactions: ReadonlyArray<BudgetTransaction>
   readonly groupMonths: ReadonlyArray<BudgetGroupMonth>
@@ -386,13 +389,9 @@ const spentFor = (
   state: BudgetMonthState,
   categoryIds: ReadonlyArray<string>,
 ): number => {
-  const ids = new Set(categoryIds)
   let total = 0
-  for (const transaction of state.transactions) {
-    if (!ids.has(transaction.categoryId)) continue
-    if (state.categoryKinds.get(transaction.categoryId) === 'income') continue
-    total += transaction.amount
-  }
+  for (const id of new Set(categoryIds))
+    total += state.spentByCategory.get(id) ?? 0
   return total
 }
 
@@ -417,6 +416,7 @@ export class BudgetService extends Context.Service<BudgetService>()(
         monthKey: string,
       ): Effect.Effect<BudgetMonthState> =>
         Effect.gen(function* () {
+          const revision = yield* sync.budget.read(viewer.householdId)
           const range = budgetMonthRange(monthKey as BudgetMonth['monthKey'])
 
           const monthRows = yield* sql<BudgetMonthRow>`
@@ -467,14 +467,24 @@ export class BudgetService extends Context.Service<BudgetService>()(
             ORDER BY id ASC
           `
 
-          const categoryKinds = new Map<string, BudgetCategoryKind>(
-            categoryRows.map(row => [
-              row.id,
-              row.kind === 'income' ? 'income' : 'expense',
-            ]),
-          )
+          const categoryKinds = new Map<string, BudgetCategoryKind>()
+          for (const row of categoryRows) {
+            if (row.kind === 'income' || row.kind === 'expense')
+              categoryKinds.set(row.id, row.kind)
+          }
 
+          const spentByCategory = new Map<string, number>()
+          for (const row of transactionRows) {
+            if (categoryKinds.get(row.categoryId) === 'expense') {
+              spentByCategory.set(
+                row.categoryId,
+                (spentByCategory.get(row.categoryId) ?? 0) + Number(row.amount),
+              )
+            }
+          }
           return {
+            revision,
+            spentByCategory,
             month:
               monthRows[0] === undefined ? null : toBudgetMonth(monthRows[0]),
             transactions: transactionRows.map(toBudgetTransaction),
@@ -542,6 +552,22 @@ export class BudgetService extends Context.Service<BudgetService>()(
           ? Effect.void
           : Effect.fail(new BudgetMonthStale({ monthKey: input.monthKey }))
 
+      // An offline transaction can arrive before its category. Keep it
+      // editable, but do not assume it is spending when certifying a month.
+      const ensureClassified = (state: BudgetMonthState, monthKey: string) => {
+        const missing = state.transactions.find(
+          row => !state.categoryKinds.has(row.categoryId),
+        )
+        return missing === undefined
+          ? Effect.void
+          : Effect.fail(
+              new BudgetCategoryUnresolved({
+                monthKey,
+                categoryId: missing.categoryId,
+              }),
+            )
+      }
+
       const findMonthById = (
         viewer: BudgetViewer,
         id: string,
@@ -605,19 +631,6 @@ export class BudgetService extends Context.Service<BudgetService>()(
           rows => rows.map(toSavingsEntry),
         )
       }
-
-      const listLiveHouseholdEntries = (
-        viewer: BudgetViewer,
-      ): Effect.Effect<ReadonlyArray<SavingsEntry>> =>
-        Effect.map(
-          sql<SavingsEntryRow>`
-            SELECT ${sql.literal(SAVINGS_ENTRY_SELECT)} FROM savings_entries
-            WHERE household_id = ${viewer.householdId}
-              AND deleted_at IS NULL
-            ORDER BY id ASC
-          `.pipe(Effect.orDie),
-          rows => rows.map(toSavingsEntry),
-        )
 
       /** The mutation id already committed for this move: return its row. */
       const replayMove = (
@@ -716,7 +729,51 @@ export class BudgetService extends Context.Service<BudgetService>()(
           return Option.some({ rows: [found.value, ...entries] })
         })
 
+      const commitSettlement = (input: {
+        readonly householdId: string
+        readonly monthKey: string
+        readonly revision: number
+        readonly entries: ReadonlyArray<CommitEntry>
+        readonly now: string
+        readonly potId?: SavingsPotId
+        readonly conflictId: string
+      }): Effect.Effect<ReadonlySet<string>, BudgetServiceError> =>
+        kit
+          .tryCommitEntries({
+            ...input,
+            before: [sync.budget.advance(input.householdId, input.revision)],
+            entries: input.entries.map(entry => ({
+              ...entry,
+              extra: () => [sync.budget.assertWritten(input.householdId)],
+            })),
+          })
+          .pipe(
+            Effect.catch((error): Effect.Effect<never, BudgetServiceError> => {
+              if (!SqlError.isSqlError(error)) return Effect.fail(error)
+              const text = errorText(error)
+              if (text.includes('budget_revision_stale')) {
+                return Effect.fail(
+                  new BudgetMonthStale({ monthKey: input.monthKey }),
+                )
+              }
+              if (/UNIQUE constraint failed/i.test(text)) {
+                return Effect.fail(new BudgetConflict({ id: input.conflictId }))
+              }
+              if (
+                /savings_pot_negative/i.test(text) &&
+                input.potId !== undefined
+              ) {
+                return Effect.fail(
+                  new BudgetPotInsufficient({ potId: input.potId }),
+                )
+              }
+              return Effect.die(error)
+            }),
+          )
+
       const commitLeftoverMove = (input: {
+        readonly monthKey: string
+        readonly revision: number
         readonly viewer: BudgetViewer
         readonly entry: SavingsEntry
         readonly expectedVersion: number | null
@@ -725,41 +782,22 @@ export class BudgetService extends Context.Service<BudgetService>()(
         readonly conflictId: string
         readonly now: string
       }): Effect.Effect<boolean, BudgetServiceError> =>
-        kit
-          .tryCommitEntries({
-            householdId: input.viewer.householdId,
-            entries: [
-              {
-                state: kit.stateOf('savingsEntry', input.entry),
-                expectedVersion: input.expectedVersion,
-                clientMutationId: input.clientMutationId,
-                ...(input.op === undefined ? {} : { op: input.op }),
-              },
-            ],
-            now: input.now,
-          })
-          .pipe(
-            Effect.map(applied => applied.has(input.clientMutationId)),
-            Effect.catch(
-              (error): Effect.Effect<boolean, BudgetServiceError> => {
-                if (!SqlError.isSqlError(error)) {
-                  return Effect.fail(error)
-                }
-                const text = errorText(error)
-                if (/UNIQUE constraint failed/i.test(text)) {
-                  return Effect.fail(
-                    new BudgetConflict({ id: input.conflictId }),
-                  )
-                }
-                if (/savings_pot_negative/i.test(text)) {
-                  return Effect.fail(
-                    new BudgetPotInsufficient({ potId: input.entry.potId }),
-                  )
-                }
-                return Effect.die(error)
-              },
-            ),
-          )
+        commitSettlement({
+          householdId: input.viewer.householdId,
+          monthKey: input.monthKey,
+          revision: input.revision,
+          conflictId: input.conflictId,
+          potId: input.entry.potId,
+          entries: [
+            {
+              state: kit.stateOf('savingsEntry', input.entry),
+              expectedVersion: input.expectedVersion,
+              clientMutationId: input.clientMutationId,
+              ...(input.op === undefined ? {} : { op: input.op }),
+            },
+          ],
+          now: input.now,
+        }).pipe(Effect.map(applied => applied.has(input.clientMutationId)))
 
       const moveLeftover = (
         viewer: BudgetViewer,
@@ -776,6 +814,7 @@ export class BudgetService extends Context.Service<BudgetService>()(
             return yield* new BudgetMonthClosed({ monthKey: input.monthKey })
           }
           yield* ensureFresh(state, input)
+          yield* ensureClassified(state, input.monthKey)
 
           const snapshot = snapshotForGroup(state, input.groupId)
           if (snapshot === undefined) {
@@ -809,6 +848,8 @@ export class BudgetService extends Context.Service<BudgetService>()(
                 version: existing.version + 1,
               })
               const applied = yield* commitLeftoverMove({
+                monthKey: input.monthKey,
+                revision: state.revision,
                 viewer,
                 entry: updated,
                 expectedVersion: existing.version,
@@ -843,6 +884,8 @@ export class BudgetService extends Context.Service<BudgetService>()(
             })
 
             const applied = yield* commitLeftoverMove({
+              monthKey: input.monthKey,
+              revision: state.revision,
               viewer,
               entry,
               expectedVersion: null,
@@ -865,13 +908,10 @@ export class BudgetService extends Context.Service<BudgetService>()(
             })
           }
 
-          const householdEntries = yield* listLiveHouseholdEntries(viewer)
-          const potBalance = householdEntries.reduce((balance, entry) => {
-            if (entry.potId !== existing.potId) return balance
-            return entry.kind === 'deposit'
-              ? balance + entry.amount
-              : balance - entry.amount
-          }, 0)
+          const balances = yield* sync.budget
+            .potBalances(viewer.householdId, new Set([existing.potId]))
+            .pipe(Effect.orDie)
+          const potBalance = balances.get(existing.potId) ?? 0
           if (potBalance - existing.amount < 0) {
             return yield* new BudgetPotInsufficient({ potId: existing.potId })
           }
@@ -883,6 +923,8 @@ export class BudgetService extends Context.Service<BudgetService>()(
             version: existing.version + 1,
           })
           const applied = yield* commitLeftoverMove({
+            monthKey: input.monthKey,
+            revision: state.revision,
             viewer,
             entry: tombstoned,
             expectedVersion: existing.version,
@@ -912,6 +954,7 @@ export class BudgetService extends Context.Service<BudgetService>()(
             return yield* new BudgetMonthClosed({ monthKey: input.monthKey })
           }
           yield* ensureFresh(state, input)
+          yield* ensureClassified(state, input.monthKey)
 
           const movedByGroup = new Map<string, number>()
           for (const entry of state.savingsEntries) {
@@ -922,16 +965,26 @@ export class BudgetService extends Context.Service<BudgetService>()(
               (movedByGroup.get(entry.sourceGroupId) ?? 0) + entry.amount,
             )
           }
-          for (const snapshot of effectiveSnapshots(state)) {
+          const snapshots = effectiveSnapshots(state)
+          for (const snapshot of snapshots) {
             const remaining =
               snapshot.allocation - spentFor(state, snapshot.categoryIds)
             const expected = Math.max(remaining, 0)
             const moved = movedByGroup.get(snapshot.groupId) ?? 0
+            movedByGroup.delete(snapshot.groupId)
             if (moved !== expected) {
               return yield* new BudgetLeftoverPending({
                 monthKey: input.monthKey,
               })
             }
+          }
+
+          // A template may have been archived after a move. Its deposit
+          // cannot be certified against an absent allocation.
+          if (movedByGroup.size > 0) {
+            return yield* new BudgetLeftoverPending({
+              monthKey: input.monthKey,
+            })
           }
 
           const existing = state.month
@@ -955,13 +1008,11 @@ export class BudgetService extends Context.Service<BudgetService>()(
 
           // Freeze the month's effective group snapshots so later template
           // changes can never rewrite this closed month's budget.
-          const frozenSnapshots = effectiveSnapshots(state)
-            .filter(
-              snapshot =>
-                !state.groupMonths.some(
-                  row => row.groupId === snapshot.groupId,
-                ),
-            )
+          const existingGroupIds = new Set<string>(
+            state.groupMonths.map(row => row.groupId),
+          )
+          const frozenSnapshots = snapshots
+            .filter(snapshot => !existingGroupIds.has(snapshot.groupId))
             .map(
               snapshot =>
                 new BudgetGroupMonth({
@@ -999,7 +1050,10 @@ export class BudgetService extends Context.Service<BudgetService>()(
               ledger: 'none',
             })),
           ]
-          const applied = yield* kit.commitEntries({
+          const applied = yield* commitSettlement({
+            revision: state.revision,
+            monthKey: input.monthKey,
+            conflictId: month.id,
             householdId: viewer.householdId,
             entries,
             now,
@@ -1030,16 +1084,6 @@ export class BudgetService extends Context.Service<BudgetService>()(
           yield* ensureFresh(state, input)
 
           const leftoverEntries = state.savingsEntries
-          const householdEntries = yield* listLiveHouseholdEntries(viewer)
-          const balanceByPot = new Map<string, number>()
-          for (const entry of householdEntries) {
-            const delta =
-              entry.kind === 'deposit' ? entry.amount : -entry.amount
-            balanceByPot.set(
-              entry.potId,
-              (balanceByPot.get(entry.potId) ?? 0) + delta,
-            )
-          }
           const monthDeposits = new Map<string, number>()
           for (const entry of leftoverEntries) {
             if (entry.kind !== 'deposit') continue
@@ -1048,6 +1092,9 @@ export class BudgetService extends Context.Service<BudgetService>()(
               (monthDeposits.get(entry.potId) ?? 0) + entry.amount,
             )
           }
+          const balanceByPot = yield* sync.budget
+            .potBalances(viewer.householdId, new Set(monthDeposits.keys()))
+            .pipe(Effect.orDie)
           for (const [potId, amount] of monthDeposits) {
             const balance = balanceByPot.get(potId) ?? 0
             if (balance - amount < 0) {
@@ -1088,7 +1135,10 @@ export class BudgetService extends Context.Service<BudgetService>()(
               op: 'delete',
             })),
           ]
-          const applied = yield* kit.commitEntries({
+          const applied = yield* commitSettlement({
+            revision: state.revision,
+            monthKey: input.monthKey,
+            conflictId: month.id,
             householdId: viewer.householdId,
             entries,
             now,

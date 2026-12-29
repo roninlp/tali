@@ -1,5 +1,4 @@
 import { Context, Effect, Layer, Option, Schema } from 'effect'
-import type { Statement } from 'effect/sql'
 import {
   EventRepo,
   EventRepoLive,
@@ -150,18 +149,9 @@ export interface ReminderServiceApi {
     readonly now?: string
   }) => Effect.Effect<Option.Option<ReminderDispatch>, ReminderServiceError>
   /**
-   * Claim every due fire in **one** D1 batch (ADR-0005 §3/§9).
-   *
-   * This is what the sweep calls: `listDueFires` already returns the fields the
-   * policy needs (`tier`, `silencedUntil`, `repeat`, `timeZone`), so the tick
-   * costs two statements per fire in one batch instead of a read + batch +
-   * read per fire — the difference between fitting and blowing D1's Free-plan
-   * 50-queries-per-invocation ceiling on a busy minute.
-   *
-   * The return is the number of fires planned, not inserts that won: the
-   * unique key is the mutex (a loser writes nothing and its CAS cannot advance),
-   * and the owed read is what decides delivery. `claim` keeps the exact
-   * per-reminder `Option` for callers that need to know.
+   * Claim a page of due fires in a single transaction. The policy uses
+   * the fields from listDueFires. Return the number of inserted dispatches
+   * even when a competing tick won part of the page.
    */
   readonly claimMany: (input: {
     readonly fires: ReadonlyArray<{
@@ -855,16 +845,7 @@ export class ReminderService extends Context.Service<ReminderService>()(
           return yield* dispatches.findById(dispatch.id)
         }).pipe(Effect.orDie)
 
-      /**
-       * Claim a tick's whole due list in one batch (ADR-0005 §3, §9).
-       *
-       * The fields come from `listDueFires`, which is the same row the policy
-       * would read — so this does not re-read the reminder per fire. Statements
-       * per fire: the claim INSERT plus, when the series continues, the CAS
-       * advance. A silenced fire writes only the advance. All of them ride one
-       * `sync.commit`, which is what keeps a ten-fire minute inside D1's Free-plan
-       * query ceiling.
-       */
+      /** Apply the same delivery policy as a single claim to a bounded page. */
       const claimMany = (input: {
         readonly fires: ReadonlyArray<{
           readonly reminderId: ReminderId
@@ -880,9 +861,7 @@ export class ReminderService extends Context.Service<ReminderService>()(
       }): Effect.Effect<number, ReminderServiceError> =>
         Effect.gen(function* () {
           const now = input.now ?? new Date().toISOString()
-          const statements: Array<Statement.Statement<unknown>> = []
-          let planned = 0
-
+          const page = []
           for (const fire of input.fires) {
             if (!isInstant(fire.scheduledFor)) continue
             const plan = reminderDeliverAt(
@@ -899,55 +878,36 @@ export class ReminderService extends Context.Service<ReminderService>()(
                 silencedUntil,
               )
               if (next !== fire.scheduledFor) {
-                statements.push(
-                  dispatches.advanceSuppressedStatement({
-                    reminderId: fire.reminderId,
-                    from: fire.scheduledFor,
-                    to: next,
-                  }),
-                )
+                page.push({
+                  id: null,
+                  reminderId: fire.reminderId,
+                  scheduledFor: fire.scheduledFor,
+                  deliverAt: null,
+                  next,
+                })
               }
               continue
             }
 
-            const dispatch = new ReminderDispatch({
-              id: uuidV7() as ReminderDispatch['id'],
+            page.push({
+              id: uuidV7(),
               reminderId: fire.reminderId,
-              userId: fire.ownerId,
               scheduledFor: fire.scheduledFor,
               deliverAt: plan.deliverAt,
-              rootScheduledFor: fire.scheduledFor,
-              origin: 'schedule',
-              pushOutcome: 'pending' as PushOutcome,
-              attempts: 0,
-              lastAttemptAt: null,
-              parentDispatchId: null,
-              response: null,
-              respondedAt: null,
-              snoozedUntil: null,
-              createdAt: now,
+              next: reminderNextFireAfterNow(
+                fire.repeat,
+                fire.timeZone,
+                fire.scheduledFor,
+                now,
+              ),
             })
-            const next = reminderNextFireAfterNow(
-              fire.repeat,
-              fire.timeZone,
-              fire.scheduledFor,
-              now,
-            )
-            statements.push(dispatches.claimInsertStatement(dispatch))
-            if (next !== null) {
-              statements.push(
-                dispatches.advanceFireAtStatement({
-                  reminderId: fire.reminderId,
-                  from: fire.scheduledFor,
-                  to: next,
-                }),
-              )
-            }
-            planned += 1
           }
 
-          yield* sync.commit(statements).pipe(Effect.orDie)
-          return planned
+          if (page.length === 0) return 0
+          const [inserted] = yield* sync
+            .commit(dispatches.claimPageStatements(page, now))
+            .pipe(Effect.orDie)
+          return inserted?.length ?? 0
         })
 
       const respond = (

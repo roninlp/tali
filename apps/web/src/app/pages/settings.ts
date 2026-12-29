@@ -1,5 +1,4 @@
 import {
-  Cause,
   Effect,
   Equal,
   Layer,
@@ -544,12 +543,10 @@ const SettingsPageDef = Html.component({
       onChange: result =>
         AsyncResult.match(result, {
           onInitial: () => undefined,
-          onFailure: failure =>
+          onFailure: () =>
             SettingsMessage.FailedLoadPreferences({
-              message: Option.getOrElse(
-                Cause.findErrorOption(failure.cause),
-                () => 'خواندن تنظیمات ناموفق بود.',
-              ),
+              message:
+                'تنظیمات حساب بارگیری نشد. ظاهر و حالت روشن یا تاریک را همچنان روی این دستگاه می‌توانید تغییر دهید.',
             }),
           onSuccess: ({ value }) =>
             SettingsMessage.LoadedPreferences({ preferences: value }),
@@ -811,16 +808,7 @@ const SettingsPageDef = Html.component({
               h.span.class('spinner spinner-sm'),
               'در حال خواندن تنظیمات…',
             ),
-        onFailure: failure =>
-          h.p
-            .attr('role', 'alert')
-            .class('notice notice-error m-0 text-sm leading-7')
-            .children(
-              Option.getOrElse(
-                Cause.findErrorOption(failure.cause),
-                () => 'خواندن تنظیمات ناموفق بود.',
-              ),
-            ),
+        onFailure: () => undefined,
         onSuccess: () => undefined,
       }),
 
@@ -1300,6 +1288,7 @@ const SettingsPageDef = Html.component({
 
               const canEnable =
                 value.isSupported &&
+                value.permission !== 'denied' &&
                 isConfigured &&
                 value.environment.isSecure &&
                 !value.isBusy

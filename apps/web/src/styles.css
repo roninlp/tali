@@ -1252,3 +1252,63 @@
     min-width: 2.5rem;
   }
 }
+
+/* A narrow viewport with enlarged type has less room than a phone at the
+   default size. Let actions and labels reflow inside their own panels. */
+#app-main {
+  container: page / inline-size;
+}
+
+@container page (inline-size < 18rem) {
+  .page-wrap {
+    padding-inline: 12px;
+    padding-block-end: calc(6.5rem + env(safe-area-inset-bottom));
+    overflow-wrap: anywhere;
+  }
+
+  .page-wrap :where(.grid, .flex) > * {
+    min-inline-size: 0;
+  }
+
+  .page-wrap :where(.btn, .segmented, input, select, textarea) {
+    max-inline-size: 100%;
+  }
+
+  .page-wrap :where(.btn, .badge, .segmented-option) {
+    white-space: normal;
+    block-size: auto;
+    line-height: 1.4;
+    text-align: center;
+  }
+
+  .page-wrap :where(.panel, .notice) {
+    padding-inline: 12px;
+  }
+}
+
+@media (width <= 430px) {
+  #root header.sticky .btn-circle {
+    inline-size: clamp(44px, 2.5rem, 52px);
+    min-block-size: 44px;
+    block-size: clamp(44px, 2.5rem, 52px);
+    padding: 0;
+  }
+  #root header.sticky .btn-circle > * {
+    max-inline-size: 100%;
+    max-block-size: 100%;
+  }
+}
+
+@container page (inline-size < 18rem) {
+  .settings-page .segmented {
+    grid-auto-flow: row;
+    grid-template-columns: minmax(0, 1fr);
+    border-radius: var(--radius-field);
+  }
+  .settings-page .segmented-option {
+    inline-size: 100%;
+  }
+  .page-wrap .btn-sm {
+    padding-inline: 8px;
+  }
+}

@@ -1,5 +1,6 @@
 import { Context, Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
+import { SWEEP_MAX_ATTEMPTS } from '@tali/domain/reminder-policy'
 import {
   defaultVisibilityFor,
   type DispatchResponse,
@@ -515,9 +516,15 @@ export class ReminderDispatchRepo extends Context.Service<ReminderDispatchRepo>(
        * deliver-at has arrived and that are still retryable. Joined to the
        * reminder so one read gives the push payload without an N+1.
        */
+      // Filtering and acquiring use the same retry interval. Concurrent
+      // consumers can see the same page, but only one can take a send slot.
+      const retryBefore = (now: string) =>
+        new Date(Date.parse(now) - 60_000).toISOString()
+
       const listOwed = (input: {
         readonly now: string
         readonly limit: number
+        readonly dispatchIds?: ReadonlyArray<string> | undefined
       }) =>
         Effect.map(
           sql<
@@ -535,8 +542,10 @@ export class ReminderDispatchRepo extends Context.Service<ReminderDispatchRepo>(
             WHERE d.response IS NULL
               AND d.push_outcome IN ('pending', 'failed')
               AND d.deliver_at <= ${input.now}
+              AND (d.last_attempt_at IS NULL OR d.last_attempt_at <= ${retryBefore(input.now)})
               AND r.deleted_at IS NULL
-            ORDER BY d.deliver_at ASC
+              ${input.dispatchIds === undefined ? sql.literal('') : sql`AND d.id IN (SELECT value FROM json_each(${JSON.stringify(input.dispatchIds)}))`}
+            ORDER BY d.deliver_at ASC, d.id ASC
             LIMIT ${input.limit}
           `,
           rows =>
@@ -549,23 +558,23 @@ export class ReminderDispatchRepo extends Context.Service<ReminderDispatchRepo>(
             })),
         )
 
-      /**
-       * Publish one push result (ADR-0005 §3): the outcome cannot share the
-       * claim batch because it is only known after the `fetch`. Gated on the
-       * row still being unanswered so an answer that landed mid-tick wins.
-       */
-      const outcomeStatement = (input: {
-        readonly dispatchId: ReminderDispatchId
-        readonly pushOutcome: PushOutcome
-        readonly attempts: number
-        readonly lastAttemptAt: string | null
-      }): Statement.Statement<unknown> =>
-        sql`
-          UPDATE reminder_dispatches SET
-            push_outcome = ${input.pushOutcome},
-            attempts = ${input.attempts},
-            last_attempt_at = ${input.lastAttemptAt}
-          WHERE id = ${input.dispatchId} AND response IS NULL
+      // Compare both attempt fields. A slow outcome must never roll back
+      // a later attempt, an accepted delivery or the owner's answer.
+      const outcomesStatement = (
+        outcomes: ReadonlyArray<{
+          readonly dispatchId: ReminderDispatchId
+          readonly pushOutcome: PushOutcome
+          readonly attempts: number
+          readonly lastAttemptAt: string | null
+        }>,
+      ): Statement.Statement<unknown> => sql`
+          UPDATE reminder_dispatches AS d
+          SET push_outcome = json_extract(o.value, '$.pushOutcome')
+          FROM json_each(${JSON.stringify(outcomes)}) AS o
+          WHERE d.id = json_extract(o.value, '$.dispatchId')
+            AND d.response IS NULL AND d.push_outcome IN ('pending', 'failed')
+            AND d.attempts = json_extract(o.value, '$.attempts')
+            AND d.last_attempt_at IS json_extract(o.value, '$.lastAttemptAt')
         `
 
       /**
@@ -594,6 +603,9 @@ export class ReminderDispatchRepo extends Context.Service<ReminderDispatchRepo>(
               WHERE ${sql.in('id', input.dispatchIds)}
                 AND response IS NULL
                 AND push_outcome IN ('pending', 'failed')
+                AND attempts < ${SWEEP_MAX_ATTEMPTS}
+                AND (last_attempt_at IS NULL OR last_attempt_at <= ${retryBefore(input.now)})
+                AND EXISTS (SELECT 1 FROM reminders r WHERE r.id = reminder_dispatches.reminder_id AND r.deleted_at IS NULL)
               RETURNING id
             `,
               rows => rows.map(row => row.id),
@@ -771,6 +783,49 @@ export class ReminderDispatchRepo extends Context.Service<ReminderDispatchRepo>(
             AND push_outcome IN ('pending', 'failed')
         `
 
+      // Bind one page as JSON. Each insert still checks the current fire,
+      // and only the winning dispatch id can advance a repeating series.
+      // Suppressed fires have no dispatch and compare the old fire directly.
+      const claimPageStatements = (
+        fires: ReadonlyArray<{
+          readonly id: string | null
+          readonly reminderId: string
+          readonly scheduledFor: string
+          readonly deliverAt: string | null
+          readonly next: string | null
+        }>,
+        now: string,
+      ) => {
+        const page = JSON.stringify(fires)
+        return [
+          sql`
+            INSERT INTO reminder_dispatches
+              (id, reminder_id, user_id, scheduled_for, deliver_at, root_scheduled_for,
+               origin, push_outcome, attempts, created_at)
+            SELECT json_extract(f.value, '$.id'), r.id, r.owner_id, r.fire_at,
+                   json_extract(f.value, '$.deliverAt'), r.fire_at, 'schedule', 'pending', 0, ${now}
+            FROM json_each(${page}) f
+            JOIN reminders r ON r.id = json_extract(f.value, '$.reminderId')
+            WHERE r.deleted_at IS NULL AND r.fire_at = json_extract(f.value, '$.scheduledFor')
+              AND json_extract(f.value, '$.id') IS NOT NULL
+            ON CONFLICT DO NOTHING
+            RETURNING id
+          `,
+          sql`
+            UPDATE reminders AS r SET fire_at = json_extract(f.value, '$.next')
+            FROM json_each(${page}) f
+            WHERE r.id = json_extract(f.value, '$.reminderId')
+              AND r.fire_at = json_extract(f.value, '$.scheduledFor')
+              AND r.deleted_at IS NULL AND json_extract(f.value, '$.next') IS NOT NULL
+              AND (json_extract(f.value, '$.id') IS NULL OR EXISTS (
+                SELECT 1 FROM reminder_dispatches d
+                WHERE d.id = json_extract(f.value, '$.id') AND d.reminder_id = r.id
+                  AND d.scheduled_for = r.fire_at
+              ))
+          `,
+        ]
+      }
+
       /**
        * The claim INSERT (ADR-0005 §3).
        *
@@ -843,12 +898,13 @@ export class ReminderDispatchRepo extends Context.Service<ReminderDispatchRepo>(
         listDueFires,
         listOwed,
         listOwedFacts,
-        outcomeStatement,
+        outcomesStatement,
         takeAttempts,
         insert,
         respondStatement,
         insertSnoozeChildStatement,
         expireOwedStatement,
+        claimPageStatements,
         claimInsertStatement,
         advanceFireAtStatement,
         advanceSuppressedStatement,

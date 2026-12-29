@@ -297,7 +297,7 @@ const unionIds = (
  * with the same domain builders, so a quick add, completion, move or priority
  * never blanks server-only tasks.
  */
-export const calendarViewOf = (input: {
+type CalendarInput = {
   readonly view: CalendarViewName
   readonly anchor: string
   readonly maybeSelectedDay: Option.Option<string>
@@ -307,7 +307,52 @@ export const calendarViewOf = (input: {
   readonly dirtyEventIds: ReadonlyArray<string>
   readonly now: number
   readonly inputs: CalendarReadInputs
-}): CalendarView => {
+}
+
+const projectionCache = new WeakMap<
+  MirrorSnapshot,
+  {
+    input: CalendarInput
+    result: CalendarView
+  }
+>()
+
+/** Keep only the last range for each live mirror. Clock ticks, sync flags
+ * and draft keystrokes leave the recurrence expansion reusable. */
+export const calendarViewOf = (input: CalendarInput): CalendarView => {
+  const cached = projectionCache.get(input.inputs.mirror)
+  const prior = cached?.input
+
+  if (
+    cached !== undefined &&
+    prior !== undefined &&
+    prior.anchor === input.anchor &&
+    prior.view === input.view &&
+    prior.inputs.display.timeZone === input.inputs.display.timeZone &&
+    prior.inputs.display.weekStart === input.inputs.display.weekStart &&
+    Option.getOrNull(prior.maybeSelectedDay) ===
+      Option.getOrNull(input.maybeSelectedDay) &&
+    Option.getOrNull(prior.maybeServerWeek) ===
+      Option.getOrNull(input.maybeServerWeek) &&
+    Option.getOrNull(prior.maybeServerMonth) ===
+      Option.getOrNull(input.maybeServerMonth) &&
+    prior.inputs.isOnline === input.inputs.isOnline &&
+    prior.dirtyTaskIds === input.dirtyTaskIds &&
+    prior.dirtyEventIds === input.dirtyEventIds &&
+    prior.inputs.pendingKeys === input.inputs.pendingKeys &&
+    cached.result.today ===
+      todayIn(input.inputs.display.timeZone, new Date(input.now))
+  ) {
+    return cached.result
+  }
+
+  const result = projectCalendar(input)
+  projectionCache.set(input.inputs.mirror, { input, result })
+
+  return result
+}
+
+const projectCalendar = (input: CalendarInput): CalendarView => {
   const display = input.inputs.display
   const timeZone = validTimeZone(display.timeZone)
   const weekStart = display.weekStart

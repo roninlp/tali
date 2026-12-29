@@ -1977,6 +1977,12 @@ describe('sync engine', () => {
     expect(indexed).toBeDefined()
 
     const tagIds = [uuidV7(), uuidV7()]
+    for (const tagId of tagIds)
+      h.db
+        .prepare(
+          'INSERT INTO tags(id,name,owner_id,household_id,created_at,updated_at) VALUES(?,?,?,?,?,?)',
+        )
+        .run(tagId, tagId, USER_A, HOUSEHOLD, NOW(), NOW())
     const metadataChanges = [
       { patch: { isPinned: true }, column: 'is_pinned', expected: 1 },
       {
@@ -2006,9 +2012,19 @@ describe('sync engine', () => {
       })
 
       expect(result.results[0]?._tag).toBe('applied')
-      // Row + feed + ledger. The FTS delete/insert pair is skipped because
-      // title and plainText are unchanged (5 statements → 3).
-      expect(h.fake.batchStatementCounts).toEqual([3])
+      // Row + feed + ledger. Only a tag edit needs the join replacement.
+      expect(h.fake.batchStatementCounts).toEqual([
+        change.column === 'tag_ids' ? 5 : 3,
+      ])
+      if (change.column === 'tag_ids') {
+        expect(
+          h.db
+            .prepare('SELECT tag_id FROM item_tags WHERE item_id=?')
+            .all(id)
+            .map(row => row.tag_id)
+            .sort(),
+        ).toEqual([...tagIds].sort())
+      }
       // The note row still lands and the feed still tells other devices.
       const row = h.db
         .prepare(`SELECT ${change.column} AS value FROM notes WHERE id = ?`)
@@ -2374,6 +2390,62 @@ describe('visibility policy (ADR-0011)', () => {
     expect(
       page.items.find(item => item.entityId === tagId)?.data.visibility,
     ).toBe('shared')
+  })
+
+  it('acknowledges a replay without disclosing a now-private row', async () => {
+    const h = makeHarness()
+    const entityId = uuidV7()
+    const save = (
+      userId: string,
+      baseVersion: number,
+      patch: Record<string, unknown>,
+    ) =>
+      push(h, {
+        userId,
+        householdId: HOUSEHOLD,
+        entries: [entry({ entityType: 'task', entityId, baseVersion, patch })],
+      })
+    await save(USER_A, 0, { title: 'مشترک' })
+    const edit = entry({
+      entityType: 'task',
+      entityId,
+      baseVersion: 1,
+      patch: { title: 'ویرایش' },
+    })
+    const request = { userId: USER_B, householdId: HOUSEHOLD, entries: [edit] }
+    expect(nonRejected(await push(h, request))._tag).toBe('applied')
+    expect(
+      nonRejected(
+        await save(USER_A, 2, { visibility: 'private', title: 'خصوصی' }),
+      )._tag,
+    ).toBe('applied')
+    const replay = nonRejected(await push(h, request))
+    expect(replay._tag).toBe('alreadyApplied')
+    expect(replay.item).toBeUndefined()
+  })
+
+  it('rejects a missing tag without writing stale note metadata', async () => {
+    const h = makeHarness()
+    const entityId = uuidV7()
+    await insertNote(h, entityId)
+    const before = feedCount(h.db)
+    const result = await push(h, {
+      userId: USER_A,
+      householdId: HOUSEHOLD,
+      entries: [
+        entry({
+          entityType: 'note',
+          entityId,
+          baseVersion: 1,
+          patch: { tagIds: [uuidV7()] },
+        }),
+      ],
+    })
+    expect(result.results[0]).toMatchObject({
+      _tag: 'rejected',
+      code: 'InvalidPatch',
+    })
+    expect(feedCount(h.db)).toBe(before)
   })
 
   it('lets only the owner un-share a shared row', async () => {
@@ -3501,4 +3573,84 @@ describe('three-way field merge (§6)', () => {
     )
     expect(revived._tag).toBe('tombstone')
   })
+})
+
+it('keeps all 100 feed facts but only one current note', async () => {
+  const h = makeHarness(),
+    scope = { userId: USER_A, householdId: HOUSEHOLD }
+  const id = uuidV7()
+  for (let i = 0; i < 100; i++) {
+    const text = 'ن'.repeat(1000) + i
+    await push(h, {
+      ...scope,
+      entries: [
+        entry({
+          entityType: 'note',
+          entityId: id,
+          baseVersion: i,
+          patch: {
+            title: 'a',
+            body: {
+              type: 'doc',
+              content: [
+                { type: 'paragraph', content: [{ type: 'text', text }] },
+              ],
+            },
+            plainText: text,
+          },
+        }),
+      ],
+    })
+  }
+  const page = await pull(h, { ...scope, cursor: 0 })
+  expect(page.entries).toHaveLength(100)
+  expect(page.items).toHaveLength(1)
+  expect(page.items[0]?.version).toBe(100)
+  expect(page.nextCursor).toBe(page.entries[99]?.seq)
+})
+
+it('preserves simultaneous note edits and derives search text from the chosen body', async () => {
+  const h = makeHarness()
+  const scope = { userId: USER_A, householdId: HOUSEHOLD }
+  const id = uuidV7()
+  const body = (text: string) => ({
+    type: 'doc',
+    content: [{ type: 'text', text }],
+  })
+  const save = (version: number, text: string) =>
+    push(h, {
+      ...scope,
+      entries: [
+        entry({
+          entityType: 'note',
+          entityId: id,
+          baseVersion: version,
+          patch: { body: body(text), plainText: 'wrong' },
+          ...(version === 0 ? {} : { base: { body: body('original') } }),
+        }),
+      ],
+    })
+  await save(0, 'original')
+  await save(1, 'first')
+  await save(1, 'second')
+  const page = await pull(h, { ...scope, cursor: 0 })
+  expect(page.items[0]?.data).toMatchObject({
+    body: body('first'),
+    plainText: 'first',
+  })
+})
+
+it('resumes a byte-limited pull at the first unconsumed key', async () => {
+  const h = makeHarness()
+  const scope = { userId: USER_A, householdId: HOUSEHOLD }
+  const ids = [uuidV7(), uuidV7(), uuidV7()]
+  for (const id of ids)
+    await insertNote(h, id, { plainText: 'ن'.repeat(140000) })
+  let cursor = 0
+  for (const id of ids) {
+    const page = await pull(h, { ...scope, cursor })
+    expect(page.items.map(row => row.entityId)).toEqual([id])
+    expect(page.hasMore).toBe(id !== ids[2])
+    cursor = page.nextCursor
+  }
 })

@@ -20,7 +20,12 @@ import {
   ReminderServiceLive,
   type ReminderViewer,
 } from '../src/reminder-service.js'
-import { ReminderSweep, ReminderSweepLive } from '../src/reminder-sweep.js'
+import {
+  ReminderSweep,
+  ReminderSweepLive,
+  type DeliveryBatch,
+  type PublishDeliveries,
+} from '../src/reminder-sweep.js'
 import { runReminderSweep } from '../src/reminder-sweep-runner.js'
 import {
   HOUSEHOLD,
@@ -113,11 +118,14 @@ const makeHarness = () => {
   const harness = makeHarnessCore(sweepLayer)
   const { db, run } = harness
 
-  const sweep = (now: string) =>
+  const deliver = (batch: DeliveryBatch, now: string) =>
+    run(Effect.flatMap(ReminderSweep, service => service.deliver(batch, now)))
+
+  const sweep = (now: string, publish?: PublishDeliveries) =>
     run(
       Effect.gen(function* () {
         const service = yield* ReminderSweep
-        return yield* service.sweep(now)
+        return yield* service.sweep(now, publish)
       }),
     )
 
@@ -301,6 +309,7 @@ const makeHarness = () => {
       answer = next
     },
     sweep,
+    deliver,
     respond,
     takeAttempts,
     inbox,
@@ -384,7 +393,7 @@ describe("sweep — occasion advance reminders (#59/#74's trigger)", () => {
     expect(await h.inbox(after(fireAt, 60_000))).toHaveLength(0)
   })
 
-  it("keeps a busy tick inside D1's 50-statement Free-plan ceiling (ADR-0005 §9)", async () => {
+  it('keeps a busy tick inside the conservative 50-statement budget', async () => {
     const h = makeHarness()
     h.insertSubscription()
     const fireAt = T('09:00')
@@ -401,7 +410,7 @@ describe("sweep — occasion advance reminders (#59/#74's trigger)", () => {
     expect(result.pushed).toBe(10)
     expect(h.fake.statementCalls).toBeGreaterThan(0)
     // One claim batch, one outcome batch, the take-attempts statement and the
-    // fixed reads must all fit in D1's Free-plan 50-queries-per-invocation.
+    // fixed reads must fit even when counting each batch member separately.
     expect(h.fake.statementCalls).toBeLessThanOrEqual(50)
   })
 
@@ -752,6 +761,139 @@ describe('sweep — failures land in the inbox', () => {
     expect(h.dispatchRows()[0]).toMatchObject({ push_outcome: 'accepted' })
   })
 
+  it('delivers 100 simultaneous reminders within one cron cycle, replay safe', async () => {
+    const h = makeHarness()
+    h.insertSubscription()
+    const fireAt = T('09:00')
+    for (let index = 0; index < 100; index++) {
+      h.insertReminder({
+        title: 'یادآوری ' + index,
+        fireAt,
+        repeat: { _tag: 'daily', time: '09:00' },
+      })
+    }
+    const queue: Array<DeliveryBatch> = []
+    h.fake.statementCalls = 0
+    const result = await h.sweep(fireAt, async batches => {
+      queue.push(...batches)
+    })
+    expect(result).toMatchObject({ claimed: 100, accepted: 10 })
+    expect(h.fake.statementCalls).toBeLessThanOrEqual(50)
+    expect(queue).toHaveLength(9)
+    expect(JSON.stringify(queue)).not.toContain('یادآوری')
+    for (const batch of queue) {
+      expect(batch.dispatchIds).toHaveLength(10)
+      h.fake.statementCalls = 0
+      expect((await h.deliver(batch, after(fireAt, 1000))).accepted).toBe(10)
+      expect((await h.deliver(batch, after(fireAt, 2000))).pushed).toBe(0)
+      expect(h.fake.statementCalls).toBeLessThanOrEqual(50)
+    }
+    expect((await h.sweep(after(fireAt, 60_000))).claimed).toBe(0)
+    expect(h.dispatchRows()).toHaveLength(100)
+    expect(h.sends).toHaveLength(100)
+    expect(
+      new Set(
+        h.sends.map(send => (JSON.parse(send.payload) as { id: string }).id),
+      ).size,
+    ).toBe(100)
+    expect(
+      h
+        .dispatchRows()
+        .every(row => row.attempts === 1 && row.push_outcome === 'accepted'),
+    ).toBe(true)
+    expect(
+      h.db
+        .prepare('SELECT count(*) AS n FROM reminders WHERE fire_at = ?')
+        .get(T('09:00', '2026-10-22')),
+    ).toMatchObject({ n: 100 })
+  })
+
+  it('rechecks answers, delivery age and duplicate attempts on queued work', async () => {
+    const h = makeHarness()
+    h.insertSubscription()
+    const now = T('09:00')
+    for (let i = 0; i < 13; i++) h.insertReminder({ fireAt: now })
+    const queue: Array<DeliveryBatch> = []
+    await h.sweep(now, async batches => {
+      queue.push(...batches)
+    })
+    const batch = queue[0]!
+    await h.respond(
+      { dispatchId: batch.dispatchIds[0]!, response: 'done' },
+      after(now, 500),
+    )
+    h.setAnswer(() => ({ _tag: 'transient', status: 503 }))
+    const attempts = await Promise.all([
+      h.deliver(batch, after(now, 1000)),
+      h.deliver(batch, after(now, 1000)),
+    ])
+    expect(attempts.reduce((n, r) => n + r.failed, 0)).toBe(2)
+    expect((await h.deliver(batch, after(now, 120_000))).pushed).toBe(0)
+    expect((await h.sweep(after(now, 16 * 60_000))).expired).toBe(2)
+    expect(h.sends).toHaveLength(12)
+  })
+
+  it('recovers unsent overflow from the ledger after queue failure', async () => {
+    const h = makeHarness()
+    h.insertSubscription()
+    const now = T('09:00')
+    for (let i = 0; i < 15; i++) h.insertReminder({ fireAt: now })
+    expect(
+      await h.sweep(now, async () => {
+        throw new Error('offline')
+      }),
+    ).toMatchObject({ claimed: 15, accepted: 10 })
+    expect(await h.sweep(after(now, 60_000))).toMatchObject({
+      claimed: 0,
+      accepted: 5,
+    })
+    expect(h.sends).toHaveLength(15)
+  })
+
+  it('drains multiple pages without dropping the tail or advancing early', async () => {
+    const h = makeHarness()
+    const now = T('09:00')
+    for (let i = 0; i < 205; i++) h.insertReminder({ fireAt: now })
+    const publish: PublishDeliveries = async () => {
+      throw new Error('inbox only')
+    }
+    for (const [minute, count] of [100, 100, 5, 0].entries()) {
+      h.fake.statementCalls = 0
+      expect(await h.sweep(after(now, minute * 60_000), publish)).toMatchObject(
+        { claimed: count, expired: count, pushed: 0 },
+      )
+      expect(h.fake.statementCalls).toBeLessThanOrEqual(50)
+    }
+    expect(h.dispatchRows()).toHaveLength(205)
+    expect(h.dispatchRows().every(row => row.attempts === 0)).toBe(true)
+  })
+
+  it('skips deleted reminders while queued, then reads the latest device set', async () => {
+    const h = makeHarness()
+    const now = T('09:00')
+    h.insertSubscription()
+    for (let i = 0; i < 12; i++) h.insertReminder({ fireAt: now })
+    const queue: Array<DeliveryBatch> = []
+    await h.sweep(now, async batches => {
+      queue.push(...batches)
+    })
+    const batch = queue[0]!
+    h.db
+      .prepare(
+        'UPDATE reminders SET deleted_at=? WHERE id=(SELECT reminder_id FROM reminder_dispatches WHERE id=?)',
+      )
+      .run(now, batch.dispatchIds[0]!)
+    h.db.prepare('DELETE FROM push_subscriptions').run()
+    h.insertSubscription({ endpoint: 'https://push.example.net/replaced' })
+    expect(await h.deliver(batch, after(now, 100))).toMatchObject({
+      accepted: 1,
+    })
+    expect(h.sends).toHaveLength(11)
+    expect(h.sends.at(-1)?.subscription.endpoint).toBe(
+      'https://push.example.net/replaced',
+    )
+  })
+
   it('caps fetches per tick and rolls the remainder to the next tick', async () => {
     const h = makeHarness()
     h.insertSubscription()
@@ -788,6 +930,29 @@ describe('sweep — one owner cannot starve the tick (fetch budget)', () => {
       })
       return endpoint
     })
+
+  it('packs by device count and preserves the per-invocation fetch budget', async () => {
+    const h = makeHarness()
+    devices(h, USER_A, 3)
+    const now = T('09:00')
+    for (let i = 0; i < 100; i++) h.insertReminder({ fireAt: now })
+    const queue: Array<DeliveryBatch> = []
+    expect(
+      await h.sweep(now, async batches => {
+        queue.push(...batches)
+      }),
+    ).toMatchObject({ claimed: 100, accepted: 3 })
+    expect(queue).toHaveLength(33)
+    for (const batch of queue) {
+      const before = h.sends.length
+      await h.deliver(batch, after(now, 100))
+      expect(h.sends.length - before).toBeLessThanOrEqual(10)
+    }
+    expect(h.sends).toHaveLength(300)
+    expect(
+      new Set(h.sends.map(send => send.topic + send.subscription.id)).size,
+    ).toBe(300)
+  })
 
   it('skips a dispatch that does not fit the remaining budget and still sends later ones', async () => {
     const h = makeHarness()

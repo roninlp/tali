@@ -2,6 +2,9 @@ import { Effect } from 'effect'
 import { D1Client } from '@effect/sql-d1'
 import {
   BACKUP_PREFIX,
+  backupManifestKey,
+  backupObjectKey,
+  parseBackupManifest,
   BACKUP_RETENTION_DAYS,
   makeBackupManifest,
   planBackupRetention,
@@ -145,4 +148,35 @@ export const runD1Backup = async (
     retentionDays,
     deleted: expired.length,
   }
+}
+
+/** Independent of the write job. Missing and truncated objects must fail
+ * verification even if the backup invocation itself never ran. */
+export const verifyD1Backup = async (env: BackupEnv, now: string) => {
+  const bucket = env.BACKUP_BUCKET
+  if (bucket === undefined) throw new Error('backup-bucket-unbound')
+  const id = now.slice(0, 10)
+  const key = backupManifestKey(id)
+  const object = await bucket.get(key)
+  if (object === null) throw new Error('backup-manifest-missing')
+  const manifest = parseBackupManifest(await object.text())
+  const database = env.BACKUP_DATABASE_NAME?.trim() || 'tali'
+  if (
+    manifest === undefined ||
+    manifest.id !== id ||
+    manifest.database !== database ||
+    manifest.manifestKey !== key ||
+    manifest.objectKey !== backupObjectKey(id, database) ||
+    !manifest.createdAt.startsWith(id) ||
+    manifest.bytes < 1
+  )
+    throw new Error('backup-manifest-invalid')
+  const data = await bucket.get(manifest.objectKey)
+  if (data === null || data.size !== manifest.bytes)
+    throw new Error('backup-object-incomplete')
+  const hash = await Effect.runPromise(
+    sha256Hex(new Uint8Array(await data.arrayBuffer())),
+  )
+  if (hash !== manifest.sha256) throw new Error('backup-checksum-mismatch')
+  return { id, bytes: manifest.bytes }
 }

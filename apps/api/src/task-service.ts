@@ -163,6 +163,7 @@ export interface TaskServiceApi {
   readonly buckets: (
     viewer: TaskViewer,
     now?: string,
+    scope?: 'all' | 'today',
   ) => Effect.Effect<TaskBuckets, TaskServiceError>
   readonly createProject: (
     viewer: TaskViewer,
@@ -1095,6 +1096,7 @@ export class TaskService extends Context.Service<TaskService>()('TaskService', {
     const buckets = (
       viewer: TaskViewer,
       now: string = new Date().toISOString(),
+      range: 'all' | 'today' = 'all',
     ): Effect.Effect<TaskBuckets, TaskServiceError> =>
       Effect.gen(function* () {
         const bounds = taskBucketBounds(viewer.timeZone, now)
@@ -1118,14 +1120,17 @@ export class TaskService extends Context.Service<TaskService>()('TaskService', {
             tasks.listDueDateRange({
               ...scope,
               from: bounds.today,
-              before: bounds.weekAfter,
+              before: range === 'today' ? bounds.tomorrow : bounds.weekAfter,
             }),
             tasks.listDueInstantRange({
               ...scope,
               from: bounds.todayStart,
-              before: bounds.weekEndExclusive,
+              before:
+                range === 'today'
+                  ? bounds.tomorrowStart
+                  : bounds.weekEndExclusive,
             }),
-            tasks.listNoDue(scope),
+            range === 'today' ? Effect.succeed([]) : tasks.listNoDue(scope),
           ],
           { concurrency: 4 },
         ).pipe(Effect.orDie)

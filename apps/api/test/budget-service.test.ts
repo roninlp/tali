@@ -1084,3 +1084,119 @@ describe('BudgetService', () => {
     ).toThrow(/savings_pot_negative/i)
   })
 })
+
+describe('budget settlement integrity', () => {
+  it('keeps an unresolved offline transaction editable and blocks settlement until the category arrives', async () => {
+    const h = makeHarness()
+    const categoryId = uuidV7()
+    const transactionId = uuidV7()
+    const scope = { householdId: HOUSEHOLD, userId: USER_A, timeZone: TZ }
+    const created = await h.sync(sync =>
+      sync.push({
+        ...scope,
+        entries: [
+          {
+            entityType: 'budgetTransaction',
+            entityId: transactionId,
+            clientMutationId: uuidV7(),
+            op: 'upsert',
+            baseVersion: 0,
+            patch: { date: TODAY, amount: 100_000, categoryId },
+            clientUpdatedAt: NOW,
+          },
+        ],
+      }),
+    )
+    expect(created.results[0]?._tag).toBe('applied')
+    const close = () =>
+      h.svc(s =>
+        s.closeMonth(
+          viewer(),
+          {
+            monthKey: MONTH,
+            expectedFingerprint: fingerprintOf(h.db, MONTH),
+            clientMutationId: 'close',
+          },
+          NOW,
+        ),
+      )
+    await expect(close()).rejects.toMatchObject({
+      _tag: 'BudgetCategoryUnresolved',
+      categoryId,
+    })
+    const category = await h.sync(sync =>
+      sync.push({
+        ...scope,
+        entries: [
+          {
+            entityType: 'budgetCategory',
+            entityId: categoryId,
+            clientMutationId: uuidV7(),
+            op: 'upsert',
+            baseVersion: 0,
+            patch: { name: 'حقوق', kind: 'income' },
+            clientUpdatedAt: NOW,
+          },
+        ],
+      }),
+    )
+    expect(category.results[0]?._tag).toBe('applied')
+    expect((await close()).rows[0]).toMatchObject({ status: 'closed' })
+    const deleted = await h.sync(sync =>
+      sync.push({
+        ...scope,
+        entries: [
+          {
+            entityType: 'budgetCategory',
+            entityId: categoryId,
+            clientMutationId: uuidV7(),
+            op: 'delete',
+            baseVersion: 1,
+            patch: {},
+            clientUpdatedAt: NOW,
+          },
+        ],
+      }),
+    )
+    expect(deleted.results[0]).toMatchObject({
+      _tag: 'rejected',
+      code: 'BudgetCategoryKindLocked',
+    })
+  })
+
+  it('rolls back the month, revision and feed if the snapshot write changes no rows', async () => {
+    const h = makeHarness()
+    const groupId = uuidV7()
+    seedGroup(h.db, { id: groupId, defaultAmount: 0, categoryIds: [] })
+    seedGroupMonth(h.db, {
+      groupId,
+      monthKey: MONTH,
+      allocation: 0,
+      categoryIds: [],
+    })
+    h.db.prepare('UPDATE budget_group_months SET deleted_at = ?').run(NOW)
+    await expect(
+      h.svc(s =>
+        s.closeMonth(
+          viewer(),
+          {
+            monthKey: MONTH,
+            expectedFingerprint: fingerprintOf(h.db, MONTH),
+            clientMutationId: 'close',
+          },
+          NOW,
+        ),
+      ),
+    ).rejects.toMatchObject({ _tag: 'BudgetMonthStale' })
+    for (const table of [
+      'budget_months',
+      'budget_revisions',
+      'change_feed',
+      'applied_mutations',
+    ]) {
+      expect(
+        h.db.prepare(`SELECT count(*) AS n FROM ${table}`).get(),
+      ).toMatchObject({ n: 0 })
+    }
+  })
+})

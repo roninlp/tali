@@ -181,31 +181,55 @@ export class OccasionRepo extends Context.Service<OccasionRepo>()(
           rows => rows.map(toOccasion),
         )
 
-      /**
-       * Every live occasion that wants an advance reminder, across households,
-       * bounded.
-       *
-       * One read is the whole discovery cost of the sweep's materialisation pass
-       * (#61), so the tick does not pay a query per household. The caller groups
-       * by `householdId`; ordering by household keeps the bound deterministic.
-       */
-      const listAdvanceReminderSources = (limit: number) =>
+      /** Indexed work queue. One statement advances a page, including rows
+       * with no current firing. Concurrent edits invalidate the projection. */
+      const listAdvanceReminderSources = (to: string, limit: number) =>
         Effect.map(
-          // No viewer, so deliberately not `visibleScopeSql` — see the doc above.
           sql<OccasionRow>`
           SELECT ${sql.literal(OCCASION_SELECT)} FROM occasions
           WHERE deleted_at IS NULL AND advance_reminder_days IS NOT NULL
-          ORDER BY household_id ASC, origin_date ASC, id ASC
-          LIMIT ${limit}
+            AND advance_scan_on <= ${to}
+          ORDER BY advance_scan_on, id LIMIT ${limit}
         `,
           rows => rows.map(toOccasion),
         )
+
+      const advanceSchedule = (
+        rows: ReadonlyArray<{
+          id: string
+          version: number
+          on: string
+        }>,
+      ) => sql`
+        UPDATE occasions AS o SET advance_scan_on = json_extract(j.value, '$.on')
+        FROM json_each(${JSON.stringify(rows)}) AS j
+        WHERE o.id = json_extract(j.value, '$.id')
+          AND o.version = json_extract(j.value, '$.version')
+          AND o.advance_scan_on < json_extract(j.value, '$.on')
+      `
+
+      const existingFirings = (
+        rows: ReadonlyArray<{
+          householdId: string
+          occasionId: string
+          fireAt: string
+        }>,
+      ) => sql<{ householdId: string; occasionId: string; fireAt: string }>`
+        SELECT r.household_id AS householdId, r.link_id AS occasionId, r.fire_at AS fireAt
+        FROM json_each(${JSON.stringify(rows)}) AS j
+        JOIN reminders r ON r.household_id = json_extract(j.value, '$.householdId')
+          AND r.link_id = json_extract(j.value, '$.occasionId')
+          AND r.fire_at = json_extract(j.value, '$.fireAt')
+        WHERE r.link_type = 'occasion'
+      `
 
       return {
         findById,
         listVisible,
         listByHousehold,
         listAdvanceReminderSources,
+        advanceSchedule,
+        existingFirings,
       }
     }),
   },

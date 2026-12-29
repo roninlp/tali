@@ -13,7 +13,7 @@ import {
  * the task lands in the «کارهای امروز» list.
  */
 const quickAddTask = async (page: Page, title: string) => {
-  const input = page.getByRole('textbox', { name: 'افزودن سریع' })
+  const input = page.getByRole('textbox', { name: 'چه کاری؟' })
   await input.fill(title)
   await page.getByRole('button', { name: 'افزودن', exact: true }).click()
   await expect(input).toHaveValue('')
@@ -29,7 +29,7 @@ const quickAddTask = async (page: Page, title: string) => {
  * `context.setOffline(true)` reload cannot load the app in dev. The flow
  * instead makes the browser *believe* it is offline (`navigator.onLine` is
  * false, the app's own signal) and cuts the API origin: the document still
- * comes from Vite, while auth, `/today` and the sync engine all fail. That is
+ * comes from Vite, while auth and the sync engine all fail. That is
  * exactly the state the mirror has to survive.
  *
  * The two rows prove both halves: one was acknowledged before the outage (so
@@ -74,9 +74,7 @@ test('flow 2: offline quick-adds survive a reload and converge on both devices',
   await alice.route(`${API_URL}/**`, route => route.abort('connectionrefused'))
   await alicePage.reload()
 
-  const source = alicePage.locator('main [role="status"][data-offline]')
-  await expect(source).toHaveAttribute('data-offline', 'true')
-  await expect(source).toContainText('آفلاین')
+  await expect(syncStatus(alicePage)).toHaveText('آفلاین')
   // The acknowledged row survived because it was in IndexedDB, not memory.
   await expect(
     alicePage.getByRole('region', { name: 'کارهای امروز' }),

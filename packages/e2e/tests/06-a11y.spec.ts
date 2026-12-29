@@ -64,6 +64,9 @@ const SIGNED_IN_ROUTES: ReadonlyArray<readonly [path: string, name: string]> = [
   ['/habits', 'habits'],
   ['/lists', 'lists'],
   ['/notes', 'notes'],
+  ['/notes/trash', 'notes trash'],
+  ['/budget', 'budget'],
+  ['/push-health', 'push health'],
   ['/reminders', 'reminders'],
   ['/settings', 'settings'],
   ['/household', 'household'],
@@ -102,5 +105,69 @@ test('a11y: register has no A/AA violations', async ({ browser }) => {
     await audit(page, '/register')
   } finally {
     await context.close()
+  }
+})
+
+test('note edits survive immediate navigation, reopen and sync at phone widths', async ({
+  alicePage: page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/notes')
+  await page.getByRole('button', { name: 'یادداشت تازه' }).first().click()
+  await page.locator('#create-note-body').fill('خرید\n- [ ] Milk')
+  await page.getByRole('button', { name: 'ساختن یادداشت', exact: true }).click()
+  await page.waitForURL(/\/notes\/[^/]+$/)
+  const url = page.url()
+  const edit = async () => {
+    const button = page.getByRole('button', { name: 'ویرایش', exact: true })
+    await button.or(page.locator('#note-title')).first().waitFor()
+    if (await button.isVisible()) await button.click()
+  }
+  await edit()
+  await audit(page, 'note editor')
+  for (const ms of [0, 40, 260, 800]) {
+    const title = 'خرید ' + ms
+    const text = 'فهرست ' + ms + '\n- [ ] Milk\nhttps://example.test/abc'
+    await page.locator('#note-title').fill(title)
+    await page.locator('#note-body').fill(text)
+    if (ms > 0) await page.waitForTimeout(ms)
+    await page
+      .locator('main a[href="/notes"]')
+      .first()
+      .evaluate(element => {
+        if (element instanceof HTMLElement) element.click()
+      })
+    await page.waitForURL('**/notes')
+    await page.goto(url)
+    await edit()
+    await expect(page.locator('#note-title')).toHaveValue(title)
+    await expect(page.locator('#note-body')).toHaveValue(text)
+  }
+  await page.getByRole('button', { name: 'خواندن', exact: true }).click()
+  await audit(page, 'note reader')
+  for (const path of [
+    '/notes',
+    '/today',
+    '/calendar',
+    '/budget',
+    '/lists',
+    '/habits',
+  ]) {
+    await page.goto(path)
+    await expect(page.locator('main')).toBeVisible()
+    await page.waitForTimeout(300)
+    if (path === '/notes') await audit(page, 'populated notes')
+    for (const width of [320, 390, 430, 768, 1440]) {
+      await page.setViewportSize({ width, height: 844 })
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              () => document.documentElement.scrollWidth - window.innerWidth,
+            ),
+          { message: path + ' ' + width, timeout: 2500 },
+        )
+        .toBeLessThanOrEqual(1)
+    }
   }
 })

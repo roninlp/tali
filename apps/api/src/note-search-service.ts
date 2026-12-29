@@ -32,6 +32,7 @@ export interface NoteSearchServiceApi {
     viewer: NoteSearchViewer,
     query: string,
     limit?: number,
+    tagIds?: ReadonlyArray<string>,
   ) => Effect.Effect<
     { readonly query: string; readonly hits: ReadonlyArray<NoteSearchHit> },
     never
@@ -44,7 +45,12 @@ export class NoteSearchService extends Context.Service<NoteSearchService>()(
     make: Effect.gen(function* () {
       const repo = yield* NoteSearchRepo
 
-      const search: NoteSearchServiceApi['search'] = (viewer, query, limit) =>
+      const search: NoteSearchServiceApi['search'] = (
+        viewer,
+        query,
+        limit,
+        tagIds = [],
+      ) =>
         Effect.gen(function* () {
           const trimmed = query.trim().slice(0, MAX_QUERY_LENGTH)
           const capped = Math.min(
@@ -57,6 +63,7 @@ export class NoteSearchService extends Context.Service<NoteSearchService>()(
               userId: viewer.userId,
               query: trimmed,
               limit: capped,
+              tagIds,
             })
             .pipe(Effect.orDie)
           return { query: trimmed, hits }

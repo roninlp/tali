@@ -1,0 +1,30 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tali local snapshot timing</title>
+<style>
+body{font:14px/1.5 var(--font-sans,system-ui);color:var(--foreground,#193c35);margin:0 auto;max-width:760px}
+h2{font-size:16px;line-height:1.3;margin:0 0 6px}
+p{font-size:13px;margin:6px 0;color:var(--muted-foreground,#52645b)}
+header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px}
+button{color:inherit;font:inherit;font-size:12px;background:none;border:1px solid var(--border,#bbb);border-radius:8px;cursor:pointer;padding:6px 9px}
+button[aria-pressed=true]{color:var(--primary-foreground,white);background:var(--primary,#086650);border-color:transparent}
+.row{display:grid;grid-template-columns:50px 1fr 92px;align-items:center;gap:9px;font-size:13px;font-variant-numeric:tabular-nums}
+b{white-space:nowrap;text-align:end;font-weight:550}
+.bars{display:grid;gap:5px;margin:12px 0}
+.pair{display:grid;gap:2px}.rail{background:var(--secondary,#e7eeeb);border-radius:3px;position:relative}
+.bar{background:var(--chart-1,#116b5b);height:12px;border-radius:3px}
+.notes{background:var(--chart-2,#b6792b)}
+i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;background:var(--chart-1,#116b5b)}
+</style>
+<header><h2>Local read and projection time</h2><div><button aria-pressed="true" onclick="show(0)">Full refresh</button> <button aria-pressed="false" onclick="show(1)">After a write</button></div></header>
+<p><i></i>Tasks only　<i class="notes"></i>Notes only　·　Median by row count</p>
+<div id="bars" class="bars" aria-live="polite"></div>
+<p id="detail"></p>
+<script>
+function show(i){
+ document.querySelectorAll('button').forEach((b,k)=>b.setAttribute('aria-pressed',String(i===k)))
+ const times=[[[27.3,19.8],[225.3,206.5],[1056.6,1026.5]],[[17.1,12.2],[166.4,130.3],[750.7,697.6]]][i]
+ document.querySelector('#bars').innerHTML=times.map((pair,j)=>'<div class="pair">'+pair.map((v,k)=>'<div class="row"><span>'+(k?'':['100','1,000','5,000'][j])+'</span><div class="rail"><div class="bar '+(k?'notes':'')+'" style="width:'+v/11+'%"></div></div><b>'+v.toLocaleString('en-US')+' ms</b></div>').join('')+'</div>').join('')
+ document.querySelector('#detail').textContent='Desktop Chrome · 7 warm reads per case · '+(i?'Rebuilding a single entity type. Excludes the write itself.':'Full IndexedDB snapshot, including pending and failed counts.')+' Excludes network and UI rendering.'
+}
+show(0)
+</script></html>

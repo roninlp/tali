@@ -114,7 +114,10 @@ describe('restore drill', () => {
     // Every table is read in ONE batch (one D1 transaction), so the dump is a
     // consistent snapshot rather than per-table reads interleaved with writes.
     expect(sourceFake.batchCalls).toBe(1)
-    expect(sourceFake.batchStatementCounts).toEqual([dump.tables.length])
+    // The derived FTS table is rebuilt from the same notes, never read separately.
+    expect(sourceFake.batchStatementCounts).toEqual([
+      dump.tables.filter(table => table.name !== 'notes_fts').length,
+    ])
     expect(dump.tables.map(table => table.name)).toEqual(
       expect.arrayContaining(['change_feed', 'notes', 'sync_meta', 'tasks']),
     )

@@ -33,7 +33,8 @@ export const DEFAULT_CAPTURE_DAILY_BUDGET = 500
  */
 export const CRON = {
   reminder: '* * * * *',
-  purge: '17 3 * * *',
+  purge: '17 * * * *',
+  verifyBackup: '23 4 * * *',
   backup: '47 3 * * *',
 } as const
 
@@ -41,4 +42,5 @@ export const CRON_EXPRESSIONS = [
   CRON.reminder,
   CRON.purge,
   CRON.backup,
+  CRON.verifyBackup,
 ] as const

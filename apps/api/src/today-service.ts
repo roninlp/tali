@@ -66,6 +66,7 @@ export class TodayService extends Context.Service<TodayService>()(
                   timeZone: viewer.timeZone,
                 },
                 now,
+                'today',
               ),
               noteService.listPinned({
                 userId: viewer.userId,

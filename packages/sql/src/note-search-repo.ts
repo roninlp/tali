@@ -52,6 +52,7 @@ export interface NoteSearchInput {
   readonly userId: UserId
   readonly query: string
   readonly limit: number
+  readonly tagIds?: ReadonlyArray<string>
 }
 
 export class NoteSearchRepo extends Context.Service<NoteSearchRepo>()(
@@ -74,6 +75,15 @@ export class NoteSearchRepo extends Context.Service<NoteSearchRepo>()(
           const match = buildSearchMatchQuery(input.query)
           if (match === undefined) return []
 
+          const tags = input.tagIds ?? []
+          const tagFilter =
+            tags.length === 0
+              ? sql``
+              : sql`AND EXISTS (
+            SELECT 1 FROM json_each(n.tag_ids) AS tag
+            WHERE tag.value IN (SELECT value FROM json_each(${JSON.stringify(tags)}))
+          )`
+
           const rows = yield* sql<NoteSearchRow>`
           SELECT n.id AS id,
                  n.title AS title,
@@ -83,6 +93,7 @@ export class NoteSearchRepo extends Context.Service<NoteSearchRepo>()(
           JOIN notes n ON n.id = notes_fts.note_id
           WHERE notes_fts MATCH ${match}
             AND ${visibleScopeSql(sql, input, { alias: 'n' })}
+            ${tagFilter}
           ORDER BY notes_fts.rank
           LIMIT ${input.limit}
         `

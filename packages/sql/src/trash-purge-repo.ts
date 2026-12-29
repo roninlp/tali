@@ -29,7 +29,7 @@ import {
  * The purge is **idempotent** and **bounded**. Each tick takes at most
  * {@link PURGE_MAX_ROWS_PER_AGGREGATE} rows per aggregate and stops before D1's
  * per-invocation query ceiling ({@link PURGE_MAX_QUERIES_PER_TICK}); a large
- * backlog drains over successive nights. Chunks are 40 ids so the widest
+ * backlog drains over successive hours. Chunks are 40 ids so the widest
  * statement (two id lists) stays below D1's 100-bound-parameter limit.
  *
  * Two details make a concurrent restore safe:
@@ -45,7 +45,7 @@ import {
  * parent/child cleanup, budgeting and the feed guard.
  */
 
-/** At most this many rows per aggregate per nightly tick. */
+/** At most this many rows per aggregate per hourly tick. */
 export const PURGE_MAX_ROWS_PER_AGGREGATE = 40
 /**
  * D1 queries a tick may use: each read and each `batch()` (D1 counts a batch as
@@ -74,6 +74,7 @@ export interface TrashPurgeResult {
   readonly queries: number
   /** True when a backlog remains (a row or query cap stopped the sweep). */
   readonly capped: boolean
+  readonly oldestOverdueMs: number
 }
 
 const chunked = <A>(
@@ -285,17 +286,36 @@ export class TrashPurgeRepo extends Context.Service<TrashPurgeRepo>()(
           let queries = 0
           let capped = false
 
-          sweep: for (const definition of ordered(registry)) {
+          // Progress is durable in the remaining tombstones. Rotate the first
+          // type by nominal hour so an expensive type cannot starve the tail.
+          const types = ordered(registry)
+          const start = Math.floor(Date.parse(now) / 3600000) % types.length
+          let oldestOverdueMs = 0
+          sweep: for (const definition of [
+            ...types.slice(start),
+            ...types.slice(0, start),
+          ]) {
+            if (queries >= PURGE_MAX_QUERIES_PER_TICK) {
+              capped = true
+              break
+            }
             // One extra row tells us whether the aggregate has a backlog; an
             // exact 40 rows is therefore not reported as capped.
-            const rows = yield* sql<{ readonly id: string }>`
-            SELECT id FROM ${sql.literal(definition.table)}
+            const rows = yield* sql<{
+              readonly id: string
+              readonly deletedAt: string
+            }>`
+            SELECT id, ${sql.literal(definition.softDeleteColumn)} AS deletedAt FROM ${sql.literal(definition.table)}
             WHERE ${sql.literal(definition.softDeleteColumn)} < ${cutoff}
             ORDER BY ${sql.literal(definition.softDeleteColumn)} ASC, id ASC
             LIMIT ${PURGE_MAX_ROWS_PER_AGGREGATE + 1}
           `
             queries += 1
             if (rows.length === 0) continue
+            oldestOverdueMs = Math.max(
+              oldestOverdueMs,
+              Date.parse(cutoff) - Date.parse(rows[0]!.deletedAt),
+            )
             if (rows.length > PURGE_MAX_ROWS_PER_AGGREGATE) capped = true
 
             const selected = rows.slice(0, PURGE_MAX_ROWS_PER_AGGREGATE)
@@ -334,7 +354,15 @@ export class TrashPurgeRepo extends Context.Service<TrashPurgeRepo>()(
             })
           }
 
-          return { at: now, cutoff, purged, entities, queries, capped }
+          return {
+            at: now,
+            cutoff,
+            purged,
+            entities,
+            queries,
+            capped,
+            oldestOverdueMs,
+          }
         })
 
       return { purge }

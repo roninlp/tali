@@ -1,8 +1,10 @@
 import { Context, Effect, Layer, Option } from 'effect'
+import { makeBudgetGuard } from './budget-guard.js'
 import { D1Client } from '@effect/sql-d1'
 import { SqlClient, Statement } from 'effect/sql'
 import {
   defaultVisibilityFor,
+  sameSyncValue,
   entityKey,
   type EntityRef,
   type SyncEntityRow,
@@ -503,7 +505,34 @@ export class SyncRepo extends Context.Service<SyncRepo>()('SyncRepo', {
       change?: Omit<SyncIndexInput, 'state'>,
     ): ReadonlyArray<Statement.Statement<unknown>> => {
       const def = registry.get(state.entityType)
-      return def?.index?.({ state, ...change }) ?? []
+      const indexes = def?.index?.({ state, ...change }) ?? []
+      if (
+        def === undefined ||
+        !Array.isArray(change?.patch?.tagIds) ||
+        sameSyncValue(
+          change.previous?.data.tagIds ?? [],
+          state.data.tagIds ?? [],
+        ) ||
+        (state.entityType !== 'task' &&
+          state.entityType !== 'note' &&
+          state.entityType !== 'listItem')
+      )
+        return indexes
+
+      // RPCs maintain their own joins. Generic pushes replace them from the
+      // winning stored row, inside its original CAS-gated batch.
+      const table = sql.literal(def.table)
+      return [
+        ...indexes,
+        sql`DELETE FROM item_tags WHERE item_id = ${state.entityId} AND item_type = ${state.entityType}
+          AND EXISTS (SELECT 1 FROM ${table} WHERE id = ${state.entityId}
+            AND version = ${state.version} AND updated_at = ${state.updatedAt})`,
+        sql`INSERT OR IGNORE INTO item_tags (item_id,item_type,tag_id,household_id,created_at)
+          SELECT i.id, ${state.entityType}, t.id, i.household_id, i.updated_at
+          FROM ${table} i JOIN json_each(i.tag_ids) j
+          JOIN tags t ON t.id = j.value AND t.household_id = i.household_id AND t.deleted_at IS NULL
+          WHERE i.id = ${state.entityId} AND i.version = ${state.version} AND i.updated_at = ${state.updatedAt}`,
+      ]
     }
 
     /**
@@ -548,6 +577,7 @@ export class SyncRepo extends Context.Service<SyncRepo>()('SyncRepo', {
       statements.length === 0 ? Effect.succeed([]) : d1.batch(statements)
 
     return {
+      budget: makeBudgetGuard(sql),
       definition,
       findEntities,
       findChildIds,

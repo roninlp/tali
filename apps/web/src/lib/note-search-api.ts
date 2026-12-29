@@ -45,11 +45,14 @@ const toSearchResult = (
 ): NoteSearchResult =>
   result.ok ? { ok: true, hits: result.value.hits } : result
 
-export const searchNotes = (query: string): Effect.Effect<NoteSearchResult> =>
+export const searchNotes = (
+  query: string,
+  tagIds: ReadonlyArray<string> = [],
+): Effect.Effect<NoteSearchResult> =>
   requestJson({
     path: '/search/notes',
     schema: NoteSearchResponse,
-    query: { q: Option.some(query) },
+    query: { q: Option.some(query), tags: Option.some(tagIds.join(',')) },
     classify: classifyApiFailure,
     networkFailure: AuthFailure.make({ code: 'Network', retryable: true }),
     decodeFailure: AuthFailure.make({ code: 'InternalError', retryable: true }),

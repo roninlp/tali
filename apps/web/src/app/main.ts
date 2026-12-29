@@ -47,8 +47,27 @@ const Main = BrowserHost.mount(
   ]),
 )
 
-// A route page is a lazy chunk. If the browser cached a failed chunk request,
-// Vite reports it here and a reload is the only recovery.
-window.addEventListener('vite:preloadError', () => location.reload())
+// Share the deployed Worker's retry budget. A disconnected device should
+// keep the current view until a retry can reach the new deployment.
+window.addEventListener('vite:preloadError', event => {
+  const recover = () => {
+    try {
+      const key = 'tali:asset-heal'
+      const attempts = Number(sessionStorage.getItem(key) ?? 0)
+
+      if (attempts >= 2) return
+      sessionStorage.setItem(key, String(attempts + 1))
+      location.reload()
+    } catch {
+      // Storage disabled. Automatic reload would have no durable loop guard.
+    }
+  }
+
+  if (navigator.onLine) recover()
+  else {
+    event.preventDefault()
+    window.addEventListener('online', recover, { once: true })
+  }
+})
 
 Layer.launch(Main).pipe(Effect.runFork)

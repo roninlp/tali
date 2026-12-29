@@ -681,3 +681,47 @@ describe('conflict regression table', () => {
     }
   })
 })
+
+it('concurrent note bodies keep a shared original and exactly one private recovery', async () => {
+  const { account, a, b } = await twoDevices('note-recovery')
+  const body = (text: string) => ({
+    type: 'doc',
+    content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
+  })
+  try {
+    const id = await seedShared(a, b, 'note', {
+      title: 'خرید',
+      visibility: 'shared',
+      body: body('base'),
+      plainText: 'base',
+    })
+    for (const device of [a, b])
+      await queueWrite(
+        device,
+        {
+          entityType: 'note',
+          entityId: id,
+          op: 'upsert',
+          patch: { body: body(device.label), plainText: device.label },
+        },
+        'recovery-' + device.label,
+      )
+    await syncDevice(a)
+    await syncDevice(b)
+    await settle([a, b])
+    await assertConverged([a, b], account)
+    const notes = await a.store.list('note')
+    expect(notes).toHaveLength(2)
+    expect(notes.find(note => note.entityId === id)?.data).toMatchObject({
+      plainText: 'A',
+      visibility: 'shared',
+    })
+    expect(notes.find(note => note.entityId !== id)?.data).toMatchObject({
+      plainText: 'B',
+      visibility: 'private',
+      tagIds: [],
+    })
+  } finally {
+    closeAll([a, b])
+  }
+})

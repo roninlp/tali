@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { defineConfig, lazyPlugins } from 'vite-plus'
 
 import tailwindcss from '@tailwindcss/vite'
@@ -17,7 +20,51 @@ const spaDocumentBypass = (request: {
     : undefined
 
 export default defineConfig({
-  plugins: lazyPlugins(() => [tailwindcss()]),
+  plugins: lazyPlugins(() => [
+    tailwindcss(),
+    {
+      name: 'tali-offline-shell',
+      apply: 'build',
+      async writeBundle(options, bundle) {
+        const dir = options.dir ?? 'dist'
+        const paths = [
+          'index.html',
+          'theme-boot.js',
+          'manifest.webmanifest',
+          ...(await readdir(join(dir, 'icons'))).map(name => 'icons/' + name),
+          ...Object.keys(bundle).filter(
+            file => file.startsWith('assets/') && !file.endsWith('.map'),
+          ),
+        ]
+        const files = await Promise.all(
+          paths.sort().map(async path => {
+            const bytes = await readFile(join(dir, path))
+            return {
+              url: path === 'index.html' ? '/' : '/' + path,
+              integrity:
+                'sha256-' + createHash('sha256').update(bytes).digest('base64'),
+            }
+          }),
+        )
+        const worker = await readFile(
+          new URL('./public/sw.js', import.meta.url),
+          'utf8',
+        )
+        const version = createHash('sha256')
+          .update(JSON.stringify(files))
+          .update(worker)
+          .digest('hex')
+          .slice(0, 20)
+        await writeFile(
+          join(dir, 'sw.js'),
+          'self.TALI_BUILD = ' +
+            JSON.stringify({ version, files }) +
+            '\n' +
+            worker,
+        )
+      },
+    },
+  ]),
   optimizeDeps: {
     // `effect/schema` arrives through `@tali/domain`'s branded ids. The Vite 8
     // optimizer chokes when it bundles `effect` and `effect/schema` as two

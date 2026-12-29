@@ -4,9 +4,13 @@ import { CRON } from '@tali/config'
 import { d1Layer, makeAppLayer } from './http-layer.js'
 import { makeCloudflareTracer } from './cloudflare-tracer.js'
 import { captureConfigOf } from './capture-extractor.js'
-import { runD1Backup } from './d1-backup.js'
+import { runD1Backup, verifyD1Backup } from './d1-backup.js'
 import { vapidConfigOf } from '@tali/push'
-import { runReminderSweep } from './reminder-sweep-runner.js'
+import type { DeliveryBatch } from './reminder-sweep.js'
+import {
+  runReminderDelivery,
+  runReminderSweep,
+} from './reminder-sweep-runner.js'
 import { runTrashPurge } from './trash-purge-runner.js'
 import { registrationLimitOf } from './login-rate-limiter.js'
 
@@ -27,6 +31,7 @@ import { registrationLimitOf } from './login-rate-limiter.js'
  */
 interface Env {
   DB: D1Database
+  REMINDER_DELIVERIES?: Queue<DeliveryBatch>
   /** Explicit web origin allowed to call the API cross-origin. Overrides the dev fallback. */
   WEB_ORIGIN?: string
   /** VAPID identity (RFC 8292). The private key is a secret binding. */
@@ -58,9 +63,8 @@ interface Env {
  *
  * Both sides import them from `@tali/config`, because `scheduled()` receives
  * only the fired expression string: the reminder sweep is every minute
- * (ADR-0005), while the two maintenance jobs run once a night in separate
- * invocations so each gets its own D1 per-invocation query budget. Purge runs
- * first so the backup captures the post-purge database.
+ * (ADR-0005). Hourly cleanup, nightly backup and independent verification
+ * each have a separate invocation budget.
  *
  * They stay module-local on purpose: `alchemy dev` registers a Worker's named
  * exports as entrypoints, and any non-handler export makes workerd refuse to
@@ -206,27 +210,40 @@ export default {
     }
   },
 
+  async queue(batch: MessageBatch<DeliveryBatch>, env: Env): Promise<void> {
+    // Infrastructure sets batchSize=1. Preserve the fetch budget if the
+    // consumer is temporarily misconfigured during a deployment.
+    const [message, ...extra] = batch.messages
+    for (const other of extra) other.retry()
+    if (!message) return
+    const now = new Date().toISOString()
+    const result = await runReminderDelivery(env, message.body, now)
+    console.log(
+      JSON.stringify({ event: 'reminder.delivery', at: now, ...result }),
+    )
+    message.ack()
+  },
+
   /**
    * Scheduled entry point.
    *
-   * Three cron expressions share this Worker:
+   * Four cron expressions share this Worker:
    *
    * - `* * * * *` — the reminder sweep (ticket #61; ADR-0005). The clock is
    *   `controller.scheduledTime`, the nominal minute boundary, never
    *   `Date.now()`: two invocations for the same minute compute the same
    *   window and converge on the same claim. The sweep is a catch-up query, so
    *   a late, skipped or repeated tick loses nothing.
-   * - `17 3 * * *` — the trash purge (ticket #85): hard-delete tombstones older
+   * - `17 * * * *` — the trash purge (ticket #85): hard-delete tombstones older
    *   than the 30-day retention window together with their feed/search rows.
    * - `47 3 * * *` — the nightly D1 backup (ticket #85): dump to R2 and apply
    *   the retention window. It is a separate invocation from the purge so each
    *   job stays inside D1's per-invocation query ceiling.
    *
-   * The maintenance jobs deliberately opt out of Cloudflare's retry with
-   * `controller.noRetry()` and catch their own errors: both are idempotent, a
-   * failed nightly tick is repaired by the next night, and an immediate retry
-   * would only repeat a large dump or a partially applied sweep. The
-   * per-minute reminder sweep keeps its catch-up semantics.
+   * - `23 4 * * *` — verify the R2 bytes against today's manifest.
+   *
+   * Purge and backup opt out of immediate retries. Verification failures
+   * reject the scheduled event so monitoring can detect a missed backup.
    */
   async scheduled(
     controller: ScheduledController,
@@ -251,6 +268,28 @@ export default {
               }),
             )
           }),
+      )
+      return
+    }
+
+    if (controller.cron === CRON.verifyBackup) {
+      ctx.waitUntil(
+        verifyD1Backup(env, now).then(
+          result =>
+            console.log(
+              JSON.stringify({ event: 'd1.backup.verified', ...result }),
+            ),
+          (error: unknown) => {
+            console.error(
+              JSON.stringify({
+                event: 'd1.backup.verification_failed',
+                at: now,
+                reason: error instanceof Error ? error.message : 'unknown',
+              }),
+            )
+            throw error
+          },
+        ),
       )
       return
     }

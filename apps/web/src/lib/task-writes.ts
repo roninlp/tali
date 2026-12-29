@@ -167,6 +167,8 @@ export const updateTaskInMirror = async (
 }
 
 export interface TaskCreateDraft {
+  readonly dueAt?: string | null
+  readonly visibility?: 'private' | 'shared'
   readonly title: string
   readonly dueDate: string | null
   readonly priority: 'high' | 'medium' | 'low'
@@ -210,13 +212,13 @@ export const createTaskInMirror = async (
       description: null,
       status: 'todo',
       priority: draft.priority,
-      dueAt: null,
-      dueDate: draft.dueDate,
+      dueAt: draft.dueAt ?? null,
+      dueDate: draft.dueAt ? null : draft.dueDate,
       timeZone: draft.timeZone,
       projectId: draft.projectId,
       tagIds: [...draft.tagIds],
       color: null,
-      visibility: defaultVisibilityFor('task'),
+      visibility: draft.visibility ?? defaultVisibilityFor('task'),
       createdAt: now,
       ownerId: store.userId,
     },

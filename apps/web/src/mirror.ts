@@ -8,7 +8,7 @@ import {
   SYNC_ENTITY_TYPES,
   type SyncEntityType,
 } from '@tali/domain'
-import type { LocalStore, MirrorRecord } from '@tali/sync-client'
+import type { EntityRef, LocalStore, MirrorRecord } from '@tali/sync-client'
 
 import {
   BudgetCardRow,
@@ -52,6 +52,7 @@ import {
   noteDisplayTitle,
   noteExcerpt,
   noteTextFromData,
+  noteTitleFromData,
   tagIdsOf,
 } from './lib/note-body'
 import { OccasionRow, occasionRowsFromMirror } from './lib/occasion-writes'
@@ -119,6 +120,9 @@ export const TagRow = Schema.Struct({
 export type TagRow = typeof TagRow.Type
 
 export const NoteRow = Schema.Struct({
+  // Display titles may come from the body. Never write that fallback back.
+  rawTitle: Schema.optional(Schema.String),
+  visibility: Schema.optional(Schema.Literals(['private', 'shared'])),
   id: Schema.String,
   title: Schema.String,
   text: Schema.String,
@@ -280,6 +284,8 @@ export const toNoteRow = (record: MirrorRecord): NoteRow => {
 
   return NoteRow.make({
     id: mirrorId(record),
+    rawTitle: noteTitleFromData(data),
+    visibility: record.data.visibility === 'shared' ? 'shared' : 'private',
     title: noteDisplayTitle(data),
     text: noteTextFromData(data),
     excerpt: noteExcerpt(data),
@@ -445,6 +451,57 @@ const SNAPSHOT_FIELDS: SnapshotFieldPolicy = {
   reminder: () => ({}),
 }
 
+/** Apply committed keys to both sides of the live/trash boundary. Unchanged
+ * projections keep their identity, including every untouched row. */
+export const applyMirrorChanges = (
+  snapshot: MirrorSnapshot,
+  refs: ReadonlyArray<EntityRef>,
+  rows: ReadonlyArray<MirrorRecord>,
+): MirrorSnapshot => {
+  const next = { ...snapshot }
+
+  for (const type of new Set(refs.map(ref => ref.entityType))) {
+    const ids = new Set(
+      refs.flatMap(ref => (ref.entityType === type ? [ref.entityId] : [])),
+    )
+
+    const changed = rows.filter(row => row.entityType === type)
+
+    const fields = SNAPSHOT_FIELDS[type]({
+      live: changed.filter(row => row.deletedAt === null),
+      trashed: changed.filter(row => row.deletedAt !== null),
+    })
+
+    // SAFETY: Each projector above returns only its declared MirrorSnapshot keys.
+    for (const key of Object.keys(fields) as Array<keyof MirrorSnapshot>) {
+      const kept = snapshot[key].filter(row => !ids.has(row.id))
+      const combined = [...kept, ...(fields[key] ?? [])]
+      combined.sort((a, b) => {
+        if (key.startsWith('trashed') && 'deletedAt' in a && 'deletedAt' in b) {
+          const byDeletion = (b.deletedAt ?? '').localeCompare(
+            a.deletedAt ?? '',
+          )
+
+          if (byDeletion !== 0) return byDeletion
+        }
+
+        return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+      })
+      Object.assign(next, { [key]: combined })
+    }
+
+    if (type === 'project') next.projects = sortProjects(next.projects)
+
+    if (type === 'tag') next.tags = sortTags(next.tags)
+
+    if (type === 'habit') next.habits = sortHabitRows(next.habits)
+
+    if (type === 'list') next.lists = sortListRows(next.lists)
+  }
+
+  return next
+}
+
 /**
  * Re-read the given entity types only, as after a local write to them, and
  * return the snapshot fields they own. The reads run in parallel and follow
@@ -457,6 +514,11 @@ export const readMirrorFields = async (
   const parts = await Promise.all(
     entityTypes.map(async entityType => {
       const { live, trashed } = SNAPSHOT_READS[entityType]
+
+      if (live && trashed)
+        return SNAPSHOT_FIELDS[entityType](
+          await store.listPartitioned(entityType),
+        )
 
       const [liveRows, trashedRows] = await Promise.all([
         live ? store.list(entityType) : [],

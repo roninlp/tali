@@ -31,28 +31,45 @@ const PUSH_CONFIG_URL = '/__tali/push-config'
 const DEFAULT_URL = '/reminders'
 const DEFAULT_SNOOZE_MINUTES = 10
 
-// Bump the version when the caching rules change; `activate` drops the rest.
+// The production build injects content hashes, including lazy routes. Cache
+// installation is atomic. A mixed deployment or interrupted transfer leaves
+// the previous worker and its complete shell in charge.
 const APP_CACHE_PREFIX = 'tali-app-'
-const APP_CACHE = `${APP_CACHE_PREFIX}v1`
+const build = self.TALI_BUILD
+const APP_CACHE = APP_CACHE_PREFIX + (build?.version ?? 'dev')
 const SHELL_KEY = '/'
 const ASSETS_PREFIX = '/assets/'
+const staticPaths = new Set(build?.files.map(file => file.url) ?? [])
 
-self.addEventListener('install', () => {
-  // A push worker should take over promptly.
-  self.skipWaiting()
+self.addEventListener('install', event => {
+  event.waitUntil(
+    (async () => {
+      if (build) {
+        const cache = await caches.open(APP_CACHE)
+        try {
+          await cache.addAll(
+            build.files.map(
+              ({ url, integrity }) =>
+                new Request(url, { cache: 'reload', integrity }),
+            ),
+          )
+        } catch (error) {
+          await caches.delete(APP_CACHE)
+          throw error
+        }
+      }
+      await self.skipWaiting()
+    })(),
+  )
 })
 
 self.addEventListener('activate', event => {
   event.waitUntil(
     (async () => {
-      const names = await caches.keys()
-      await Promise.all(
-        names
-          .filter(
-            name => name.startsWith(APP_CACHE_PREFIX) && name !== APP_CACHE,
-          )
-          .map(name => caches.delete(name)),
+      const older = (await caches.keys()).filter(
+        name => name.startsWith(APP_CACHE_PREFIX) && name !== APP_CACHE,
       )
+      await Promise.all(older.slice(0, -1).map(name => caches.delete(name)))
       await self.clients.claim()
     })(),
   )
@@ -68,7 +85,10 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return
   if (request.mode === 'navigate') {
     event.respondWith(navigate(request))
-  } else if (url.pathname.startsWith(ASSETS_PREFIX)) {
+  } else if (
+    url.pathname.startsWith(ASSETS_PREFIX) ||
+    (url.pathname !== '/' && staticPaths.has(url.pathname))
+  ) {
     event.respondWith(asset(request))
   }
 })
@@ -88,7 +108,11 @@ async function navigate(request) {
     throw error
   }
   const type = response.headers.get('content-type') || ''
-  if (response.ok && type.includes('text/html')) {
+  if (build && response.status >= 500) {
+    const cached = await caches.match(SHELL_KEY, { cacheName: APP_CACHE })
+    if (cached) return cached
+  }
+  if (!build && response.ok && type.includes('text/html')) {
     await keep(SHELL_KEY, response.clone())
   }
   return response
@@ -102,9 +126,14 @@ async function navigate(request) {
 async function asset(request) {
   const cached = await caches.match(request, { cacheName: APP_CACHE })
   if (cached) return cached
+  if (build && new URL(request.url).pathname.startsWith(ASSETS_PREFIX)) {
+    // Older open tabs may still need a lazy chunk from the previous build.
+    const previous = await caches.match(request)
+    if (previous) return previous
+  }
   const response = await fetch(request)
   const control = response.headers.get('cache-control') || ''
-  if (response.ok && !control.includes('no-store')) {
+  if (!build && response.ok && !control.includes('no-store')) {
     await keep(request, response.clone())
   }
   return response

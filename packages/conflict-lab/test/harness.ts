@@ -391,6 +391,25 @@ export const openDevice = async (
     mutationIds: new Set(),
     clockSkewMs,
   }
+  // An ack can commit a fresh private note in the same transaction. Record
+  // its id from the outbox before the next drain, never from a server result.
+  const ack = store.ack
+  store.ack = async (...args) => {
+    await ack(...args)
+    if (!args[1]?.some(row => row.entityType === 'note')) return
+    for (const entry of await store.pending()) {
+      if (
+        entry.entityType !== 'note' ||
+        entry.baseVersion !== 0 ||
+        entry.patch.visibility !== 'private' ||
+        entry.patch.ownerId !== store.userId ||
+        typeof entry.patch.title !== 'string' ||
+        !entry.patch.title.startsWith('نسخهٔ بازیابی‌شده · ')
+      )
+        continue
+      device.mutationIds.add(entry.clientMutationId)
+    }
+  }
   return device
 }
 

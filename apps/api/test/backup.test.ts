@@ -232,12 +232,91 @@ describe('nightly backup runner', () => {
     ).rejects.toThrow(/BACKUP_BUCKET/)
   })
 
-  it("refuses a single row larger than D1's INSERT limit", () => {
+  it('chunks oversized Persian text, including quotes, nulls and binary, without splitting characters', () => {
+    const text = "ن'🥝".repeat(22000) + '\0tail'
+    const bytes = new Uint8Array(67000).fill(233)
+    const dump = renderSqlDump({
+      schema: [
+        {
+          type: 'table',
+          name: 'docs',
+          sql: 'CREATE TABLE docs (body TEXT, raw BLOB)',
+        },
+      ],
+      tables: [
+        {
+          name: 'docs',
+          rows: [
+            { body: text, raw: bytes },
+            { body: 'a'.repeat(29978), raw: null },
+            { body: 'b'.repeat(29978), raw: null },
+          ],
+        },
+      ],
+    })
+    for (const statement of dump.split(';\n'))
+      expect(Buffer.byteLength(statement) + 1).toBeLessThanOrEqual(60000)
+    const copy = new DatabaseSync(':memory:')
+    copy.exec(dump)
+    expect(copy.prepare('SELECT count(*) n FROM docs').get()).toMatchObject({
+      n: 3,
+    })
+    const row = copy
+      .prepare('SELECT CAST(body AS BLOB) body, raw FROM docs LIMIT 1')
+      .get()!
+    expect(Buffer.from(row.body as Uint8Array).toString()).toBe(text)
+    expect(Buffer.compare(row.raw as Uint8Array, bytes)).toBe(0)
+    expect(
+      copy
+        .prepare(
+          "SELECT name FROM sqlite_schema WHERE name LIKE '__tali_restore%'",
+        )
+        .all(),
+    ).toHaveLength(0)
+  })
+
+  it('round-trips a legal final savings balance and re-enables its checks after restore', async () => {
+    const db = makeDatabase()
+    const insert = db.prepare(
+      "INSERT INTO savings_entries (id,pot_id,kind,amount,owner_id,household_id,created_at,updated_at) VALUES (?, 'pot', ?, ?, 'u','h','2026','2026')",
+    )
+    insert.run('first', 'deposit', 100)
+    insert.run('second', 'withdrawal', 80)
+    insert.run('third', 'deposit', 100)
+    db.exec("UPDATE savings_entries SET deleted_at='2026' WHERE id='first'")
+    seed(db, 'long')
+    const body = 'سلام به خانه '.repeat(6000)
+    db.prepare("UPDATE notes SET body=?,plain_text=? WHERE id='long'").run(
+      JSON.stringify({ text: body }),
+      body,
+    )
+    const r2 = new FakeR2()
+    const manifest = await runD1Backup(
+      { DB: new FakeD1(db).asD1Database(), BACKUP_BUCKET: r2.asR2Bucket() },
+      night('2026-10-25'),
+    )
+    const restored = new DatabaseSync(':memory:')
+    restored.exec(
+      new TextDecoder().decode(r2.objects.get(manifest.objectKey)!.bytes),
+    )
+    expect(
+      restored.prepare("SELECT plain_text FROM notes WHERE id='long'").get()
+        ?.plain_text,
+    ).toBe(body)
+    expect(
+      restored
+        .prepare("SELECT note_id FROM notes_fts WHERE notes_fts MATCH 'خانه'")
+        .get()?.note_id,
+    ).toBe('long')
+    expect(
+      restored
+        .prepare(
+          "SELECT SUM(CASE kind WHEN 'deposit' THEN amount ELSE -amount END) AS balance FROM savings_entries WHERE deleted_at IS NULL",
+        )
+        .get()?.balance,
+    ).toBe(20)
     expect(() =>
-      renderSqlDump({
-        schema: [],
-        tables: [{ name: 'notes', rows: [{ body: 'x'.repeat(70_000) }] }],
-      }),
-    ).toThrow(/exceeds/)
+      restored.exec("UPDATE savings_entries SET amount=101 WHERE id='second'"),
+    ).toThrow(/savings_pot_negative/)
   })
 })

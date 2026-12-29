@@ -3,6 +3,7 @@ import type { Note } from '@tali/domain'
 import type { LocalStore, ServerRow } from '@tali/sync-client'
 
 import {
+  editableNoteBody,
   noteTextFromData,
   noteTitleFromData,
   textToNoteBody,
@@ -25,10 +26,15 @@ import {
  * Content saves are serialized per note and dedupe identical text, like the
  * legacy `createNoteSaver`: one editing session mints one server version per
  * real change, and a slow IndexedDB transaction cannot overtake the next one.
- * The crash draft lives in the store's separate `drafts` object store; a save
- * clears it only when it still describes the text that was just committed, so
- * a keystroke typed while the save was in flight survives.
+ * A matching legacy or fallback IndexedDB draft is removed after commit.
+ * The session journal is managed by the writer in note-editor.ts.
  */
+
+type NotePatch = {
+  title?: string
+  body?: ReturnType<typeof textToNoteBody>
+  plainText?: string
+}
 
 export interface NoteContent {
   readonly title: string
@@ -39,6 +45,7 @@ export const createNoteInMirror = async (
   store: LocalStore,
   id: string,
   now: string,
+  content: NoteContent = { title: '', text: '' },
 ): Promise<string> => {
   await store.writeLocal({
     entityType: 'note',
@@ -48,9 +55,9 @@ export const createNoteInMirror = async (
       id,
       type: 'note',
       ownerId: store.userId,
-      title: '',
-      body: textToNoteBody(''),
-      plainText: '',
+      title: content.title,
+      body: textToNoteBody(content.text),
+      plainText: content.text,
       isPinned: false,
       isArchived: false,
       tagIds: [],
@@ -71,15 +78,18 @@ const queueKey = (store: LocalStore, noteId: string): string =>
 const enqueue = <A>(key: string, run: () => Promise<A>): Promise<A> => {
   const previous = contentQueues.get(key) ?? Promise.resolve()
   const next = previous.then(run, run)
-  contentQueues.set(
-    key,
-    next.catch(() => undefined),
-  )
+  contentQueues.set(key, next)
+
+  const release = () => {
+    if (contentQueues.get(key) === next) contentQueues.delete(key)
+  }
+
+  void next.then(release, release)
 
   return next
 }
 
-export type NoteSaveOutcome = 'saved' | 'unchanged'
+export type NoteSaveOutcome = 'saved' | 'unchanged' | 'conflict'
 
 /**
  * Commit the editor's title and body. Identical input is a no-op, and the
@@ -90,45 +100,72 @@ export const saveNoteContentInMirror = (
   noteId: string,
   content: NoteContent,
   now: string,
+  edit?: {
+    readonly baseTitle: string
+    readonly baseText: string
+    readonly sequence: number
+  },
 ): Promise<NoteSaveOutcome> =>
   enqueue(queueKey(store, noteId), async () => {
     const current = await store.get('note', noteId)
 
-    if (current === undefined) {
+    if (current === undefined || current.deletedAt !== null) {
       throw new Error('این یادداشت دیگر روی این دستگاه نیست.')
     }
 
     const title = noteTitleFromData(current.data)
     const text = noteTextFromData(current.data)
 
-    if (title === content.title && text === content.text) {
-      return 'unchanged'
+    const changeTitle =
+      title !== content.title && edit?.baseTitle !== content.title
+
+    const changeBody = text !== content.text && edit?.baseText !== content.text
+
+    if (
+      edit !== undefined &&
+      ((changeTitle && title !== edit.baseTitle) ||
+        (changeBody && text !== edit.baseText))
+    ) {
+      return 'conflict'
     }
 
-    await store.writeLocal({
-      entityType: 'note',
-      entityId: noteId,
-      op: 'upsert',
-      patch: {
-        title: content.title,
-        body: textToNoteBody(content.text),
-        plainText: content.text,
-      },
-      now,
-    })
+    if (changeBody && !editableNoteBody(current.data.body)) return 'conflict'
+
+    if (changeTitle || changeBody) {
+      const patch: NotePatch = {}
+
+      if (changeTitle) patch.title = content.title
+
+      if (changeBody) {
+        patch.body = textToNoteBody(content.text)
+        patch.plainText = content.text
+      }
+
+      await store.writeLocal({
+        entityType: 'note',
+        entityId: noteId,
+        op: 'upsert',
+        patch,
+        now,
+      })
+    }
 
     try {
       const draft = await readNoteDraft(store, noteId)
 
-      if (draft === undefined || draft.text === content.text) {
+      if (
+        draft !== undefined &&
+        draft.text === content.text &&
+        (draft.title === undefined || draft.title === content.title) &&
+        (draft.sequence === undefined || draft.sequence === edit?.sequence)
+      ) {
         await clearNoteDraft(store, noteId)
       }
     } catch {
-      // The mirror write already committed; a draft-read failure must not
-      // turn a successful save into a failure (or delete a newer draft).
+      // The mirror already committed. Leave an unreadable draft alone.
     }
 
-    return 'saved'
+    return changeTitle || changeBody ? 'saved' : 'unchanged'
   })
 
 export const setNotePinnedInMirror = (

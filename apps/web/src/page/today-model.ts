@@ -1,302 +1,29 @@
-import { Array, Option, Schema } from 'effect'
+import { Array } from 'effect'
 
 import {
   JALALI_MONTHS,
   JALALI_WEEKDAYS,
+  LocalDate,
+  eventOccurrences,
+  isTimedEventTiming,
   formatJalaliDate,
   jalaliWeek,
+  localDateStartInstant,
   localDateIn,
   localizeDigits,
-  normalizeDashboardSectionOrder,
-  taskBucketOf,
   toJalaliDate,
   toJalaliFields,
+  type EventOccurrence,
+  type Digits,
+  type WeekStart,
 } from '@tali/domain'
-import type { Digits, TaskBucketBounds, WeekStart } from '@tali/domain'
 
+import { habitStatsFor, type HabitEntryRow } from '../habits-model'
 import { dateTimeFormat } from '../lib/date-format'
-import { overlayRowsById } from '../lib/overlay'
-import type { TodayReadModel } from '../lib/today-api'
-import type { NoteRow, TaskRow } from '../mirror'
-import {
-  noteRowFromServer,
-  pendingIdSetOf,
-  sortNotes,
-  sortTasks,
-  taskRowFromServer,
-} from '../mirror'
-import {
-  boundsFor,
-  dueLabel,
-  shiftLocalDate,
-  validTimeZone,
-} from './tasks-model'
-
-/**
- * The date and due-label helpers are the task board's: both pages read the
- * same rows through the same Jalali formatting. Re-exported here so the
- * dashboard keeps one import boundary.
- */
-export { boundsFor, dueLabel, shiftLocalDate, validTimeZone }
-
-/**
- * The Today dashboard's pure client model and its formatting.
- *
- * Two inputs feed one view:
- *
- * - **server** — the `GET /today` read model, when the device is online with an
- *   empty outbox;
- * - **mirror** — the IndexedDB rows, aggregated with the same domain bucketing
- *   the server uses, so an offline boot or an API outage still paints the
- *   daily picture.
- *
- * Both paths return the same `TodayView`, so the renderer never branches on
- * connectivity. A pending local write is overlaid on the server model until the
- * outbox drains and a fresh 200 replaces it; dirty keys keep an acknowledged
- * write from flashing back when a stale read model arrives.
- */
-
-export const DashboardSection = Schema.Literals([
-  'tasks',
-  'events',
-  'reminders',
-  'habits',
-  'notes',
-])
-
-export type DashboardSection = typeof DashboardSection.Type
-
-export const SECTION_TITLES: Readonly<Record<DashboardSection, string>> = {
-  tasks: 'کارهای امروز',
-  events: 'رویدادها',
-  reminders: 'یادآورها',
-  habits: 'عادت‌ها',
-  notes: 'یادداشت‌های پین‌شده',
-}
-
-export const DashboardSectionMove = Schema.Literals(['up', 'down'])
-
-export type DashboardSectionMove = typeof DashboardSectionMove.Type
-
-export const HabitWindow = Schema.Literals([7, 30, 90])
-
-export type HabitWindow = typeof HabitWindow.Type
-
-export interface TodayCounts {
-  readonly tasks: number
-  readonly overdue: number
-  readonly notes: number
-}
-
-export interface TodayView {
-  readonly today: string
-  readonly tomorrow: string
-  readonly timeZone: string
-  readonly tasks: ReadonlyArray<TaskRow>
-  readonly notes: ReadonlyArray<NoteRow>
-  readonly counts: TodayCounts
-}
-
-export const sectionOrderOf = (
-  order: ReadonlyArray<string>,
-): ReadonlyArray<DashboardSection> => normalizeDashboardSectionOrder(order)
-
-const placementOf = (task: TaskRow, bounds: TaskBucketBounds) =>
-  taskBucketOf(
-    { dueAt: task.dueAt, dueDate: task.dueDate, status: task.status },
-    bounds,
-  )
-
-export const isOverdue = (task: TaskRow, bounds: TaskBucketBounds): boolean =>
-  placementOf(task, bounds) === 'overdue'
-
-const isTodayTask = (task: TaskRow, bounds: TaskBucketBounds): boolean => {
-  const placement = placementOf(task, bounds)
-
-  return placement === 'overdue' || placement === 'today'
-}
-
-const countsOf = (
-  tasks: ReadonlyArray<TaskRow>,
-  notes: ReadonlyArray<NoteRow>,
-  bounds: TaskBucketBounds,
-): TodayCounts => ({
-  tasks: Array.length(tasks),
-  overdue: Array.filter(tasks, task => isOverdue(task, bounds)).length,
-  notes: Array.length(notes),
-})
-
-export const fromServerToday = (model: TodayReadModel): TodayView => {
-  const tasks = Array.map(model.tasks, taskRowFromServer)
-
-  const notes = Array.filter(
-    Array.map(model.notes, noteRowFromServer),
-    note => note.isPinned && !note.isArchived,
-  )
-
-  return {
-    today: model.today,
-    tomorrow: model.tomorrow,
-    timeZone: model.timeZone,
-    tasks,
-    notes: sortNotes(notes),
-    counts: model.counts,
-  }
-}
-
-export const fromMirrorToday = (
-  mirror: {
-    readonly tasks: ReadonlyArray<TaskRow>
-    readonly notes: ReadonlyArray<NoteRow>
-  },
-  timeZone: string,
-  now: number,
-): TodayView => {
-  const zone = validTimeZone(timeZone)
-  const bounds = boundsFor(zone, now)
-
-  const tasks = Array.filter(
-    mirror.tasks,
-    task => task.status !== 'done' && isTodayTask(task, bounds),
-  )
-
-  const notes = Array.filter(
-    mirror.notes,
-    note => note.isPinned && !note.isArchived,
-  )
-
-  return {
-    today: bounds.today,
-    tomorrow: bounds.tomorrow,
-    timeZone: zone,
-    tasks: sortTasks(tasks),
-    notes: sortNotes(notes),
-    counts: countsOf(tasks, notes, bounds),
-  }
-}
-
-/**
- * Ids the mirror holds a version of at least as new as the read model's.
- *
- * A local write lands in the mirror immediately but reaches the server only
- * when the outbox drains, so a `/today` read can answer with the row as it was
- * before the push. Those rows are the overlay's business even with an empty
- * outbox; rows the server has since edited are not.
- */
-const newerMirrorTaskIds = (
-  base: ReadonlyArray<TaskRow>,
-  mirror: ReadonlyArray<TaskRow>,
-): ReadonlyArray<string> => {
-  const updatedAtById = new Map(base.map(task => [task.id, task.updatedAt]))
-
-  return Array.flatMap(mirror, task => {
-    const serverUpdatedAt = updatedAtById.get(task.id)
-
-    return serverUpdatedAt === undefined || task.updatedAt >= serverUpdatedAt
-      ? [task.id]
-      : []
-  })
-}
-
-/**
- * Overlay unsent local writes on the read model.
- *
- * A local completion/move/quick-add is visible in the mirror immediately but
- * has not reached the server, so the read model would otherwise still show the
- * old row (and blanking the whole model would hide tasks the mirror has never
- * seen). Merging the pending mirror rows over their server rows keeps the rest
- * of the picture intact until the outbox drains and the ETag refreshes.
- */
-export const overlayPendingToday = (
-  base: TodayView,
-  mirror: {
-    readonly tasks: ReadonlyArray<TaskRow>
-    readonly notes: ReadonlyArray<NoteRow>
-  },
-  pending: ReadonlyArray<string>,
-  dirty: ReadonlyArray<string>,
-  now: number,
-): TodayView => {
-  const bounds = boundsFor(base.timeZone, now)
-  const keys = [...pending, ...dirty]
-  const noteOverlayIds = pendingIdSetOf('note', keys)
-
-  const tasks = Array.filter(
-    overlayRowsById({
-      base: base.tasks,
-      mirror: mirror.tasks,
-      // The mirror also wins for a row it holds a newer version of, even with
-      // an empty outbox: a `/today` read can answer with the row as it was
-      // before the push raced it, and without this a just-completed task
-      // reappears once its outbox entry drains. A server edit made after the
-      // local write is newer, so it still wins.
-      overlayIds: new Set([
-        ...pendingIdSetOf('task', keys),
-        ...newerMirrorTaskIds(base.tasks, mirror.tasks),
-      ]),
-      merge: (_maybeBase, row) => row,
-    }),
-    task => task.status !== 'done' && isTodayTask(task, bounds),
-  )
-
-  const notes = overlayRowsById({
-    base: base.notes,
-    mirror: mirror.notes,
-    overlayIds: noteOverlayIds,
-    merge: (_maybeBase, row) => row,
-  })
-
-  const pinnedNotes = Array.filter(
-    notes,
-    note => note.isPinned && !note.isArchived,
-  )
-
-  return {
-    today: base.today,
-    tomorrow: base.tomorrow,
-    timeZone: base.timeZone,
-    tasks: sortTasks(tasks),
-    notes: sortNotes(pinnedNotes),
-    counts: countsOf(tasks, pinnedNotes, bounds),
-  }
-}
-
-export type ViewInput = Readonly<{
-  maybeServer: Option.Option<TodayReadModel>
-  mirror: {
-    readonly tasks: ReadonlyArray<TaskRow>
-    readonly notes: ReadonlyArray<NoteRow>
-  }
-  pendingKeys: ReadonlyArray<string>
-  dirtyKeys: ReadonlyArray<string>
-  isOnline: boolean
-  timeZone: string
-  now: number
-}>
-
-/** Paint the day: the server model when it is current, otherwise the mirror. */
-export const todayView = (input: ViewInput): TodayView => {
-  const local = fromMirrorToday(input.mirror, input.timeZone, input.now)
-
-  return Option.match(input.maybeServer, {
-    onNone: () => local,
-    onSome: server => {
-      const isCurrent = input.isOnline && server.today === local.today
-
-      return isCurrent
-        ? overlayPendingToday(
-            fromServerToday(server),
-            input.mirror,
-            input.pendingKeys,
-            input.dirtyKeys,
-            input.now,
-          )
-        : local
-    },
-  })
-}
-
-// ── Dates and copy ───────────────────────────────────────────────────────
+import { eventSourceOf, eventSourceWithDomainTiming } from '../lib/event-writes'
+import { upcomingOccasions } from '../lib/occasion-writes'
+import { sortTasks, type MirrorSnapshot, type TaskRow } from '../mirror'
+import { boundsFor, shiftLocalDate } from './tasks-model'
 
 export interface WeekDay {
   readonly key: string
@@ -367,12 +94,6 @@ export const zoneTime = (iso: string, timeZone: string): ZoneTime => {
   return { hour: read('hour'), minute: read('minute') }
 }
 
-export const zoneMinutes = (iso: string, timeZone: string): number => {
-  const { hour, minute } = zoneTime(iso, timeZone)
-
-  return hour * 60 + minute
-}
-
 export const timeLabel = (
   iso: string,
   timeZone: string,
@@ -386,127 +107,250 @@ export const timeLabel = (
   )
 }
 
-/** Timed work reads top-to-bottom by the clock; all-day work follows it. */
-export const orderedTasks = (
-  tasks: ReadonlyArray<TaskRow>,
-  timeZone: string,
-): ReadonlyArray<TaskRow> =>
-  [...tasks].sort((left, right) => {
-    const leftMinutes =
-      left.dueAt === null ? null : zoneMinutes(left.dueAt, timeZone)
-
-    const rightMinutes =
-      right.dueAt === null ? null : zoneMinutes(right.dueAt, timeZone)
-
-    if (leftMinutes === null && rightMinutes === null) {
-      return 0
-    }
-
-    if (leftMinutes === null) {
-      return 1
-    }
-
-    if (rightMinutes === null) {
-      return -1
-    }
-
-    return leftMinutes < rightMinutes ? -1 : leftMinutes > rightMinutes ? 1 : 0
-  })
-
-const timedTasks = (
-  tasks: ReadonlyArray<TaskRow>,
-  timeZone: string,
-): ReadonlyArray<TaskRow> =>
-  Array.filter(orderedTasks(tasks, timeZone), task => task.dueAt !== null)
-
-export const nextTimedTask = (
-  tasks: ReadonlyArray<TaskRow>,
-  timeZone: string,
-  now: number,
-): TaskRow | undefined => {
-  const deadline = zoneMinutes(new Date(now).toISOString(), timeZone)
-
-  return Array.findFirst(
-    timedTasks(tasks, timeZone),
-    task => zoneMinutes(task.dueAt ?? '', timeZone) >= deadline,
-  ).pipe(Option.getOrUndefined)
-}
-
-// ── Day view ─────────────────────────────────────────────────────────────
-
-/** The wall day a task belongs to: its date, else the local day of its instant. */
 export const taskDayOf = (task: TaskRow, timeZone: string): string | null =>
-  task.dueDate ??
-  (task.dueAt === null ? null : localDateIn(task.dueAt, timeZone))
+  task.dueAt === null ? task.dueDate : localDateIn(task.dueAt, timeZone)
 
-export interface DayTasks {
-  /** Open tasks dated before the selected day; only filled for today. */
-  readonly late: ReadonlyArray<TaskRow>
-  /** Open tasks dated the selected day, timed work first. */
-  readonly active: ReadonlyArray<TaskRow>
-  /** Tasks completed on the selected day, most recent first. */
-  readonly done: ReadonlyArray<TaskRow>
+export const taskCountForDay = (
+  tasks: ReadonlyArray<TaskRow>,
+  day: string,
+  timeZone: string,
+) =>
+  tasks.filter(
+    task => task.status !== 'done' && taskDayOf(task, timeZone) === day,
+  ).length
+
+/** Each immutable mirror array is a revision. Keep just the last requested
+ * window per revision. In particular a clock tick or keystroke shouldn't
+ * expand every recurring event or reformat thousands of completed dates. */
+const byWindow = <Rows extends object, Result>(
+  project: (rows: Rows, day: string, zone: string, today: string) => Result,
+) => {
+  const cache = new WeakMap<Rows, { key: string; value: Result }>()
+
+  return (rows: Rows, day: string, zone: string, today: string) => {
+    const key = [day, zone, today].join('/')
+    const hit = cache.get(rows)
+
+    if (hit?.key === key) return hit.value
+
+    const value = project(rows, day, zone, today)
+    cache.set(rows, { key, value })
+
+    return value
+  }
 }
 
-/**
- * One day's board, read from the mirror. The server read model only answers
- * "today", so a past or future day is local-only: that is honest for a
- * local-first app and keeps the week strip usable offline.
- */
+const taskWindow = byWindow(
+  (tasks: ReadonlyArray<TaskRow>, day, timeZone, today) => {
+    const start = Date.parse(localDateStartInstant(day, timeZone))
+
+    const end = Date.parse(
+      localDateStartInstant(shiftLocalDate(day, 1), timeZone),
+    )
+
+    const active: TaskRow[] = []
+    const late: TaskRow[] = []
+    const done: TaskRow[] = []
+
+    for (const task of tasks) {
+      if (task.status === 'done') {
+        const completed = Date.parse(task.completedAt ?? '')
+
+        if (completed >= start && completed < end) done.push(task)
+
+        continue
+      }
+
+      const due = Date.parse(task.dueAt ?? '')
+
+      if (
+        task.dueAt === null ? task.dueDate === day : due >= start && due < end
+      )
+        active.push(task)
+      else if (
+        day === today &&
+        (task.dueAt === null
+          ? task.dueDate !== null && task.dueDate < day
+          : due < start)
+      )
+        late.push(task)
+    }
+
+    return {
+      active: [...sortTasks(active)].sort(
+        (a, b) =>
+          (a.dueAt ? Date.parse(a.dueAt) : Infinity) -
+          (b.dueAt ? Date.parse(b.dueAt) : Infinity),
+      ),
+      late: late.sort((a, b) =>
+        (taskDayOf(a, timeZone) ?? '').localeCompare(
+          taskDayOf(b, timeZone) ?? '',
+        ),
+      ),
+      done: done.sort(
+        (a, b) =>
+          Date.parse(b.completedAt ?? '') - Date.parse(a.completedAt ?? ''),
+      ),
+    }
+  },
+)
+
 export const tasksForDay = (
   tasks: ReadonlyArray<TaskRow>,
   day: string,
   timeZone: string,
   now: number,
-): DayTasks => {
-  const bounds = boundsFor(timeZone, now)
-  const late: TaskRow[] = []
-  const active: TaskRow[] = []
-  const done: TaskRow[] = []
+) => taskWindow(tasks, day, timeZone, boundsFor(timeZone, now).today)
 
-  for (const task of tasks) {
-    if (task.status === 'done') {
-      const completedOn =
-        task.completedAt === null
-          ? null
-          : localDateIn(task.completedAt, timeZone)
+const eventWindow = byWindow((rows: MirrorSnapshot['events'], day, timeZone) =>
+  eventOccurrences({
+    events: rows.map(row => eventSourceWithDomainTiming(eventSourceOf(row))),
+    from: LocalDate.make(day),
+    to: LocalDate.make(day),
+    timeZone,
+  }),
+)
 
-      if (completedOn === day) {
-        done.push(task)
-      }
+const occasionWindow = byWindow((rows: MirrorSnapshot['occasions'], day) =>
+  upcomingOccasions(rows, day)
+    .filter(entry => entry.occurrence?.date === day)
+    .map(entry => entry.occasion),
+)
 
-      continue
-    }
+const habitWindow = byWindow((entries: MirrorSnapshot['habitEntries'], day) => {
+  const start = shiftLocalDate(day, -6)
+  const grouped = new Map<string, HabitEntryRow[]>()
 
-    const taskDay = taskDayOf(task, timeZone)
+  for (const entry of entries) {
+    if (entry.localDate < start || entry.localDate > day) continue
 
-    if (taskDay === day) {
-      active.push(task)
-    } else if (
-      day === bounds.today &&
-      taskDay !== null &&
-      taskDay < bounds.today
-    ) {
-      late.push(task)
-    }
+    const items = grouped.get(entry.habitId) ?? []
+    items.push(entry)
+    grouped.set(entry.habitId, items)
   }
 
+  return grouped
+})
+
+/** Asking the domain for the open period only needs this counting week.
+ * Frequency changes at a weekly boundary take effect on Saturday. */
+const dueHabits = (mirror: MirrorSnapshot, day: string) => {
+  const entries = habitWindow(mirror.habitEntries, day, '', day)
+  const start = shiftLocalDate(day, -6)
+
+  return mirror.habits.filter(habit => {
+    if (habit.startedOn > day) return false
+
+    const recent = entries.get(habit.id) ?? []
+
+    if (recent.some(entry => entry.localDate === day)) return false
+
+    const startedOn = habit.startedOn > start ? habit.startedOn : start
+
+    const frequency =
+      [...habit.frequencyHistory]
+        .reverse()
+        .find(era => era.effectiveFrom <= startedOn)?.frequency ??
+      habit.frequency
+
+    const { open } = habitStatsFor(
+      {
+        ...habit,
+        startedOn,
+        frequencyHistory: [
+          { effectiveFrom: startedOn, frequency },
+          ...habit.frequencyHistory.filter(
+            era => era.effectiveFrom > startedOn,
+          ),
+        ],
+      },
+      recent,
+      day,
+      7,
+    )
+
+    return open !== null && !open.satisfied
+  })
+}
+
+export type Commitment =
+  | { readonly task: TaskRow; readonly instant: string }
+  | {
+      readonly event: EventOccurrence
+      readonly instant: string
+      readonly end: number
+    }
+
+export interface TimeGroup {
+  readonly start: number
+  readonly items: Commitment[]
+}
+
+/** One source of truth for the agenda and keyboard traversal. A commitment
+ * is promoted as part of its time group, never copied into a Next card. */
+export const agendaForDay = (
+  mirror: MirrorSnapshot,
+  day: string,
+  timeZone: string,
+  now: number,
+) => {
+  const today = boundsFor(timeZone, now).today
+  const tasks = taskWindow(mirror.tasks, day, timeZone, today)
+  const events = eventWindow(mirror.events, day, timeZone, today)
+  const allDay: EventOccurrence[] = []
+  const untimed: TaskRow[] = []
+  const times = new Map<number, TimeGroup>()
+
+  const add = (item: Commitment) => {
+    const start = Date.parse(item.instant)
+    const group = times.get(start) ?? { start, items: [] }
+    group.items.push(item)
+    times.set(start, group)
+  }
+
+  for (const event of events) {
+    if (isTimedEventTiming(event.timing))
+      add({
+        event,
+        instant: event.timing.start,
+        end: Date.parse(event.timing.end),
+      })
+    else allDay.push(event)
+  }
+
+  for (const task of tasks.active) {
+    if (task.dueAt === null) untimed.push(task)
+    else add({ task, instant: task.dueAt })
+  }
+
+  const groups = [...times.values()].sort((a, b) => a.start - b.start)
+
+  const next = groups.find(
+    group =>
+      group.start >= now ||
+      group.items.some(item => 'event' in item && item.end > now),
+  )
+
+  const timed = next
+    ? [next, ...groups.filter(group => group !== next)]
+    : groups
+
+  const oldest = tasks.late[0]
+  const oldestDate = oldest ? taskDayOf(oldest, timeZone) : null
+
   return {
-    late: orderedTasks(sortTasks(late), timeZone),
-    active: orderedTasks(sortTasks(active), timeZone),
-    done: [...done].sort((left, right) =>
-      (right.completedAt ?? '').localeCompare(left.completedAt ?? ''),
-    ),
+    timed,
+    next,
+    allDay,
+    untimed,
+    late: tasks.late,
+    done: tasks.done,
+    oldestDays: oldestDate
+      ? toJalaliDate(oldestDate).until(toJalaliDate(day)).days
+      : 0,
+    habits: day === today ? dueHabits(mirror, day) : [],
+    occasions: occasionWindow(mirror.occasions, day, timeZone, today),
   }
 }
 
-/** How many open tasks the day strip shows a dot for. */
-export const taskCountForDay = (
-  tasks: ReadonlyArray<TaskRow>,
-  day: string,
-  timeZone: string,
-): number =>
-  Array.filter(
-    tasks,
-    task => task.status !== 'done' && taskDayOf(task, timeZone) === day,
-  ).length
+export type DayAgenda = ReturnType<typeof agendaForDay>

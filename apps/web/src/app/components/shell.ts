@@ -35,7 +35,7 @@ const brand = <M>(h: Html.H<M>, isCollapsed: boolean) =>
     .children(
       h.span
         .class(
-          'grid size-8 flex-none place-items-center rounded-xl bg-primary text-sm font-black text-primary-content',
+          'grid size-[min(2rem,40px)] flex-none place-items-center rounded-xl bg-primary text-sm font-black text-primary-content',
         )
         .children('ت'),
       isCollapsed
@@ -177,7 +177,9 @@ const mobileTabBar = <M, RA, RC, RM, RF>(
         )
         .children(
           navigation
-            .list(h.ul.class('mx-auto grid max-w-lg grid-cols-5'))
+            .list(
+              h.ul.class('mx-auto grid max-w-lg grid-cols-5 [&>li]:min-w-0'),
+            )
             .children(
               MOBILE_PRIMARY_SECTIONS.map(section => {
                 const item = NAV_ITEMS[section]
@@ -200,7 +202,7 @@ const mobileTabBar = <M, RA, RC, RM, RF>(
                           .attr('href', item.href)
                           .class(
                             classNames(
-                              'flex min-h-[3.25rem] flex-col items-center justify-center gap-0.5 py-2.5 text-[0.68rem] font-medium',
+                              'flex min-h-[3.25rem] min-w-0 flex-col text-center wrap-anywhere leading-snug items-center justify-center gap-0.5 py-2.5 text-[0.68rem] font-medium',
                               active ? 'text-primary' : 'text-base-content/70',
                             ),
                           ),
@@ -210,7 +212,7 @@ const mobileTabBar = <M, RA, RC, RM, RF>(
                         h.span
                           .class(
                             classNames(
-                              'flex h-7 w-12 items-center justify-center rounded-full transition-colors',
+                              'flex h-7 w-12 max-w-full items-center justify-center rounded-full transition-colors',
                               active ? 'bg-primary/10 text-primary' : undefined,
                             ),
                           )
@@ -260,7 +262,7 @@ export const Shell = <M, RA, RC, RM, RF = never>(
           sidebar(h, config),
           h.div
             .class(
-              'grid min-h-dvh grid-rows-[auto_1fr] lg:min-h-dvh lg:min-w-0 lg:flex-1',
+              'grid min-h-dvh min-w-0 grid-cols-1 grid-rows-[auto_1fr] lg:min-h-dvh lg:flex-1',
             )
             .children(
               h.header
@@ -270,7 +272,7 @@ export const Shell = <M, RA, RC, RM, RF = never>(
                 .children(
                   h.div
                     .class(
-                      'mx-auto flex h-14 w-full max-w-7xl items-center gap-2 px-3 sm:h-16 sm:px-8',
+                      'mx-auto flex min-h-14 w-full min-w-0 max-w-7xl items-center gap-1 px-[clamp(6px,3vw,12px)] sm:min-h-16 sm:px-8',
                     )
                     .children(
                       h.div.class('lg:hidden').children(brand(h, false)),
@@ -288,7 +290,7 @@ export const Shell = <M, RA, RC, RM, RF = never>(
                               NAV_ITEMS[config.activeSection].label,
                             ),
                       h.div
-                        .class('ms-auto flex items-center gap-1')
+                        .class('ms-auto flex min-w-0 items-center gap-1')
                         .children(config.actions),
                     ),
                 ),

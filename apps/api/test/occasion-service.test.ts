@@ -553,3 +553,30 @@ describe('occasion visibility policy (ADR-0011)', () => {
     expect(partnerFlip).toMatchObject({ _tag: 'OccasionValidationError' })
   })
 })
+
+it('advances past 500 expired occasions and invalidates the date on edit', async () => {
+  const h = makeHarness()
+  const add = h.db.prepare(
+    "insert into occasions(id,title,owner_id,household_id,origin_date,yearly,advance_reminder_days,created_at,updated_at) values (?,'تولد',?,?,?,0,1,?,?)",
+  )
+  for (let i = 0; i < 500; i++)
+    add.run(uuidV7(), USER_A, HOUSEHOLD, '2025-01-01', NOW, NOW)
+  add.run(uuidV7(), USER_A, HOUSEHOLD, '2026-10-21', NOW, NOW)
+  const tick = () =>
+    h
+      .svc(s =>
+        s.materialiseDue({
+          range: { from: '2026-10-19', to: '2026-10-22' },
+          limit: 1,
+        }),
+      )
+      .then(x => x.length)
+
+  expect((await tick()) + (await tick())).toBe(1)
+  expect(await tick()).toBe(0)
+  h.db.exec(
+    "UPDATE occasions SET origin_date = '2026-10-22', version = version + 1 WHERE rowid=1",
+  )
+  expect(await tick()).toBe(1)
+  expect(await tick()).toBe(0)
+})

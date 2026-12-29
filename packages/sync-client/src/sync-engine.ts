@@ -386,11 +386,15 @@ export const createSyncEngine = (transport: SyncTransport): SyncEngine => {
         await bootstrapAll(store)
         return
       }
-      await store.mergeServer(page.items)
+      if (page.items.length > 0) await store.mergeServer(page.items)
       for (const row of page.removed) {
         await store.removeFromMirror(row.entityType, row.entityId)
       }
-      await store.setCursor(page.nextCursor, page.epoch)
+      if (
+        page.nextCursor !== cursor ||
+        (page.epoch !== undefined && page.epoch !== epoch)
+      )
+        await store.setCursor(page.nextCursor, page.epoch)
       cursor = page.nextCursor
       epoch = page.epoch ?? epoch
       if (!page.hasMore) return
@@ -422,7 +426,7 @@ export const createSyncEngine = (transport: SyncTransport): SyncEngine => {
         epoch = page.epoch
         first = false
       }
-      await store.mergeServer(page.items)
+      if (page.items.length > 0) await store.mergeServer(page.items)
       if (!page.hasMore) break
       if (page.nextPageToken !== undefined) {
         // Keyset paging; offset still advances for a server that ignores it.
@@ -467,7 +471,10 @@ export const createSyncEngine = (transport: SyncTransport): SyncEngine => {
       if (marked.length === 0) return
       const entries = marked.map(entry => {
         const key = entityKey(entry)
-        const chained = versionByEntity.get(key)
+        // The store keeps the original base for a follow-up to a contested
+        // note edit. Chaining it here would overwrite the other writer.
+        const chained =
+          entry.entityType === 'note' ? undefined : versionByEntity.get(key)
         return chained === undefined
           ? entry
           : { ...entry, baseVersion: chained }
