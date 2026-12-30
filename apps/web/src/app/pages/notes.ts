@@ -2,7 +2,7 @@ import { Array, Effect, Option, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Head, UiSchema } from 'effect/ui'
 import { Html, HtmlCommand } from 'effect/ui/html'
-import { Collapsible, Field, Form, Toggle } from 'effect/ui/kit'
+import { Collapsible, Field, Form, Input, Toggle } from 'effect/ui/kit'
 
 import { buildVariantInsensitivePattern } from '@tali/domain'
 
@@ -20,7 +20,10 @@ import { ConfirmDialog } from '../ui/confirm'
 import { EmptyState, InlineAlert } from '../ui/feedback'
 import { textField } from '../ui/field'
 import {
+  archiveIcon,
+  chevronDownIcon,
   chevronRightIcon,
+  closeIcon,
   lockIcon,
   pinIcon,
   plusIcon,
@@ -69,6 +72,22 @@ import { NotePage } from './note-editor'
 
 // NOTES INDEX
 
+const notePreview = (note: NoteRow, title: string) => {
+  // Bound Markdown parsing per row even for long documents. Quick notes
+  // repeat their first line as the title, so remove it before truncating.
+  const text = cleanPreview((note.text || note.excerpt).slice(0, 512))
+
+  if (text === title) return ''
+
+  const body = text.startsWith(title + ' ')
+    ? text.slice(title.length + 1)
+    : text
+
+  const chars = Array.fromIterable(body)
+
+  return chars.length <= 90 ? body : `${chars.slice(0, 90).join('').trimEnd()}…`
+}
+
 const PAGE_SIZE = 40
 
 const notebookCover = <M>(h: Html.H<M>) =>
@@ -80,6 +99,7 @@ const notebookCover = <M>(h: Html.H<M>) =>
 export const NotesMessage = UiSchema.TaggedEnum({
   ToggledMenu: { id: Schema.String },
   SelectedNote: { noteId: Schema.String },
+  LoadedNote: { noteId: Schema.String },
   ClosedNote: {},
   ClickedReset: {},
   ClickedMoreNotes: {},
@@ -122,6 +142,7 @@ export const NotesEvents = UiSchema.TaggedEnum({
 export type NotesEvents = typeof NotesEvents.Type
 
 const ResultRef = Html.ref('note-result', 'a')
+const SearchRef = Html.ref('note-search', 'input')
 
 const RestoreNewDraft = Command.make(
   'notes/RestoreNewDraft',
@@ -170,6 +191,9 @@ const NotesIndexDef = Html.component({
   model: Schema.Struct({
     menu: Schema.String,
     selected: Schema.String,
+    openedOrder: Schema.Option(
+      Schema.Struct({ id: Schema.String, updatedAt: Schema.String }),
+    ),
     created: Schema.String,
     query: Schema.String,
     shown: Schema.Int,
@@ -204,6 +228,7 @@ export const NotesPageNoDeps = NotesIndexDef.make({
   init: $ => ({
     menu: '',
     selected: $.props.noteId ?? '',
+    openedOrder: Option.none(),
     created: '',
     query: '',
     shown: PAGE_SIZE,
@@ -223,6 +248,19 @@ export const NotesPageNoDeps = NotesIndexDef.make({
     ToggledMenu: ($, { id }) => $.evolve({ menu: id }),
     SelectedNote: ($, { noteId }) =>
       $.evolve({ selected: noteId, created: '', isCreateOpen: false }),
+    LoadedNote: ($, { noteId }) => {
+      const result = $.queries.mirror
+
+      if ($.props.noteId !== noteId || !AsyncResult.isSuccess(result))
+        return $.model
+
+      const openedOrder = Array.findFirst(
+        result.value.mirror.notes,
+        note => note.id === noteId,
+      ).pipe(Option.map(({ id, updatedAt }) => ({ id, updatedAt })))
+
+      return $.evolve({ openedOrder })
+    },
     ClosedNote: $ => $.emit(NotesEvents.ClosedNote()),
     ClickedReset: $ =>
       $.evolve({
@@ -230,7 +268,7 @@ export const NotesPageNoDeps = NotesIndexDef.make({
         shown: PAGE_SIZE,
         selectedTagIds: [],
         showArchived: false,
-      }),
+      }).run(HtmlCommand.Focus.make({ ref: SearchRef }).pipe(Command.asNoop)),
     ClickedMoreNotes: $ => $.evolve({ shown: $.model.shown + PAGE_SIZE }),
     UpdatedSearchQuery: ($, { value }) =>
       $.evolve({ query: value, shown: PAGE_SIZE }),
@@ -429,7 +467,9 @@ export const NotesPageNoDeps = NotesIndexDef.make({
         )
         .children(
           h.header.class('note-library-head').children(
-            h.h1.class('m-0 me-auto text-2xl font-bold').children('یادداشت‌ها'),
+            h.h1
+              .class('note-library-title me-auto font-bold')
+              .children('یادداشت‌ها'),
             actionButton(h, {
               class: 'min-h-11 gap-1 px-3',
               disabled: model.isCreateOpen,
@@ -458,7 +498,28 @@ export const NotesPageNoDeps = NotesIndexDef.make({
             onSuccess: ({ value }) => {
               const { notes, tags } = value.mirror
               const pending = pendingSet(value.pendingKeys)
-              const sections = noteSections(notes, model.selectedTagIds)
+              // The shelf keeps the open note in its original Recent slot
+              // while autosave updates its timestamp. The library then sorts
+              // by the new timestamp when the reader closes.
+              const openedOrder = Option.getOrUndefined(model.openedOrder)
+
+              const openedRow =
+                focused && openedOrder?.id === activeId
+                  ? notes.find(note => note.id === activeId)
+                  : undefined
+
+              const rowsForOrder =
+                openedOrder &&
+                openedRow &&
+                openedOrder.updatedAt !== openedRow.updatedAt
+                  ? notes.map(note =>
+                      note.id === openedRow.id
+                        ? { ...note, updatedAt: openedOrder.updatedAt }
+                        : note,
+                    )
+                  : notes
+
+              const sections = noteSections(rowsForOrder, model.selectedTagIds)
               const pattern = buildVariantInsensitivePattern(query)
 
               const remote = AsyncResult.isSuccess(h.queries.results)
@@ -522,14 +583,14 @@ export const NotesPageNoDeps = NotesIndexDef.make({
                 const title =
                   cleanPreview(note.title).slice(0, 120) || 'یادداشت بی‌نام'
 
-                // Quick notes use their first line as the title.
-                const excerpt = cleanPreview(note.excerpt)
+                const preview = segments?.length ? '' : notePreview(note, title)
 
-                const preview = excerpt.startsWith(title + ' ')
-                  ? excerpt.slice(title.length + 1)
-                  : excerpt
+                const updatedAt =
+                  openedRow?.id === note.id
+                    ? openedRow.updatedAt
+                    : note.updatedAt
 
-                const changed = Date.parse(note.updatedAt)
+                const changed = Date.parse(updatedAt)
 
                 const selected =
                   !model.isCreateOpen &&
@@ -591,24 +652,22 @@ export const NotesPageNoDeps = NotesIndexDef.make({
                               ? markedSegments(h, markMatches(title, pattern))
                               : title,
                           ),
-                        segments?.length || (preview && preview !== title)
-                          ? h.span
-                              .attr('dir', 'auto')
-                              .class(
-                                'line-clamp-2 text-sm leading-6 text-base-content/75',
-                              )
-                              .children(
-                                segments?.length
-                                  ? markedSegments(h, segments)
-                                  : preview,
-                              )
-                          : undefined,
+                        h.span
+                          .attr('dir', 'auto')
+                          .class(
+                            'note-excerpt line-clamp-2 text-sm leading-6 text-base-content/75',
+                          )
+                          .children(
+                            segments?.length
+                              ? markedSegments(h, segments)
+                              : preview,
+                          ),
                         h.span
                           .class('note-byline')
                           .children(
                             Number.isFinite(changed)
                               ? h.time
-                                  .attr('datetime', note.updatedAt)
+                                  .attr('datetime', updatedAt)
                                   .children(date.format(changed))
                               : undefined,
                             h.span
@@ -624,15 +683,21 @@ export const NotesPageNoDeps = NotesIndexDef.make({
                             note.isArchived
                               ? h.span.children('آرشیو')
                               : undefined,
-                            failed
-                              ? h.span
-                                  .class('text-error')
-                                  .children('خطای همگام‌سازی')
-                              : queued
-                                ? h.span.children('روی دستگاه')
-                                : undefined,
-                            tagChips(h, tags, note.tagIds),
+                            h.span
+                              .class(
+                                failed
+                                  ? 'note-row-status text-error'
+                                  : 'note-row-status',
+                              )
+                              .children(
+                                failed
+                                  ? 'خطای همگام‌سازی'
+                                  : queued
+                                    ? 'روی دستگاه'
+                                    : undefined,
+                              ),
                           ),
+                        tagChips(h, tags, note.tagIds),
                       ),
                     h.div.class('note-row-actions').children(
                       Toggle(h, {
@@ -691,25 +756,41 @@ export const NotesPageNoDeps = NotesIndexDef.make({
                       )
 
               return h.div.class('note-collection').children(
-                h.div.class('flex min-w-0 items-center gap-2').children(
+                h.div.class('note-filters').children(
                   h.div.class('note-search').children(
-                    searchIcon(h, 'size-4'),
-                    textField(h, {
+                    Field(h, {
                       key: 'note-search',
-                      id: 'note-search',
-                      label: 'جست‌وجو در یادداشت‌ها',
-                      dir: model.query ? 'auto' : 'rtl',
-                      type: 'search',
-                      value: model.query,
-                      placeholder: 'جست‌وجو در عنوان و متن',
-                      class: 'min-w-0 flex-1 [&>label]:sr-only',
-                      autoComplete: 'off',
-                      onUpdate: value =>
-                        NotesMessage.UpdatedSearchQuery({ value }),
+                      props: { id: 'note-search', filled: model.query !== '' },
+                      view: field =>
+                        field.root(h.div).children(
+                          field
+                            .label(h.label.class('sr-only'))
+                            .children('جست‌وجو در یادداشت‌ها'),
+                          Input(h, {
+                            element: field.control(h.input).ref(SearchRef),
+                            props: { value: model.query },
+                            onUpdate: ({ value }) =>
+                              NotesMessage.UpdatedSearchQuery({ value }),
+                          })
+                            .attr('type', 'search')
+                            .attr('dir', model.query ? 'auto' : 'rtl')
+                            .attr('placeholder', 'جست‌وجوی یادداشت')
+                            .attr('autocomplete', 'off')
+                            .class('field-input min-h-11'),
+                        ),
                     }),
+                    model.query || model.selectedTagIds.length
+                      ? actionButton(h, {
+                          variant: 'ghost',
+                          class: 'note-search-reset',
+                          ariaLabel: 'پاک کردن فیلترها',
+                          title: 'پاک کردن فیلترها',
+                          onClick: NotesMessage.ClickedReset(),
+                        }).children(closeIcon(h, 'size-4'))
+                      : searchIcon(h, 'size-4'),
                   ),
                   tags.length
-                    ? h.div.class('max-w-[42%]').children(
+                    ? h.div.class('note-tag-filter').children(
                         tagPicker(h, tags, {
                           key: 'note-tag-filter',
                           value: model.selectedTagIds,
@@ -724,45 +805,26 @@ export const NotesPageNoDeps = NotesIndexDef.make({
                       )
                     : undefined,
                 ),
-                query || model.selectedTagIds.length
-                  ? h.div
-                      .class(
-                        'flex min-w-0 flex-wrap items-center justify-between gap-2',
-                      )
-                      .children(
-                        tagChips(h, tags, model.selectedTagIds),
-                        actionButton(h, {
-                          variant: 'ghost',
-                          size: 'sm',
-                          onClick: NotesMessage.ClickedReset(),
-                        }).children('پاک کردن فیلترها'),
-                      )
-                  : undefined,
-                query && AsyncResult.isFailure(h.queries.results)
-                  ? h.p
-                      .attr('role', 'status')
-                      .class('m-0 text-xs')
-                      .children('نتیجه‌های روی دستگاه')
-                  : undefined,
+                tagChips(h, tags, model.selectedTagIds),
                 h.div
                   .key('rows')
                   .class('note-rows')
                   .children(
-                    noMatches
+                    noMatches && !query
                       ? h.div
                           .class('note-no-results')
                           .children(
-                            query || model.selectedTagIds.length
+                            model.selectedTagIds.length
                               ? undefined
                               : notebookCover(h),
                             h.p
                               .class('font-semibold')
                               .children(
-                                query || model.selectedTagIds.length
+                                model.selectedTagIds.length
                                   ? 'یادداشتی با این فیلترها پیدا نشد.'
                                   : 'هنوز یادداشتی ندارید.',
                               ),
-                            query || model.selectedTagIds.length
+                            model.selectedTagIds.length
                               ? undefined
                               : h.p.children(
                                   'برای نوشتن، «یادداشت تازه» را بزنید.',
@@ -770,12 +832,39 @@ export const NotesPageNoDeps = NotesIndexDef.make({
                           )
                       : undefined,
                     query
-                      ? h.ul
-                          .attr('aria-label', 'نتیجه‌های جست‌وجو')
-                          .class('note-results')
-                          .children(
-                            results.map(hit => row(hit.row, hit.hit.segments)),
-                          )
+                      ? h.section.class('grid min-w-0 gap-1').children(
+                          h.h2
+                            .class('note-group-title note-search-heading')
+                            .children(
+                              'نتیجه‌های جست‌وجو',
+                              h.span
+                                .attr('role', 'status')
+                                .class('note-search-source')
+                                .children(
+                                  AsyncResult.isFailure(h.queries.results)
+                                    ? 'روی دستگاه'
+                                    : undefined,
+                                ),
+                            ),
+                          hits.length
+                            ? h.ul
+                                .attr('aria-label', 'نتیجه‌های جست‌وجو')
+                                .class('note-results')
+                                .children(
+                                  results.map(hit =>
+                                    row(hit.row, hit.hit.segments),
+                                  ),
+                                )
+                            : h.div
+                                .class('note-no-results')
+                                .children(
+                                  h.p
+                                    .class('font-semibold')
+                                    .children(
+                                      'یادداشتی با این فیلترها پیدا نشد.',
+                                    ),
+                                ),
+                        )
                       : undefined,
                     query ? undefined : group('پین‌شده', pinned),
                     query ? undefined : group('اخیر', active),
@@ -794,16 +883,20 @@ export const NotesPageNoDeps = NotesIndexDef.make({
                               .children(
                                 parts
                                   .trigger(
-                                    h.button.class('btn btn-ghost min-h-11'),
+                                    h.button.class(
+                                      'btn btn-ghost note-archive-trigger',
+                                    ),
                                   )
                                   .children(
+                                    archiveIcon(h, 'size-4'),
                                     `آرشیو (${sections.archived.length.toLocaleString('fa-IR')})`,
+                                    chevronDownIcon(h, 'ms-auto size-4'),
                                   ),
                                 parts
                                   .panel(h.div)
                                   ?.children(
                                     h.ul
-                                      .class('m-0 grid min-w-0 list-none p-0')
+                                      .class('note-results')
                                       .children(
                                         archived.map(note => row(note)),
                                       ),
@@ -844,10 +937,10 @@ export const NotesPageNoDeps = NotesIndexDef.make({
               Submitted: () => NotesMessage.SubmittedCreateNote(),
             },
             view: form =>
-              form.root(h.form.class('note-document')).children(
+              form.root(h.form.class('note-document note-create')).children(
                 h.header.class('note-bar').children(
                   h.h2
-                    .class('me-auto text-lg font-bold')
+                    .class('me-auto text-xl font-bold')
                     .children('یادداشت تازه'),
                   actionButton(h, {
                     variant: 'ghost',
@@ -928,6 +1021,7 @@ export const NotesPageNoDeps = NotesIndexDef.make({
                 startEditing: model.created === activeId,
               },
               onEmit: {
+                Loaded: ({ noteId }) => NotesMessage.LoadedNote({ noteId }),
                 Trashed: () => NotesMessage.ClosedNote(),
                 Archived: () => NotesMessage.ClosedNote(),
                 CreatedCopy: ({ noteId }) =>
@@ -1086,8 +1180,7 @@ export const NotesTrashPageNoDeps = NotesTrashDef.make({
     h.div.class('page-wrap grid max-w-4xl gap-4').children(
       PageHeader(h, {
         title: 'سطل زباله',
-        subtitle:
-          'یادداشت‌های حذف‌شده تا ۳۰ روز اینجا می‌مانند و بعد از آن پاک می‌شوند.',
+        subtitle: 'یادداشت‌های حذف‌شده تا ۳۰ روز قابل بازگردانی هستند.',
         actions: h.a
           .attr('href', AppRoute.Notes.href())
           .class('btn btn-ghost')
@@ -1121,6 +1214,9 @@ export const NotesTrashPageNoDeps = NotesTrashDef.make({
             : h.section.class('grid gap-2').children(
                 h.ul.class('note-bin panel').children(
                   Array.map(rows, note => {
+                    const title = cleanPreview(note.title) || 'یادداشت بی‌نام'
+                    const preview = notePreview(note, title)
+
                     const isRestoring = Option.contains(
                       model.maybeRestoringId,
                       note.id,
@@ -1135,56 +1231,50 @@ export const NotesTrashPageNoDeps = NotesTrashDef.make({
                       .key(note.id)
                       .class('note-bin-item')
                       .children(
-                        h.div.class('grid min-w-0 gap-1').children(
-                          h.strong
-                            .attr('dir', 'auto')
-                            .class(
-                              'text-base leading-7 font-semibold wrap-anywhere',
-                            )
-                            .children(
-                              cleanPreview(note.title) || 'یادداشت بی‌نام',
-                            ),
-                          note.excerpt === ''
-                            ? undefined
-                            : h.span
-                                .class(
-                                  'line-clamp-2 text-sm leading-7 wrap-anywhere text-base-content/70',
-                                )
-                                .attr('dir', 'auto')
-                                .children(cleanPreview(note.excerpt)),
-                        ),
                         h.div
-                          .class('flex flex-wrap items-center gap-2')
+                          .class('grid min-w-0 gap-1')
                           .children(
-                            actionButton(h, {
-                              onClick: NotesTrashMessage.RequestedRestoreNote({
-                                noteId: note.id,
-                              }),
-                              variant: 'soft',
-                              loading: isRestoring,
-                              disabled: Option.isSome(model.maybeRestoringId),
-                            }).children(
-                              restoreIcon(h, 'size-4'),
-                              isRestoring ? 'در حال بازگردانی…' : 'بازگردانی',
-                            ),
-                            Option.isSome(note.syncErrorCode)
-                              ? actionButton(h, {
-                                  onClick: NotesTrashMessage.RequestedRetryNote(
-                                    {
-                                      noteId: note.id,
-                                    },
-                                  ),
-                                  variant: 'secondary',
-                                  size: 'sm',
-                                  loading: isRetrying,
-                                  disabled: Option.isSome(
-                                    model.maybeRetryingId,
-                                  ),
-                                }).children(
-                                  isRetrying ? 'در حال تلاش…' : 'تلاش دوباره',
-                                )
-                              : undefined,
+                            h.strong
+                              .attr('dir', 'auto')
+                              .class(
+                                'text-base leading-7 font-semibold wrap-anywhere',
+                              )
+                              .children(title),
+                            preview === ''
+                              ? undefined
+                              : h.span
+                                  .class(
+                                    'line-clamp-2 text-sm leading-7 wrap-anywhere text-base-content/70',
+                                  )
+                                  .attr('dir', 'auto')
+                                  .children(preview),
                           ),
+                        h.div.class('note-bin-actions').children(
+                          actionButton(h, {
+                            onClick: NotesTrashMessage.RequestedRestoreNote({
+                              noteId: note.id,
+                            }),
+                            variant: 'soft',
+                            loading: isRestoring,
+                            disabled: Option.isSome(model.maybeRestoringId),
+                          }).children(
+                            restoreIcon(h, 'size-4'),
+                            isRestoring ? 'در حال بازگردانی…' : 'بازگردانی',
+                          ),
+                          Option.isSome(note.syncErrorCode)
+                            ? actionButton(h, {
+                                onClick: NotesTrashMessage.RequestedRetryNote({
+                                  noteId: note.id,
+                                }),
+                                variant: 'secondary',
+                                size: 'sm',
+                                loading: isRetrying,
+                                disabled: Option.isSome(model.maybeRetryingId),
+                              }).children(
+                                isRetrying ? 'در حال تلاش…' : 'تلاش دوباره',
+                              )
+                            : undefined,
+                        ),
                       )
                   }),
                 ),

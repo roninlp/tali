@@ -96,6 +96,12 @@ import {
 } from '../ui/icons'
 import { PageHeader } from '../ui/page'
 import { JalaliPicker, pickerDisplayValue, pickerTrigger } from '../ui/picker'
+import {
+  DIALOG_POPUP_CLASS,
+  DIALOG_VIEWPORT_CLASS,
+  menuPlacement,
+  selectPlacement,
+} from '../ui/popup'
 import { dueShortcuts, focusEntry, quickEntry } from '../ui/quick-entry'
 
 /**
@@ -860,14 +866,14 @@ const taskActionMessage = (
 // -- View pieces --
 
 const CHIP_CLASS: string = [
-  'inline-flex max-w-full items-center gap-1 rounded-full border border-base-300 bg-base-200 px-2 py-0.5 text-[0.7rem] leading-6 text-base-content/70 wrap-anywhere',
+  'inline-flex max-w-full items-center gap-1 rounded-full border border-base-300 bg-base-200 px-2 py-0.5 text-xs leading-5 text-base-content/80 wrap-anywhere',
   'data-[tone=overdue]:border-warning/35 data-[tone=overdue]:bg-warning/12 data-[tone=overdue]:text-warning',
   'data-[tone=high]:border-error/30 data-[tone=high]:bg-error/10 data-[tone=high]:text-error',
   'data-[tone=error]:border-error/35 data-[tone=error]:bg-error/12 data-[tone=error]:text-error',
 ].join(' ')
 
 const TAG_CLASS: string = [
-  'inline-flex max-w-full items-center rounded-full border px-2 py-0.5 text-[0.72rem] leading-6 font-normal wrap-anywhere transition-colors',
+  'inline-flex max-w-full items-center rounded-full border px-2 py-0.5 text-xs leading-5 font-normal wrap-anywhere transition-colors',
   'border-[color:color-mix(in_oklch,var(--tag-color)_45%,var(--color-base-300))]',
   'bg-[color:color-mix(in_oklch,var(--tag-color)_12%,var(--color-base-100))]',
   'text-[color:color-mix(in_oklch,var(--tag-color)_70%,var(--color-base-content))]',
@@ -875,17 +881,11 @@ const TAG_CLASS: string = [
   'data-[checked]:font-semibold',
 ].join(' ')
 
-const QUIET_CLASS = 'm-0 text-[0.78rem] leading-7 text-base-content/70'
+const QUIET_CLASS = 'm-0 text-sm leading-6 text-base-content/75'
 const FIELD_LABEL_CLASS = 'text-sm font-medium text-base-content/70'
 
-const DIALOG_VIEWPORT_CLASS =
-  'fixed inset-0 z-[70] grid place-items-end p-0 sm:place-items-center sm:p-4'
-
-const DIALOG_POPUP_CLASS =
-  'app-dialog-popup app-dialog-sheet panel grid max-h-[calc(100dvh-1rem)] w-full max-w-lg gap-3 overflow-y-auto rounded-b-none rounded-t-3xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-lift sm:rounded-2xl sm:p-5'
-
 const SEGMENTED_OPTION_CLASS =
-  'segmented-option aria-checked:bg-base-100 aria-checked:font-semibold aria-checked:text-base-content aria-checked:shadow-panel'
+  'segmented-option min-h-11 px-2.5 text-sm aria-checked:bg-base-100 aria-checked:font-semibold aria-checked:text-base-content aria-checked:shadow-panel'
 
 const chip = <M>(h: Html.H<M>, label: string, tone?: string, title?: string) =>
   h.span
@@ -933,32 +933,38 @@ const tagList = (
                   )
                   .children(
                     config.tags.map(tag =>
-                      h.label
-                        .key(tag.id)
-                        .class('inline-flex max-w-full items-center gap-1')
-                        .children(
-                          Checkbox(h, {
-                            key: tag.id,
-                            props: {
-                              value: tag.id,
-                              disabled: config.disabled,
-                            },
-                            view: checkbox =>
+                      Checkbox(h, {
+                        key: tag.id,
+                        props: {
+                          value: tag.id,
+                          disabled: config.disabled,
+                        },
+                        view: checkbox =>
+                          checkbox
+                            .root(
+                              field.member(
+                                h.button
+                                  .class(
+                                    TAG_CLASS +
+                                      ' min-h-11 cursor-pointer gap-1.5',
+                                  )
+                                  .attr(
+                                    'style',
+                                    `--tag-color: ${tagColor(tag)}`,
+                                  ),
+                              ),
+                            )
+                            .children(
                               checkbox
-                                .root(
-                                  field.member(
-                                    h.button
-                                      .class(TAG_CLASS)
-                                      .attr(
-                                        'style',
-                                        `--tag-color: ${tagColor(tag)}`,
-                                      ),
+                                .indicator(
+                                  h.span.class(
+                                    'hidden data-[checked]:inline-flex',
                                   ),
                                 )
-                                .children(checkbox.indicator(h.span)),
-                          }),
-                          tag.name,
-                        ),
+                                .children(checkIcon(h, 'size-3.5')),
+                              tag.name,
+                            ),
+                      }),
                     ),
                   ),
             }),
@@ -987,6 +993,7 @@ const taskSelect = (
       value: config.value,
       items: config.items,
       disabled: config.disabled === true,
+      ...selectPlacement,
     },
     onEmit: {
       RequestedOpen: () => TasksMessage.OpenedSelect({ key: config.key }),
@@ -1000,13 +1007,9 @@ const taskSelect = (
         select.label(h.div).class(FIELD_LABEL_CLASS).children(config.label),
         h.div.children(
           select
-            .trigger(
-              h.button.class(
-                'btn btn-sm btn-outline min-h-10 w-full justify-between font-normal',
-              ),
-            )
+            .trigger(h.button.class('listbox-trigger min-h-11 w-full'))
             .children(
-              select.value(h.span).class('truncate text-start text-[0.82rem]'),
+              select.value(h.span).class('min-w-0 truncate text-start'),
               select
                 .icon(h.span)
                 .children(chevronDownIcon(h, 'size-4 shrink-0')),
@@ -1014,7 +1017,7 @@ const taskSelect = (
           select.positioner(h.div).children(
             select
               .popup(h.div)
-              .class('float-card max-h-64 w-56 overflow-y-auto p-1')
+              .class('select-panel')
               .children(
                 config.items.map(item =>
                   select
@@ -1113,7 +1116,7 @@ const taskMeta = (
 
   return h.div
     .class(
-      'ms-11 me-3 flex min-w-0 flex-wrap items-center gap-1 pb-2 empty:hidden',
+      'ms-12 me-3 flex min-w-0 flex-wrap items-center gap-1 pb-2 empty:hidden',
     )
     .children(
       task.dueAt !== null ||
@@ -1150,7 +1153,7 @@ const taskMenu = (
 
   return Menu(h, {
     key: `${task.id}-actions`,
-    props: { open: isOpen, items, modal: false },
+    props: { open: isOpen, items, ...menuPlacement },
     onEmit: {
       RequestedOpen: () =>
         TasksMessage.RequestedOpenTaskMenu({ taskId: task.id }),
@@ -1175,11 +1178,15 @@ const taskMenu = (
           .attr('aria-label', `دستورهای ${task.title}`)
           .children(moreIcon(h, 'size-5')),
         menu.positioner(h.div).children(
-          menu.popup(h.div.class('float-card w-44 p-1')).children(
+          menu.popup(h.div.class('menu-panel')).children(
             items.map(item =>
               menu
                 .item({
-                  element: h.div.class('menu-option'),
+                  element: h.div.class(
+                    item.value === 'delete'
+                      ? 'menu-option text-error'
+                      : 'menu-option',
+                  ),
                   value: item.value,
                 })
                 .children(item.label),
@@ -1206,7 +1213,7 @@ const taskRow = (
       'grid min-w-0 scroll-mt-24 grid-cols-1 border-t border-base-300/75 px-1.5 py-1 transition-colors hover:bg-base-200/50 target:bg-primary/10 sm:px-2',
     )
     .children(
-      h.div.class('flex min-w-0 items-start').children(
+      h.div.class('relative flex min-w-0 items-start gap-1').children(
         actionButton(h, {
           variant: 'ghost',
           square: true,
@@ -1239,14 +1246,14 @@ const taskRow = (
             maybeProjectId: Option.fromNullishOr(task.projectId),
             tagIds: task.tagIds,
           }),
-        }).children(task.title),
+        }).children(h.bdi.children(task.title)),
         pendingIds.has(task.id)
           ? h.span
               .attr('role', 'img')
               .attr('aria-label', 'در انتظار همگام‌سازی')
               .attr('title', 'در انتظار همگام‌سازی')
               .class(
-                'ms-1 mt-[1.1875rem] size-1.5 flex-none rounded-full bg-warning/75',
+                'pointer-events-none absolute end-9 top-[1.1875rem] size-1.5 rounded-full bg-warning/75',
               )
           : undefined,
         taskMenu(
@@ -1260,7 +1267,7 @@ const taskRow = (
         ? undefined
         : h.p
             .class(
-              'm-0 ms-11 me-3 line-clamp-2 pb-2 text-sm leading-6 text-base-content/70 wrap-anywhere',
+              'm-0 ms-12 me-3 line-clamp-2 pb-2 text-sm leading-6 text-base-content/70 wrap-anywhere',
             )
             .children(task.description),
       taskMeta(h, model, view, task, projects, tags),
@@ -1409,23 +1416,16 @@ const filterPanel = (
   return h.div
     .class('grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-3')
     .children(
-      h.header
-        .class('col-span-full grid gap-0.5')
+      h.p
+        .class(QUIET_CLASS + ' col-span-full')
         .children(
-          h.h2
-            .class('m-0 text-[0.95rem] font-bold')
-            .children('فیلتر و مرتب‌سازی'),
-          h.p
-            .class(QUIET_CLASS)
-            .children(
-              `${localizeDigits(view.total, model.digits)} کار · امروز ${localizeDigits(
-                view.counts.today,
-                model.digits,
-              )} · آینده ${localizeDigits(
-                view.counts.upcoming,
-                model.digits,
-              )} · بدون تاریخ ${localizeDigits(view.counts.inbox, model.digits)}`,
-            ),
+          `${localizeDigits(view.total, model.digits)} کار · امروز ${localizeDigits(
+            view.counts.today,
+            model.digits,
+          )} · آینده ${localizeDigits(
+            view.counts.upcoming,
+            model.digits,
+          )} · بدون تاریخ ${localizeDigits(view.counts.inbox, model.digits)}`,
         ),
       taskSelect(h, {
         key: 'filter-project',
@@ -1484,7 +1484,8 @@ const filterPanel = (
           }),
           actionButton(h, {
             variant: 'outline',
-            size: 'sm',
+            square: true,
+            class: 'size-11',
             ariaLabel:
               model.sort.direction === 'asc'
                 ? 'مرتب‌سازی صعودی'
@@ -1496,7 +1497,7 @@ const filterPanel = (
       active > 0
         ? actionButton(h, {
             variant: 'ghost',
-            size: 'sm',
+            class: 'min-h-11 justify-self-start',
             onClick: TasksMessage.ClickedClearFilters(),
           }).children(
             `پاک کردن فیلترها (${localizeDigits(active, model.digits)})`,
@@ -2031,11 +2032,29 @@ const filteredCreation = (
     )
 }
 
-const loadingBoard = (h: Html.H<TasksMessage>) =>
+const loadingTasks = (h: Html.H<TasksMessage>) =>
   h.p
+    .class(
+      'page-wrap m-0 flex items-center gap-2 text-sm leading-7 text-base-content/70',
+    )
     .attr('role', 'status')
-    .class('m-0 flex items-center gap-2 text-sm text-base-content/70')
-    .children(h.span.class('spinner spinner-sm'), 'در حال آماده‌سازی کارها…')
+    .children(
+      h.span.attr('aria-hidden', 'true').class('spinner spinner-sm'),
+      'در حال خواندن کارها…',
+    )
+
+const loadingBoard = (h: Html.H<TasksMessage>) =>
+  h.div.class('flex flex-wrap items-center justify-between gap-3').children(
+    h.p
+      .attr('role', 'status')
+      .class(
+        'm-0 flex items-center gap-2 text-sm leading-6 text-base-content/70',
+      )
+      .children(h.span.class('spinner spinner-sm'), 'در حال آماده‌سازی کارها…'),
+    actionButton(h, {
+      onClick: TasksMessage.RequestedOpenCreate(),
+    }).children('کار تازه'),
+  )
 
 const tasksView = (
   h: Html.H<TasksMessage>,
@@ -2071,11 +2090,6 @@ const tasksView = (
             : `${label} از ${localizeDigits(snapshot.mirror.tasks.length, model.digits)}`
         })(),
         actions: h.div.class('flex flex-wrap items-center gap-2').children(
-          Option.isNone(maybeBoard) || snapshot.status !== 'ready'
-            ? actionButton(h, {
-                onClick: TasksMessage.RequestedOpenCreate(),
-              }).children('کار تازه')
-            : undefined,
           actionButton(h, {
             variant: activeFilterCount(model.filters) > 0 ? 'soft' : 'outline',
             class: 'min-h-11',
@@ -2095,35 +2109,27 @@ const tasksView = (
             ),
         ),
       }),
-      snapshot.isOnline
-        ? undefined
-        : h.p
-            .attr('role', 'status')
-            .class('soft-note m-0')
-            .children('آفلاین هستید. همگام‌سازی پس از اتصال.'),
-      InlineAlert(h, Option.getOrUndefined(model.maybeError)),
-      undoBanner(h, model),
       Option.match(maybeBoard, {
         onNone: () => loadingBoard(h),
         onSome: board =>
-          snapshot.status === 'ready'
-            ? h.div.class('grid min-w-0 gap-4').children(
-                h.aside
-                  .attr('id', 'task-filters')
-                  .attr('hidden', model.filtersOpen ? undefined : '')
-                  .attr('aria-label', 'فیلتر کارها')
-                  .class('panel min-w-0 p-4')
-                  .children(filterPanel(h, model, board.view, snapshot)),
-                h.div
-                  .class('grid min-w-0 gap-4')
-                  .children(
-                    quickComposer(h, model, board.view.bounds),
-                    filteredCreation(h, model, snapshot, board.view),
-                    boards(h, model, snapshot, board.view),
-                    completionHistory(h, model, snapshot, board.now),
-                  ),
-              )
-            : loadingBoard(h),
+          h.div.class('grid min-w-0 gap-4').children(
+            h.aside
+              .attr('id', 'task-filters')
+              .attr('hidden', model.filtersOpen ? undefined : '')
+              .attr('aria-label', 'فیلتر کارها')
+              .class('panel min-w-0 p-4')
+              .children(filterPanel(h, model, board.view, snapshot)),
+            h.div
+              .class('grid min-w-0 gap-4')
+              .children(
+                quickComposer(h, model, board.view.bounds),
+                InlineAlert(h, Option.getOrUndefined(model.maybeError)),
+                undoBanner(h, model),
+                filteredCreation(h, model, snapshot, board.view),
+                boards(h, model, snapshot, board.view),
+                completionHistory(h, model, snapshot, board.now),
+              ),
+          ),
       }),
       createTaskDialog(h, model, snapshot),
       Option.match(maybeBoard, {
@@ -2691,32 +2697,28 @@ export const TasksPageNoDeps = TasksPageDef.make({
 
   view: (h, model) =>
     AsyncResult.match(h.queries.mirror, {
-      onInitial: () =>
-        h.p
-          .class(
-            'page-wrap m-0 flex items-center gap-2 text-sm leading-7 text-base-content/70',
-          )
-          .attr('role', 'status')
-          .children(
-            h.span.attr('aria-hidden', 'true').class('spinner spinner-sm'),
-            'در حال خواندن کارها…',
-          ),
+      onInitial: () => loadingTasks(h),
       onFailure: () =>
         h.div
           .class('page-wrap')
           .children(InlineAlert(h, 'بارگذاری کارهای روی دستگاه ممکن نشد.')),
-      onSuccess: ({ value }) =>
-        value.status === 'failed'
-          ? h.div.class('page-wrap').children(
-              InlineAlert(
-                h,
-                Option.getOrElse(
-                  value.maybeError,
-                  () => 'بارگذاری کارهای روی دستگاه ممکن نشد.',
-                ),
+      onSuccess: ({ value }) => {
+        if (value.status === 'failed') {
+          return h.div.class('page-wrap').children(
+            InlineAlert(
+              h,
+              Option.getOrElse(
+                value.maybeError,
+                () => 'بارگذاری کارهای روی دستگاه ممکن نشد.',
               ),
-            )
-          : tasksView(h, model, value),
+            ),
+          )
+        }
+
+        return value.status === 'ready'
+          ? tasksView(h, model, value)
+          : loadingTasks(h)
+      },
     }),
 })
 

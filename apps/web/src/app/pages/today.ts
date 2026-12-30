@@ -54,6 +54,7 @@ import {
   moreIcon,
 } from '../ui/icons'
 import { JalaliPicker } from '../ui/picker'
+import { menuPlacement } from '../ui/popup'
 import { QuickCapture } from '../ui/quick-capture'
 import { dueShortcuts } from '../ui/quick-entry'
 
@@ -250,7 +251,7 @@ const disclosure = (
             .panel(
               h.div.class(
                 group === 'dates'
-                  ? 'panel relative mt-5 grid min-w-0 gap-1 p-2'
+                  ? 'panel relative mt-5 grid min-w-0 gap-1 px-0.5 py-2 sm:px-2'
                   : 'grid min-w-0 gap-1',
               ),
             )
@@ -266,34 +267,34 @@ const week = (h: H, { preferences, day, today }: Board) => {
     .class('grid min-w-0 gap-1')
     .children(
       h.div
-        .class('grid grid-cols-7 gap-1 @max-[17rem]/agenda:grid-cols-4')
+        .class(
+          'grid grid-cols-7 gap-0.5 @max-[20rem]/agenda:grid-cols-4 sm:gap-1',
+        )
         .children(
           cells.map(cell =>
-            h.div
+            h.button
               .key(cell.key)
-              .class('relative min-w-0')
+              .attr('type', 'button')
+              .attr('aria-label', cell.label)
+              .attr('aria-pressed', cell.key === day ? 'true' : 'false')
+              .attr('aria-current', cell.key === today ? 'date' : undefined)
+              .class(
+                'group grid min-h-14 min-w-0 cursor-pointer content-center justify-items-center gap-0.5 rounded-xl py-1.5 text-base font-bold tabular-nums aria-[current=date]:ring-1 aria-[current=date]:ring-primary aria-pressed:bg-primary aria-pressed:text-primary-content hover:aria-[pressed=false]:bg-primary/10',
+              )
+              .on(
+                'click',
+                TodayMessage.SelectedDay({
+                  date: cell.key === today ? null : cell.key,
+                }),
+              )
               .children(
-                h.button
-                  .attr('type', 'button')
-                  .attr('aria-label', cell.label)
-                  .attr('aria-pressed', cell.key === day ? 'true' : 'false')
-                  .attr('aria-current', cell.key === today ? 'date' : undefined)
-                  .class(
-                    'peer grid min-h-14 w-full cursor-pointer place-items-center rounded-xl pt-7 pb-1.5 text-base font-bold tabular-nums aria-[current=date]:ring-1 aria-[current=date]:ring-primary aria-pressed:bg-primary aria-pressed:text-primary-content hover:aria-[pressed=false]:bg-primary/10',
-                  )
-                  .on(
-                    'click',
-                    TodayMessage.SelectedDay({
-                      date: cell.key === today ? null : cell.key,
-                    }),
-                  )
-                  .children(cell.day),
                 h.span
                   .attr('aria-hidden', 'true')
                   .class(
-                    'pointer-events-none absolute inset-x-0 top-1.5 text-center text-xs text-base-content/75 peer-aria-pressed:text-primary-content',
+                    'text-xs font-medium text-base-content/75 group-aria-pressed:text-primary-content',
                   )
                   .children(cell.shortWeekday),
+                cell.day,
               ),
           ),
         ),
@@ -323,7 +324,9 @@ const taskEditor = (h: H, board: Board, task: TaskRow) => {
   const due = taskDayOf(task, board.preferences.timeZone) ?? ''
 
   return h.div
-    .class('grid min-w-0 gap-1 rounded-xl bg-base-200/60 p-2')
+    .class(
+      'mb-2 grid min-w-0 gap-2 rounded-xl border border-base-300 bg-base-200/60 p-3 [&_.entry-dates>button]:min-h-11',
+    )
     .children(
       dueShortcuts(h, {
         due,
@@ -340,9 +343,11 @@ const taskEditor = (h: H, board: Board, task: TaskRow) => {
       h.div
         .attr('role', 'group')
         .attr('aria-label', 'اولویت')
-        .class('entry-dates flex flex-wrap items-center gap-1 text-sm')
+        .class('entry-dates flex flex-wrap items-center gap-1.5 text-sm')
         .children(
-          'اولویت',
+          h.span
+            .class('me-1 font-medium text-base-content/75')
+            .children('اولویت'),
           PRIORITY_CHOICES.map(item =>
             h.button
               .attr('type', 'button')
@@ -362,7 +367,9 @@ const taskEditor = (h: H, board: Board, task: TaskRow) => {
         ),
       h.a
         .attr('href', AppRoute.Tasks.href())
-        .class('inline-flex min-h-11 items-center text-sm text-primary')
+        .class(
+          'inline-flex min-h-11 w-fit items-center gap-1 text-sm font-medium text-primary hover:underline',
+        )
         .children('باز کردن در کارها', chevronLeftIcon(h, 'size-4')),
       board.model.picker === id
         ? JalaliPicker(h, {
@@ -422,7 +429,7 @@ const taskRow = (h: H, board: Board, task: TaskRow, late = false) => {
           disabled: model.busy,
           ariaLabel: 'انجام ' + title,
           onClick: complete,
-          class: 'group size-11 shrink-0 @max-[14rem]/agenda:size-[48px]',
+          class: 'group size-11 shrink-0',
         }).children(
           h.span
             .class(
@@ -434,6 +441,7 @@ const taskRow = (h: H, board: Board, task: TaskRow, late = false) => {
           .attr('type', 'button')
           .ref(TaskRef.at(id))
           .attr('aria-expanded', model.editor === id ? 'true' : 'false')
+          .attr('aria-keyshortcuts', 'Space X')
           .class(
             'flex min-h-11 min-w-0 flex-1 scroll-my-32 cursor-pointer items-center justify-between gap-2 rounded-lg py-1 pe-2 text-start hover:bg-base-content/5',
           )
@@ -452,12 +460,11 @@ const taskRow = (h: H, board: Board, task: TaskRow, late = false) => {
               .class('grid min-w-0 wrap-anywhere')
               .children(
                 h.span
-                  .attr('dir', 'auto')
                   .class('text-start font-medium')
-                  .children(title),
+                  .children(h.bdi.children(title)),
                 meta
                   ? h.span
-                      .class('text-xs leading-5 text-base-content/75')
+                      .class('text-sm leading-6 text-base-content/75')
                       .children(meta)
                   : undefined,
               ),
@@ -499,9 +506,9 @@ const eventRow = (h: H, board: Board, event: EventOccurrence) => {
       h.span
         .class('grid min-w-0 gap-0.5 wrap-anywhere')
         .children(
-          h.strong.attr('dir', 'auto').children(event.title),
+          h.strong.children(h.bdi.children(event.title)),
           detail
-            ? h.span.class('text-xs text-base-content/75').children(detail)
+            ? h.span.class('text-sm text-base-content/75').children(detail)
             : undefined,
         ),
       chevronLeftIcon(h, 'ms-auto size-4 shrink-0 @max-[14rem]/agenda:hidden'),
@@ -550,8 +557,7 @@ const habitRow = (h: H, board: Board, habit: HabitRow) => {
         props: {
           open: board.model.habitMenu === id,
           items,
-          side: 'bottom',
-          align: 'end',
+          ...menuPlacement,
         },
         onEmit: {
           RequestedOpen: () => TodayMessage.RequestedHabitMenu({ id }),
@@ -570,14 +576,14 @@ const habitRow = (h: H, board: Board, habit: HabitRow) => {
                   .attr('type', 'button')
                   .attr('aria-label', 'وضعیت ' + title)
                   .class(
-                    'grid size-11 @max-[14rem]/agenda:size-[48px] cursor-pointer place-items-center rounded-lg hover:bg-base-200',
+                    'btn btn-ghost btn-square size-11 text-base-content/70 aria-expanded:bg-base-200',
                   ),
               })
               .children(moreIcon(h, 'size-5')),
             menu.positioner(h.div).children(
               menu
                 .popup(h.div)
-                .class('float-card z-[60] grid w-40 gap-1 p-1')
+                .class('menu-panel')
                 .children(
                   items.map(item =>
                     menu
@@ -619,7 +625,7 @@ const undoBar = (h: H, model: TodayModel) => {
       ),
       h.div
         .attr('aria-hidden', 'true')
-        .class('h-0.5 rounded-full bg-success transition-[width] duration-1000')
+        .class('h-0.5 rounded-full bg-success')
         .style({ width: (remaining / 8) * 100 + '%' }),
     )
 }
@@ -641,7 +647,8 @@ const agendaView = (h: H, board: Board, agenda: DayAgenda) => {
     )
   )
     return h.section
-      .class('grid justify-items-center gap-2 py-7 text-center sm:py-12')
+      .attr('aria-label', 'برنامهٔ روز')
+      .class('agenda grid justify-items-center gap-2 py-7 text-center sm:py-12')
       .children(
         calendarIcon(h, 'mb-2 size-8 text-primary'),
         h.h2
@@ -686,7 +693,7 @@ const agendaView = (h: H, board: Board, agenda: DayAgenda) => {
               .children(
                 promoted
                   ? h.span
-                      .class('text-xs font-medium')
+                      .class('text-sm font-medium')
                       .children(
                         group.start <= board.model.now
                           ? 'در جریان'
@@ -1035,11 +1042,13 @@ export const TodayPageNoDeps = Html.component({
           week(h, board),
         ),
       ),
-      QuickCapture(h, {
-        props: householdId
-          ? { preferences, today, selectedDay: day, householdId }
-          : { preferences, today, selectedDay: day },
-      }),
+      h.div.class('-mb-4 min-w-0').children(
+        QuickCapture(h, {
+          props: householdId
+            ? { preferences, today, selectedDay: day, householdId }
+            : { preferences, today, selectedDay: day },
+        }),
+      ),
       InlineAlert(h, model.error ?? Option.getOrUndefined(maybeError)),
       agendaView(h, board, agenda),
       model.undo

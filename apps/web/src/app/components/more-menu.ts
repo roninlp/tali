@@ -29,6 +29,8 @@ export const MoreMenu = <M>(
       side: 'top',
       align: 'end',
       sideOffset: 8,
+      collisionPadding: 12,
+      positionMethod: 'fixed',
     },
     onEmit: {
       // A dismissed sheet can leave the pointer over the bottom bar.
@@ -86,7 +88,9 @@ export const MoreMenu = <M>(
                     .class(
                       classNames(
                         'flex h-7 w-12 max-w-full items-center justify-center rounded-full transition-colors',
-                        isActive ? 'bg-primary/10 text-primary' : undefined,
+                        isActive || options.open
+                          ? 'bg-primary/10 text-primary'
+                          : undefined,
                       ),
                     )
                     .children(moreIcon(h, 'size-[1.35rem]')),
@@ -95,12 +99,10 @@ export const MoreMenu = <M>(
             ),
           ),
           navigation.portal(h.div)?.children(
-            navigation.positioner(h.div).children(
+            navigation.positioner(h.div.class('more-positioner')).children(
               navigation
                 .popup(h.div)
-                .class(
-                  'float-card z-[55] max-h-[70dvh] w-60 max-w-[90vw] overflow-y-auto p-2',
-                )
+                .class('menu-panel w-56')
                 .children(
                   navigation
                     .viewport(h.div.class('grid gap-0.5'))

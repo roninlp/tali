@@ -37,6 +37,7 @@ import {
   lockIcon,
 } from './icons'
 import { JalaliPicker } from './picker'
+import { selectPlacement } from './popup'
 import { dueShortcuts } from './quick-entry'
 
 type H = Html.H<Message>
@@ -80,7 +81,7 @@ const choice = (
 ) =>
   Select(h, {
     key,
-    props: { open: model.select === key, value, items },
+    props: { ...selectPlacement, open: model.select === key, value, items },
     onEmit: {
       RequestedOpen: () => Message.RequestedSelect({ select: key }),
       RequestedClose: () => Message.RequestedSelect({ select: null }),
@@ -94,9 +95,7 @@ const choice = (
             h.button
               .attr('type', 'button')
               .attr('aria-label', label)
-              .class(
-                'btn btn-outline min-h-11 max-w-full text-sm @max-[14rem]/capture:px-1',
-              ),
+              .class('listbox-trigger text-sm @max-[14rem]/capture:px-1'),
           )
           .children(
             h.span
@@ -109,9 +108,7 @@ const choice = (
         select.positioner(h.div).children(
           select
             .popup(h.div)
-            .class(
-              'float-card z-[90] max-h-60 w-56 max-w-[85vw] overflow-y-auto p-1',
-            )
+            .class('select-panel')
             .children(
               items.map(item =>
                 select
@@ -157,7 +154,7 @@ const taskOptions = (
   return h.div.class('grid min-w-0 grid-cols-1 gap-1').children(
     h.div
       .class(
-        'flex flex-wrap items-center justify-between gap-1 text-sm text-base-content/75',
+        'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1 text-sm leading-5 text-base-content/75',
       )
       .children(
         h.span
@@ -180,7 +177,10 @@ const taskOptions = (
           onClick: Message.ToggledDetails(),
         })
           .attr('aria-expanded', model.details ? 'true' : 'false')
-          .children('جزئیات', chevronDownIcon(h, 'size-4')),
+          .children(
+            'جزئیات',
+            chevronDownIcon(h, model.details ? 'size-4 rotate-180' : 'size-4'),
+          ),
       ),
     model.details
       ? h.div
@@ -199,55 +199,61 @@ const taskOptions = (
                 }),
               onOpen: Message.RequestedPicker({ picker: 'due' }),
             }),
-            h.div.class('flex flex-wrap gap-1').children(
-              actionButton(h, {
-                variant: 'outline',
-                disabled: !due,
-                onClick: Message.RequestedPicker({ picker: 'time' }),
-              }).children(
-                draft.time
-                  ? localizeDigits(draft.time, props.preferences.digits)
-                  : 'افزودن ساعت',
-              ),
-              actionButton(h, {
-                variant: 'outline',
-                onClick: Message.UpdatedTask({
-                  draft: {
-                    ...draft,
-                    visibility:
-                      draft.visibility === 'shared' ? 'private' : 'shared',
-                  },
-                }),
-              })
-                .attr(
-                  'aria-pressed',
-                  draft.visibility === 'private' ? 'true' : 'false',
-                )
-                .children(
-                  'خصوصی',
-                  draft.visibility === 'private'
-                    ? checkIcon(h, 'size-4')
-                    : undefined,
+            h.div
+              .class(
+                'grid grid-cols-2 gap-1 @min-[24rem]/capture:grid-cols-[8rem_7rem_minmax(0,1fr)] @max-[24rem]/capture:[&>div]:col-span-2 [&_.listbox-trigger]:w-full',
+              )
+              .children(
+                actionButton(h, {
+                  variant: 'outline',
+                  class: 'min-h-11 px-2',
+                  disabled: !due,
+                  onClick: Message.RequestedPicker({ picker: 'time' }),
+                }).children(
+                  draft.time
+                    ? localizeDigits(draft.time, props.preferences.digits)
+                    : 'افزودن ساعت',
                 ),
-              mirror.projects.length
-                ? choice(
-                    h,
-                    model,
-                    'project',
-                    'پروژه',
-                    draft.projectId,
-                    [
-                      { value: '', label: 'بدون پروژه' },
-                      ...mirror.projects.map(row => ({
-                        value: row.id,
-                        label: row.title,
-                      })),
-                    ],
-                    projectId =>
-                      Message.UpdatedTask({ draft: { ...draft, projectId } }),
+                actionButton(h, {
+                  variant: 'outline',
+                  class: 'min-h-11 px-2',
+                  onClick: Message.UpdatedTask({
+                    draft: {
+                      ...draft,
+                      visibility:
+                        draft.visibility === 'shared' ? 'private' : 'shared',
+                    },
+                  }),
+                })
+                  .attr(
+                    'aria-pressed',
+                    draft.visibility === 'private' ? 'true' : 'false',
                   )
-                : undefined,
-            ),
+                  .children(
+                    'خصوصی',
+                    draft.visibility === 'private'
+                      ? checkIcon(h, 'size-4')
+                      : undefined,
+                  ),
+                mirror.projects.length
+                  ? choice(
+                      h,
+                      model,
+                      'project',
+                      'پروژه',
+                      draft.projectId,
+                      [
+                        { value: '', label: 'بدون پروژه' },
+                        ...mirror.projects.map(row => ({
+                          value: row.id,
+                          label: row.title,
+                        })),
+                      ],
+                      projectId =>
+                        Message.UpdatedTask({ draft: { ...draft, projectId } }),
+                    )
+                  : undefined,
+              ),
             h.div
               .attr('role', 'group')
               .attr('aria-label', 'اولویت')
@@ -349,24 +355,30 @@ const listOptions = (h: H, model: CaptureModel, mirror: MirrorSnapshot) => {
 
   return h.div.class('grid min-w-0 grid-cols-1 gap-1').children(
     lists.length > 0
-      ? h.div.class('flex flex-wrap items-center gap-2 text-sm').children(
-          choice(
-            h,
-            model,
-            'list',
-            'انتخاب فهرست',
-            list?.id ?? '',
-            lists.map(row => ({ value: row.id, label: row.title })),
-            listId => Message.UpdatedList({ draft: { ...draft, listId } }),
-          ),
-          list ? h.span.children(audience(list.visibility)) : undefined,
-          actionButton(h, {
-            size: 'sm',
-            variant: 'ghost',
-            class: 'min-h-11',
-            onClick: Message.ToggledDetails(),
-          }).children('فهرست تازه'),
-        )
+      ? h.div
+          .class(
+            'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 text-sm @min-[19rem]/capture:grid-cols-[minmax(0,1fr)_auto_auto] @max-[19rem]/capture:[&>div]:col-span-2 [&_.listbox-trigger]:w-full',
+          )
+          .children(
+            choice(
+              h,
+              model,
+              'list',
+              'انتخاب فهرست',
+              list?.id ?? '',
+              lists.map(row => ({ value: row.id, label: row.title })),
+              listId => Message.UpdatedList({ draft: { ...draft, listId } }),
+            ),
+            h.span
+              .class('min-w-24')
+              .children(list ? audience(list.visibility) : undefined),
+            actionButton(h, {
+              size: 'sm',
+              variant: 'ghost',
+              class: 'min-h-11',
+              onClick: Message.ToggledDetails(),
+            }).children('فهرست تازه'),
+          )
       : undefined,
     draft.listId && !list
       ? InlineAlert(h, 'فهرست قبلی در دسترس نیست. مقصد تازه‌ای انتخاب کنید.')
@@ -414,21 +426,26 @@ const expenseOptions = (
     Message.UpdatedExpense({ draft: { ...draft, ...patch } })
 
   return h.div.class('grid min-w-0 gap-1 text-sm').children(
-    h.div.class('flex flex-wrap items-center justify-between gap-1').children(
-      h.span.children(
-        'تومان · ',
-        dateLabel(draft.day ?? props.today, props),
-        ' · مشترک با خانه',
+    h.div
+      .class('grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1 leading-5')
+      .children(
+        h.span.children(
+          'تومان · ',
+          dateLabel(draft.day ?? props.today, props),
+          ' · مشترک با خانه',
+        ),
+        actionButton(h, {
+          size: 'sm',
+          variant: 'ghost',
+          class: 'min-h-11',
+          onClick: Message.ToggledDetails(),
+        })
+          .attr('aria-expanded', model.details ? 'true' : 'false')
+          .children(
+            'جزئیات',
+            chevronDownIcon(h, model.details ? 'size-4 rotate-180' : 'size-4'),
+          ),
       ),
-      actionButton(h, {
-        size: 'sm',
-        variant: 'ghost',
-        class: 'min-h-11',
-        onClick: Message.ToggledDetails(),
-      })
-        .attr('aria-expanded', model.details ? 'true' : 'false')
-        .children('جزئیات', chevronDownIcon(h, 'size-4')),
-    ),
     categories.length
       ? h.div
           .attr('role', 'group')
@@ -547,21 +564,23 @@ const status = (h: H, model: CaptureModel, snapshot: SyncSnapshot) => {
   const refused = snapshot.failed > 0 && rejected(snapshot.mirror, receipt)
 
   return h.div
-    .key(receipt.id)
     .attr('role', refused ? 'alert' : 'status')
     .class(
-      'flex flex-wrap items-center gap-x-2 rounded-xl bg-primary/5 px-2 text-[0.8125rem] text-base-content/85',
+      'flex min-h-12 flex-wrap items-center gap-x-2 rounded-xl bg-primary/5 px-2 text-[0.8125rem] leading-5 text-base-content/85',
     )
     .children(
       h.span
-        .class('min-w-0 flex-1 wrap-anywhere py-1')
+        .class('grid min-w-0 flex-1 py-1')
         .children(
-          receipt.destination,
+          h.span
+            .class('truncate font-medium')
+            .attr('title', receipt.destination)
+            .children(receipt.destination),
           refused
-            ? ' · ارسال نشد. در مقصد بررسی کنید.'
+            ? 'ارسال نشد. در مقصد بررسی کنید.'
             : queued
-              ? ' · در صف ارسال'
-              : ' · ذخیره شد',
+              ? 'در صف ارسال'
+              : 'ذخیره شد',
         ),
       h.a
         .attr('href', receiptHref(receipt))
@@ -591,7 +610,7 @@ export const captureForm = (
   const inline = props.initialText !== undefined
   const modesShown = inline ? modes.slice(0, 2) : modes
 
-  return h.div
+  const form = h.div
     .class(
       'panel composer @container/capture relative grid min-w-0 grid-cols-1 gap-2 p-2.5 transition-[box-shadow,border-color] sm:gap-3 sm:p-4',
     )
@@ -602,7 +621,7 @@ export const captureForm = (
         .class(
           inline
             ? 'capture-modes grid grid-cols-2'
-            : 'capture-modes grid grid-cols-4 @max-[14rem]/capture:grid-cols-2',
+            : 'capture-modes grid grid-cols-4 @max-[16rem]/capture:grid-cols-2',
         )
         .children(
           modesShown.map(mode =>
@@ -611,13 +630,13 @@ export const captureForm = (
               .attr('type', 'button')
               .attr('aria-pressed', mode === kind ? 'true' : 'false')
               .class(
-                'flex min-h-11 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-xl text-sm font-medium wrap-anywhere transition-colors @min-[26rem]/capture:gap-2 @min-[26rem]/capture:text-[0.95rem]',
+                'flex min-h-11 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-xl text-sm font-medium transition-colors @min-[26rem]/capture:gap-2 @min-[26rem]/capture:text-[0.95rem]',
               )
               .on('click', Message.PickedKind({ kind: mode }))
               .children(
                 modeIcons[mode](
                   h,
-                  'size-[1.15rem] shrink-0 @max-[19rem]/capture:hidden',
+                  'size-[1.15rem] shrink-0 @max-[20.5rem]/capture:hidden',
                 ),
                 labels[mode],
               ),
@@ -643,7 +662,7 @@ export const captureForm = (
                     .attr('dir', value ? 'auto' : 'rtl')
                     .attr('autofocus', sheet ? '' : undefined)
                     .class(
-                      'field-input min-w-0 flex-1 text-base @max-[14rem]/capture:flex-auto @max-[14rem]/capture:basis-full',
+                      'field-input min-w-0 flex-1 resize-none text-base @max-[14rem]/capture:flex-auto @max-[14rem]/capture:basis-full',
                     )
                     .value(value)
                     .on('input', ({ value }) => Message.UpdatedValue({ value }))
@@ -681,7 +700,7 @@ export const captureForm = (
               actionButton(h, {
                 type: 'submit',
                 class:
-                  'ms-auto min-h-11 min-w-11 rounded-[0.65rem] px-2 @min-[30rem]/capture:px-4',
+                  'ms-auto min-h-11 min-w-14 self-start rounded-[0.65rem] px-2 @min-[30rem]/capture:min-w-28 @min-[30rem]/capture:px-4',
                 disabled:
                   !value.trim() ||
                   !!model.pending ||
@@ -721,8 +740,20 @@ export const captureForm = (
         ),
         Match.exhaustive,
       ),
-      InlineAlert(h, model.error ?? undefined),
-      status(h, model, snapshot),
+    )
+
+  // Let the receipt use the space between entry and agenda. The first save
+  // and undo should be no different from the tenth, even in a bottom sheet.
+  return h.div
+    .class('grid min-w-0 grid-cols-1 gap-1')
+    .children(
+      form,
+      h.div
+        .class('grid min-h-12 content-center gap-1')
+        .children(
+          status(h, model, snapshot),
+          InlineAlert(h, model.error ?? undefined),
+        ),
     )
 }
 

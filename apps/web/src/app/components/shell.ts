@@ -233,7 +233,7 @@ export const Shell = <M, RA, RC, RM, RF = never>(
           h.div
             .class(
               classNames(
-                'contents lg:sticky lg:top-0 lg:flex lg:h-dvh lg:shrink-0 lg:flex-col lg:border-e lg:border-base-300 lg:bg-base-100 lg:transition-[width]',
+                'contents lg:sticky lg:top-0 lg:flex lg:h-dvh lg:shrink-0 lg:flex-col lg:border-e lg:border-base-300 lg:bg-base-100',
                 config.isSidebarCollapsed ? 'lg:w-20' : 'lg:w-60',
               ),
             )
@@ -250,7 +250,7 @@ export const Shell = <M, RA, RC, RM, RF = never>(
                       classNames(
                         'min-w-0',
                         config.isSidebarCollapsed
-                          ? 'lg:[&>div]:flex-col lg:[&>div]:text-center'
+                          ? 'rail-actions lg:[&>div]:flex-col lg:[&>div]:text-center'
                           : 'lg:w-full lg:[&>div]:justify-around',
                       ),
                     )

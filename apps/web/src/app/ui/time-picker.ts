@@ -112,56 +112,64 @@ export const TimePicker = <Message>(
       key: part,
       props: { invalid, filled: value !== '' },
       view: field =>
-        field.root(h.div.class('grid min-w-0 gap-1 text-center')).children(
-          field
-            .label(h.label.class('text-xs font-medium text-base-content/75'))
-            .children(isHour ? 'ساعت' : 'دقیقه'),
-          Input(h, {
-            element: field.control(h.input),
-            props: { value: localizeDigits(value) },
-          })
-            .ref(Segment.at(part))
-            .attr('type', 'text')
-            .attr('dir', 'ltr')
-            .attr('inputmode', 'numeric')
-            .attr('autocomplete', 'off')
-            .attr('autofocus', config.autoFocus && isHour ? '' : undefined)
-            .attr('enterkeyhint', isHour ? 'next' : 'done')
-            .attr('placeholder', '––')
-            .class(
-              'field-input min-h-14 px-1 text-center text-2xl font-bold tabular-nums',
-            )
-            .on('input', edit)
-            .on('focus', config.onSelect(part))
-            .on('mousedown', config.onFocus(part), { preventDefault: true })
-            .on('click', config.onSelect(part))
-            .on('blur', () =>
-              !invalid && value.length === 1
-                ? config.onUpdate(replace(pad(value)))
-                : undefined,
-            )
-            .on('keydown', keydown, { preventDefault: true })
-            .on(
-              'paste',
-              ({ text }) => {
-                const digits = toLatinDigits(text.trim())
-                const full = /^(\d{1,2}):?(\d{2})$/.exec(digits)
-
-                if (full)
-                  return config.onUpdate(`${pad(full[1] ?? '')}:${full[2]}`)
-
-                return /^\d{1,2}$/.test(digits)
-                  ? config.onUpdate(replace(digits))
-                  : config.onUpdate(config.value)
-              },
-              { preventDefault: true },
+        field
+          .root(
+            h.div.class(
+              'grid min-w-0 grid-rows-[auto_auto_minmax(1rem,auto)] gap-1 text-center',
             ),
-          field
-            .error(
-              h.span.attr('dir', 'rtl').class('text-xs font-medium text-error'),
-            )
-            ?.children(isHour ? '۰ تا ۲۳' : '۰ تا ۵۹'),
-        ),
+          )
+          .children(
+            field
+              .label(h.label.class('text-xs font-medium text-base-content/75'))
+              .children(isHour ? 'ساعت' : 'دقیقه'),
+            Input(h, {
+              element: field.control(h.input),
+              props: { value: localizeDigits(value) },
+            })
+              .ref(Segment.at(part))
+              .attr('type', 'text')
+              .attr('dir', 'ltr')
+              .attr('inputmode', 'numeric')
+              .attr('autocomplete', 'off')
+              .attr('autofocus', config.autoFocus && isHour ? '' : undefined)
+              .attr('enterkeyhint', isHour ? 'next' : 'done')
+              .attr('placeholder', '––')
+              .class(
+                'field-input min-h-14 px-1 text-center text-2xl font-bold tabular-nums',
+              )
+              .on('input', edit)
+              .on('focus', config.onSelect(part))
+              .on('mousedown', config.onFocus(part), { preventDefault: true })
+              .on('click', config.onSelect(part))
+              .on('blur', () =>
+                !invalid && value.length === 1
+                  ? config.onUpdate(replace(pad(value)))
+                  : undefined,
+              )
+              .on('keydown', keydown, { preventDefault: true })
+              .on(
+                'paste',
+                ({ text }) => {
+                  const digits = toLatinDigits(text.trim())
+                  const full = /^(\d{1,2}):?(\d{2})$/.exec(digits)
+
+                  if (full)
+                    return config.onUpdate(`${pad(full[1] ?? '')}:${full[2]}`)
+
+                  return /^\d{1,2}$/.test(digits)
+                    ? config.onUpdate(replace(digits))
+                    : config.onUpdate(config.value)
+                },
+                { preventDefault: true },
+              ),
+            field
+              .error(
+                h.span
+                  .attr('dir', 'rtl')
+                  .class('text-xs font-medium text-error'),
+              )
+              ?.children(isHour ? '۰ تا ۲۳' : '۰ تا ۵۹'),
+          ),
     })
   }
 

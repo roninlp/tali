@@ -31,11 +31,24 @@ test('Today stores a shopping run, an expense, tasks and a private thought once'
   await page.goto('/today')
   await expect(syncStatus(page)).toHaveText('همگام')
   await field('چه کاری؟').click()
+  // The first receipt must fit without moving the next entry or the agenda.
+  const entryPositions = async () => {
+    const agenda = main.locator('.agenda')
+    return {
+      input: await field('چه کاری؟').boundingBox(),
+      submit: await submit.boundingBox(),
+      agendaTop: await agenda.evaluate(
+        element => element.getBoundingClientRect().top,
+      ),
+    }
+  }
+  const initial = await entryPositions()
   for (const task of tasks) {
     await field('چه کاری؟').fill(task)
     await field('چه کاری؟').press('Enter')
     await expect(main.getByText(task, { exact: true })).toBeVisible()
     await expect(field('چه کاری؟')).toBeFocused()
+    expect(await entryPositions()).toEqual(initial)
   }
   await button('خرید').click()
 

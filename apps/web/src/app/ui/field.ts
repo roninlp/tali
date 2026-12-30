@@ -33,8 +33,6 @@ export type TextFieldConfig<Message> = Readonly<{
   autoComplete?: string
   dir?: 'ltr' | 'rtl' | 'auto'
   placeholder?: string
-  /** Id of a `<datalist>` with suggestions for this input. */
-  listId?: string
   disabled?: boolean
   required?: boolean
   invalid?: boolean
@@ -56,7 +54,7 @@ export const textField = <Message>(
     },
     view: field =>
       field
-        .root(h.div.class(classNames('grid gap-1.5', config.class)))
+        .root(h.div.class(classNames('form-field grid gap-1.5', config.class)))
         .children(
           field.label(h.label).class(LABEL_CLASS).children(config.label),
           Input(h, {
@@ -70,7 +68,6 @@ export const textField = <Message>(
             .attr('autocomplete', config.autoComplete)
             .attr('dir', config.dir)
             .attr('placeholder', config.placeholder)
-            .attr('list', config.listId)
             .attr('required', config.required === true ? '' : undefined),
           config.hint === undefined
             ? undefined
@@ -113,7 +110,7 @@ export const textAreaField = <Message>(
     },
     view: field =>
       field
-        .root(h.div.class(classNames('grid gap-1.5', config.class)))
+        .root(h.div.class(classNames('form-field grid gap-1.5', config.class)))
         .children(
           field.label(h.label).class(LABEL_CLASS).children(config.label),
           field
@@ -178,7 +175,7 @@ export const passwordField = <Message>(
       filled: config.value !== '',
     },
     view: field =>
-      field.root(h.div.class('grid gap-1.5')).children(
+      field.root(h.div.class('form-field grid gap-1.5')).children(
         field.label(h.label).class(LABEL_CLASS).children(config.label),
         h.div
           .class('relative')
@@ -202,7 +199,7 @@ export const passwordField = <Message>(
               )
               .attr('aria-pressed', config.isVisible ? 'true' : 'false')
               .class(
-                'absolute inset-y-0 end-0 flex w-10 cursor-pointer items-center justify-center rounded-e-xl text-base-content/70 transition-colors hover:text-base-content focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-primary/25',
+                'absolute inset-y-0 end-0 flex w-11 cursor-pointer items-center justify-center rounded-e-xl text-base-content/70 transition-colors hover:text-base-content focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-primary/25',
               )
               .on('click', config.onToggleVisibility())
               .children(

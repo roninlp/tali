@@ -6,7 +6,6 @@ import { Html } from 'effect/ui/html'
 import { PushQuery, PushService } from '../data/push'
 import { AppRoute } from '../routes'
 import { actionButton } from '../ui/button'
-import { InlineAlert } from '../ui/feedback'
 import { remindersIcon, chevronRightIcon } from '../ui/icons'
 import { PageHeader } from '../ui/page'
 import { PushDiagnosticsRows } from '../ui/push-diagnostics'
@@ -154,28 +153,31 @@ const PushHealthPageDef = Html.component({
                   .children('برای هر دستگاه، اعلان‌ها را جداگانه تنظیم کنید.'),
               ),
               PushDiagnosticsRows(h, value),
-              InlineAlert(h, Option.getOrUndefined(value.maybeError)),
-              h.div.class('flex flex-wrap gap-2').children(
-                actionButton(h, {
-                  onClick: PushHealthMessage.ClickedEnablePush(),
-                  disabled: !canEnable,
-                  loading: value.isBusy && !isSubscribed,
-                }).children(
-                  isSubscribed ? 'بررسی و ثبت دوباره' : 'فعال‌سازی اعلان‌ها',
+              h.div
+                .class(
+                  'grid grid-cols-1 gap-2 sm:grid-cols-2 [&>button]:min-h-11',
+                )
+                .children(
+                  actionButton(h, {
+                    onClick: PushHealthMessage.ClickedEnablePush(),
+                    disabled: !canEnable,
+                    loading: value.isBusy && !isSubscribed,
+                  }).children(
+                    isSubscribed ? 'بررسی و ثبت دوباره' : 'فعال‌سازی اعلان‌ها',
+                  ),
+                  actionButton(h, {
+                    variant: 'ghost',
+                    onClick: PushHealthMessage.ClickedRefreshPush(),
+                    disabled: value.isBusy,
+                  }).children('تازه‌سازی وضعیت'),
+                  isSubscribed
+                    ? actionButton(h, {
+                        variant: 'ghost',
+                        onClick: PushHealthMessage.ClickedDisablePush(),
+                        disabled: value.isBusy,
+                      }).children('لغو اشتراک این دستگاه')
+                    : undefined,
                 ),
-                actionButton(h, {
-                  variant: 'ghost',
-                  onClick: PushHealthMessage.ClickedRefreshPush(),
-                  disabled: value.isBusy,
-                }).children('تازه‌سازی وضعیت'),
-                isSubscribed
-                  ? actionButton(h, {
-                      variant: 'ghost',
-                      onClick: PushHealthMessage.ClickedDisablePush(),
-                      disabled: value.isBusy,
-                    }).children('لغو اشتراک این دستگاه')
-                  : undefined,
-              ),
             )
         },
       }),

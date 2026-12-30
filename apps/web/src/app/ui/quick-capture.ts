@@ -10,7 +10,7 @@ import {
   type CaptureDrafts,
   type CaptureKind,
 } from '../../lib/quick-capture'
-import { MirrorQuery } from '../data/sync'
+import { initialSnapshot, MirrorQuery } from '../data/sync'
 import { actionButton } from './button'
 import { captureForm, capturePicker } from './capture-form'
 import {
@@ -27,6 +27,7 @@ import {
   listKey,
 } from './capture-state'
 import { plusIcon, closeIcon } from './icons'
+import { DIALOG_VIEWPORT_CLASS } from './popup'
 
 /** Clear one-shot options together with the text. A delayed receipt must
  * never reach back into an already edited draft, including a new category. */
@@ -311,76 +312,84 @@ export const QuickCaptureNoDeps = Html.component({
   view: (h, model) => {
     const snapshot = h.queries.mirror
 
-    if (!AsyncResult.isSuccess(snapshot))
-      return h.p.attr('role', 'status').children('در حال آماده‌سازی…')
+    // The parent agenda can paint a frame before this child's mirror query.
+    // Use the real responsive form for that frame, with interaction disabled.
+    const current = AsyncResult.isSuccess(snapshot)
+      ? snapshot.value
+      : initialSnapshot()
 
+    const ready = current.status === 'ready'
     const inline = h.props.initialText !== undefined
-    const form = () => captureForm(h, model, h.props, snapshot.value)
+    const form = () => captureForm(h, model, h.props, current)
 
-    return h.div.class('min-w-0').children(
-      model.sheet
-        ? h.div.style({ height: model.height + 'px' })
-        : inline
-          ? form()
-          : h.div.onMount(ObserveEntry({})).children(form()),
-      !inline && model.offscreen && !model.sheet
-        ? actionButton(h, {
-            ariaLabel: 'افزودن سریع',
-            onClick: Message.RequestedEntry(),
-            class:
-              'fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] end-4 z-40 size-12 rounded-2xl shadow-lg lg:bottom-6',
-          }).children(plusIcon(h, 'size-6'))
-        : undefined,
-      Dialog(h, {
-        key: 'capture-sheet',
-        props: { open: model.sheet },
-        onEmit: {
-          RequestedOpen: () => undefined,
-          RequestedClose: () => Message.DismissedEntry(),
-          Settled: () => undefined,
-        },
-        view: dialog =>
-          h.div.class('contents').children(
-            dialog.portal(h.div)?.children(
-              dialog.backdrop(h.div.class('app-dialog-backdrop')),
-              dialog
-                .viewport(
-                  h.div
-                    .class(
-                      'fixed inset-0 z-[80] grid items-end justify-items-center sm:items-center sm:p-4',
-                    )
-                    .onMount(FitCaptureSheet({})),
-                )
-                .children(
-                  dialog
-                    .popup(
-                      h.div.class(
-                        'app-dialog-popup app-dialog-sheet float-card grid max-h-[min(90dvh,var(--capture-height,90dvh))] w-full min-w-0 max-w-xl gap-2 overflow-y-auto rounded-t-3xl p-3 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:rounded-2xl',
+    return h.div
+      .class('min-w-0')
+      .attr('inert', ready ? undefined : '')
+      .attr('aria-busy', ready ? undefined : 'true')
+      .children(
+        model.sheet
+          ? h.div.style({ height: model.height + 'px' })
+          : inline
+            ? form()
+            : h.div.onMount(ObserveEntry({})).children(form()),
+        !inline && model.offscreen && !model.sheet
+          ? actionButton(h, {
+              ariaLabel: 'افزودن سریع',
+              onClick: Message.RequestedEntry(),
+              class:
+                'fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] end-4 z-40 size-12 rounded-2xl shadow-lg lg:bottom-6',
+            }).children(plusIcon(h, 'size-6'))
+          : undefined,
+        Dialog(h, {
+          key: 'capture-sheet',
+          props: { open: model.sheet },
+          onEmit: {
+            RequestedOpen: () => undefined,
+            RequestedClose: () => Message.DismissedEntry(),
+            Settled: () => undefined,
+          },
+          view: dialog =>
+            h.div.class('contents').children(
+              dialog.portal(h.div)?.children(
+                dialog.backdrop(h.div.class('app-dialog-backdrop')),
+                dialog
+                  .viewport(
+                    h.div
+                      .class(DIALOG_VIEWPORT_CLASS)
+                      .onMount(FitCaptureSheet({})),
+                  )
+                  .children(
+                    dialog
+                      .popup(
+                        h.div.class(
+                          'app-dialog-popup app-dialog-sheet float-card grid max-h-[min(90dvh,var(--capture-height,90dvh))] w-full min-w-0 sm:max-w-xl gap-2 overflow-y-auto overscroll-contain rounded-b-none rounded-t-3xl p-3 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:rounded-2xl',
+                        ),
+                      )
+                      .children(
+                        h.div
+                          .class('flex items-center justify-between')
+                          .children(
+                            dialog
+                              .title(h.h2.class('m-0 text-lg font-bold'))
+                              .children('افزودن سریع'),
+                            dialog
+                              .close(
+                                actionButton(h, {
+                                  variant: 'ghost',
+                                  square: true,
+                                  ariaLabel: 'بستن',
+                                }),
+                              )
+                              .children(closeIcon(h, 'size-5')),
+                          ),
+                        model.sheet ? form() : undefined,
                       ),
-                    )
-                    .children(
-                      h.div.class('flex items-center justify-between').children(
-                        dialog
-                          .title(h.h2.class('m-0 text-lg font-bold'))
-                          .children('افزودن سریع'),
-                        dialog
-                          .close(
-                            actionButton(h, {
-                              variant: 'ghost',
-                              square: true,
-                              ariaLabel: 'بستن',
-                            }),
-                          )
-                          .children(closeIcon(h, 'size-5')),
-                      ),
-                      model.sheet ? form() : undefined,
-                    ),
-                ),
+                  ),
+              ),
             ),
-          ),
-      }),
-      capturePicker(h, model, h.props),
-    )
+        }),
+        capturePicker(h, model, h.props),
+      )
   },
 })
 

@@ -48,6 +48,7 @@ import {
   remindersIcon,
 } from '../ui/icons'
 import { PageHeader } from '../ui/page'
+import { selectPlacement } from '../ui/popup'
 
 /**
  * The `/reminders` inbox, ported to Effect UI.
@@ -278,7 +279,7 @@ const VIEW_ITEMS = [
 ]
 
 const SEGMENTED_OPTION_CLASS =
-  'segmented-option aria-checked:bg-base-100 aria-checked:font-semibold aria-checked:text-base-content aria-checked:shadow-panel'
+  'segmented-option min-h-11 px-2.5 text-sm aria-checked:bg-base-100 aria-checked:font-semibold aria-checked:text-base-content aria-checked:shadow-panel'
 
 const RemindersPageDef = Html.component({
   name: 'RemindersPage',
@@ -288,6 +289,7 @@ const RemindersPageDef = Html.component({
     isSnoozeOpen: Schema.Boolean,
     maybeBusyDispatchId: Schema.Option(Schema.String),
     maybeActionError: Schema.Option(Schema.String),
+    maybeErrorTarget: Schema.Option(Schema.String),
     visibilityOverrides: Schema.Array(VisibilityOverride),
   }),
   message: RemindersMessage,
@@ -314,6 +316,7 @@ const snoozePicker = <M>(
       open: model.isSnoozeOpen,
       value: String(model.snoozeMinutes),
       items: SNOOZE_ITEMS,
+      ...selectPlacement,
     },
     onEmit: {
       RequestedOpen: () => messages.onOpen,
@@ -322,14 +325,14 @@ const snoozePicker = <M>(
       Settled: () => undefined,
     },
     view: select =>
-      h.div.class('flex items-center gap-2').children(
+      h.div.class('flex min-w-0 flex-wrap items-center gap-2').children(
         select
           .label(h.div.class('text-sm font-medium text-base-content/75'))
           .children('مدت تعویق'),
         h.div.children(
           select
             .trigger(
-              h.button.attr('type', 'button').class('btn btn-outline min-h-11'),
+              h.button.attr('type', 'button').class('listbox-trigger min-h-11'),
             )
             .children(
               clockIcon(h, 'size-4 text-secondary'),
@@ -339,7 +342,7 @@ const snoozePicker = <M>(
           select.positioner(h.div).children(
             select
               .popup(h.div)
-              .class('float-card w-40 p-1')
+              .class('select-panel')
               .children(
                 SNOOZE_ITEMS.map(item =>
                   select
@@ -456,6 +459,7 @@ const row = <M>(
   isBusy: boolean,
   isHistory: boolean,
   isResponding: boolean,
+  error: string | undefined,
   handlers: {
     readonly onRespond: (response: DispatchResponse) => M
     readonly onToggleVisibility: (visibility: ReminderVisibility) => M
@@ -473,27 +477,21 @@ const row = <M>(
               ? 'grid size-10 flex-none place-items-center rounded-2xl bg-error/10 text-error'
               : 'grid size-10 flex-none place-items-center rounded-2xl bg-secondary/10 text-secondary',
           )
-          .children(alarmIcon(h, 'size-5')),
+          .children(
+            isBusy
+              ? h.span.class('spinner spinner-sm')
+              : alarmIcon(h, 'size-5'),
+          ),
         h.div
           .class('grid min-w-0 flex-1 grid-cols-1 gap-1.5')
           .children(
-            h.div
-              .class(
-                'flex flex-wrap items-center justify-between gap-x-3 gap-y-1',
-              )
-              .children(
-                h.h2
-                  .class(
-                    'm-0 text-[1.0625rem] leading-7 font-bold wrap-anywhere',
-                  )
-                  .children(item.title),
-                h.time
-                  .attr('datetime', item.dispatch.scheduledFor)
-                  .class(
-                    'text-sm font-medium text-base-content/75 tabular-nums',
-                  )
-                  .children(formatReminderInstant(item.dispatch.scheduledFor)),
-              ),
+            h.h2
+              .class('m-0 text-[1.0625rem] leading-7 font-bold wrap-anywhere')
+              .children(h.bdi.children(item.title)),
+            h.time
+              .attr('datetime', item.dispatch.scheduledFor)
+              .class('text-sm font-medium text-base-content/75 tabular-nums')
+              .children(formatReminderInstant(item.dispatch.scheduledFor)),
             metadata(h, item, visibility),
           ),
       ),
@@ -515,27 +513,34 @@ const row = <M>(
                     .class('text-base-content/75 tabular-nums')
                     .children(formatRespondedAt(item.dispatch.respondedAt)),
                 )
-            : h.div.class('flex flex-wrap items-center gap-1.5').children(
-                actionButton(h, {
-                  onClick: handlers.onRespond('done'),
-                  class: 'min-h-11 px-2.5',
-                  disabled: isResponding,
-                }).children(isBusy ? 'در حال ثبت…' : 'انجام شد'),
-                actionButton(h, {
-                  onClick: handlers.onRespond('snooze'),
-                  variant: 'outline',
-                  class: 'min-h-11 px-2.5',
-                  disabled: isResponding,
-                }).children('به تعویق'),
-                actionButton(h, {
-                  onClick: handlers.onRespond('dismiss'),
-                  variant: 'ghost',
-                  class: 'min-h-11 px-2.5',
-                  disabled: isResponding,
-                }).children('کنار گذاشتن'),
-              ),
+            : h.div
+                .class('flex w-full flex-wrap items-center gap-1.5 sm:w-auto')
+                .children(
+                  h.span
+                    .attr('role', 'status')
+                    .class('sr-only')
+                    .children(isBusy ? 'در حال ثبت…' : ''),
+                  actionButton(h, {
+                    onClick: handlers.onRespond('done'),
+                    class: 'min-h-11 px-2.5',
+                    disabled: isResponding,
+                  }).children('انجام شد'),
+                  actionButton(h, {
+                    onClick: handlers.onRespond('snooze'),
+                    variant: 'outline',
+                    class: 'min-h-11 px-2.5',
+                    disabled: isResponding,
+                  }).children('به تعویق'),
+                  actionButton(h, {
+                    onClick: handlers.onRespond('dismiss'),
+                    variant: 'ghost',
+                    class: 'min-h-11 px-2.5',
+                    disabled: isResponding,
+                  }).children('کنار گذاشتن'),
+                ),
           visibilityControl(h, visibility, isBusy, handlers.onToggleVisibility),
         ),
+      InlineAlert(h, error),
     )
 
 export const RemindersPageNoDeps = RemindersPageDef.make({
@@ -545,6 +550,7 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
     isSnoozeOpen: false,
     maybeBusyDispatchId: Option.none(),
     maybeActionError: Option.none(),
+    maybeErrorTarget: Option.none(),
     visibilityOverrides: [],
   }),
 
@@ -578,6 +584,7 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
     FailedSetVisibility: ($, { message, reminderId }) =>
       $.evolve({
         maybeActionError: Option.some(message),
+        maybeErrorTarget: Option.some(reminderId),
         visibilityOverrides: Array.filter(
           $.model.visibilityOverrides,
           override => override.reminderId !== reminderId,
@@ -613,6 +620,7 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
       $.evolve({
         maybeBusyDispatchId: Option.none(),
         maybeActionError: Option.some(message),
+        maybeErrorTarget: $.model.maybeBusyDispatchId,
       }),
   },
 
@@ -651,7 +659,6 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
               ),
         }),
       }),
-      InlineAlert(h, Option.getOrUndefined(model.maybeActionError)),
       AsyncResult.match(h.queries.inbox, {
         onInitial: () =>
           h.p
@@ -669,6 +676,7 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
               'panel grid justify-items-center gap-3 px-5 py-10 text-center sm:py-14',
             )
             .children(
+              InlineAlert(h, Option.getOrUndefined(model.maybeActionError)),
               h.span
                 .attr('aria-hidden', 'true')
                 .class(
@@ -692,9 +700,19 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
                 onClick: RemindersMessage.ClickedRetryInbox(),
               }).children('تلاش دوباره'),
             ),
-        onSuccess: ({ value }) =>
-          value.length === 0
-            ? EmptyState(h, {
+        onSuccess: ({ value }) => {
+          const error = Option.getOrUndefined(model.maybeActionError)
+
+          const errorTarget = value.find(
+            item =>
+              Option.contains(model.maybeErrorTarget, item.dispatch.id) ||
+              Option.contains(model.maybeErrorTarget, item.reminderId),
+          )
+
+          if (value.length === 0) {
+            return [
+              InlineAlert(h, error),
+              EmptyState(h, {
                 title: model.isHistory
                   ? 'هنوز تاریخچه‌ای ندارید'
                   : 'یادآوری بی‌پاسخی نیست',
@@ -702,53 +720,59 @@ export const RemindersPageNoDeps = RemindersPageDef.make({
                   ? 'پاسخ‌های ثبت‌شده به یادآوری‌ها اینجا می‌آیند.'
                   : 'اگر یادآوری را از دست بدهید، می‌توانید اینجا به آن پاسخ دهید.',
                 icon: remindersIcon(h, 'size-6'),
-              })
-            : h.div.class('grid min-w-0 grid-cols-1 gap-3').children(
-                h.div
-                  .class('flex flex-wrap items-center justify-between gap-2')
-                  .children(
-                    h.p
-                      .class('m-0 text-sm font-medium text-base-content/75')
-                      .children(`${localizeDigits(value.length)} یادآور`),
-                    model.isHistory
-                      ? undefined
-                      : snoozePicker(h, model, {
-                          onOpen: RemindersMessage.RequestedOpenSnooze(),
-                          onClose: RemindersMessage.RequestedCloseSnooze(),
-                          onPick: minutes =>
-                            RemindersMessage.PickedSnoozeMinutes({ minutes }),
-                        }),
-                  ),
-                h.ul
-                  .class('m-0 grid min-w-0 grid-cols-1 list-none gap-3 p-0')
-                  .children(
-                    value.map(item =>
-                      row(
-                        h,
-                        item,
-                        visibilityOf(model.visibilityOverrides, item),
-                        Option.contains(
-                          model.maybeBusyDispatchId,
-                          item.dispatch.id,
-                        ),
-                        model.isHistory,
-                        Option.isSome(model.maybeBusyDispatchId),
-                        {
-                          onRespond: response =>
-                            RemindersMessage.ClickedRespond({
-                              dispatchId: item.dispatch.id,
-                              response,
-                            }),
-                          onToggleVisibility: visibility =>
-                            RemindersMessage.ToggledReminderVisibility({
-                              reminderId: item.reminderId,
-                              visibility,
-                            }),
-                        },
-                      ),
-                    ),
-                  ),
+              }),
+            ]
+          }
+
+          return h.div.class('grid min-w-0 grid-cols-1 gap-3').children(
+            h.div
+              .class('flex flex-wrap items-center justify-between gap-2')
+              .children(
+                h.p
+                  .class('m-0 text-sm font-medium text-base-content/75')
+                  .children(`${localizeDigits(value.length)} یادآور`),
+                model.isHistory
+                  ? undefined
+                  : snoozePicker(h, model, {
+                      onOpen: RemindersMessage.RequestedOpenSnooze(),
+                      onClose: RemindersMessage.RequestedCloseSnooze(),
+                      onPick: minutes =>
+                        RemindersMessage.PickedSnoozeMinutes({ minutes }),
+                    }),
               ),
+            errorTarget ? undefined : InlineAlert(h, error),
+            h.ul
+              .class('m-0 grid min-w-0 grid-cols-1 list-none gap-3 p-0')
+              .children(
+                value.map(item =>
+                  row(
+                    h,
+                    item,
+                    visibilityOf(model.visibilityOverrides, item),
+                    Option.contains(
+                      model.maybeBusyDispatchId,
+                      item.dispatch.id,
+                    ),
+                    model.isHistory,
+                    Option.isSome(model.maybeBusyDispatchId),
+                    item === errorTarget ? error : undefined,
+                    {
+                      onRespond: response =>
+                        RemindersMessage.ClickedRespond({
+                          dispatchId: item.dispatch.id,
+                          response,
+                        }),
+                      onToggleVisibility: visibility =>
+                        RemindersMessage.ToggledReminderVisibility({
+                          reminderId: item.reminderId,
+                          visibility,
+                        }),
+                    },
+                  ),
+                ),
+              ),
+          )
+        },
       }),
     )
   },

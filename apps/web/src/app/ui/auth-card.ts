@@ -7,6 +7,7 @@ export const AuthCard = <M, C extends View.Children<M>>(
   options: {
     readonly title: string
     readonly subtitle: string
+    readonly error?: string | undefined
     readonly children: C
   },
 ) =>
@@ -38,9 +39,18 @@ export const AuthCard = <M, C extends View.Children<M>>(
                   h.h1
                     .class('m-0 text-3xl font-extrabold')
                     .children(options.title),
-                  h.p
-                    .class('m-0 text-sm leading-7 text-base-content/70')
-                    .children(options.subtitle),
+                  options.error === undefined
+                    ? h.p
+                        .class(
+                          'm-0 min-h-14 text-sm leading-7 text-base-content/70',
+                        )
+                        .children(options.subtitle)
+                    : h.p
+                        .attr('role', 'alert')
+                        .class(
+                          'm-0 min-h-14 text-sm font-medium leading-7 text-error',
+                        )
+                        .children(options.error),
                 ),
               options.children,
             ),

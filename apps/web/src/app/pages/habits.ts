@@ -87,6 +87,7 @@ import {
 } from '../ui/icons'
 import { PageHeader } from '../ui/page'
 import { JalaliPicker, pickerDisplayValue, pickerTrigger } from '../ui/picker'
+import { DIALOG_POPUP_CLASS, DIALOG_VIEWPORT_CLASS } from '../ui/popup'
 
 /**
  * `/habits`, ported from the Foldkit Submodel to Effect UI.
@@ -577,22 +578,16 @@ const ratePercent = (stats: StreakResult): number | null => {
 
 // ── Shared classes ────────────────────────────────────────────────────────
 
-const DIALOG_POPUP_CLASS =
-  'app-dialog-popup app-dialog-sheet panel grid max-h-[calc(100dvh-1rem)] w-full max-w-lg gap-3 overflow-y-auto rounded-b-none rounded-t-3xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-lift sm:rounded-2xl sm:p-5'
-
-const DIALOG_VIEWPORT_CLASS =
-  'fixed inset-0 z-[80] grid place-items-end p-0 sm:place-items-center sm:p-4'
-
-const SEGMENTED_OPTION_CLASS = 'segmented-option min-h-10 min-w-0 px-2'
+const SEGMENTED_OPTION_CLASS = 'segmented-option min-h-11 min-w-0 px-2'
 
 const WEEKDAY_CLASS =
   'grid min-h-11 min-w-0 place-items-center rounded-xl border border-base-300 bg-base-100 p-0 text-[0.8rem] text-base-content/70 transition-colors hover:border-base-content/20 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:font-bold aria-pressed:text-primary'
 
 const ICON_CHOICE_CLASS =
-  'inline-flex size-10 flex-none items-center justify-center rounded-full border border-base-300 bg-base-100 p-0 text-[1.05rem] text-base-content/70 transition-colors hover:border-base-content/25 aria-checked:border-primary aria-checked:bg-primary/10 aria-checked:text-primary'
+  'inline-flex size-11 flex-none items-center justify-center rounded-full border border-base-300 bg-base-100 p-0 text-[1.05rem] text-base-content/70 transition-colors hover:border-base-content/25 aria-checked:border-primary aria-checked:bg-primary/10 aria-checked:text-primary'
 
 const SWATCH_CLASS =
-  'size-9 flex-none cursor-pointer rounded-full border-2 border-transparent p-0 ring-1 ring-base-300 ring-inset transition-shadow aria-checked:border-base-content aria-checked:ring-2 aria-checked:ring-base-100 aria-checked:ring-inset'
+  'grid size-11 cursor-pointer place-items-center rounded-full border border-transparent bg-transparent p-0 hover:border-base-content/30 aria-checked:border-base-content'
 
 const HEAT_CELL_CLASS =
   'grid aspect-square min-h-8 w-full place-items-center rounded-lg border border-transparent bg-base-200 p-0 text-[0.82rem] font-semibold text-base-content/85 tabular-nums transition-colors data-[status=done]:bg-success data-[status=done]:text-success-content data-[status=partial]:bg-warning data-[status=partial]:text-warning-content data-[status=missed]:bg-error data-[status=missed]:text-error-content data-[outside=true]:border-dashed data-[outside=true]:border-base-content/40 data-[outside=true]:data-[status=blank]:bg-transparent data-[outside=true]:data-[status=blank]:font-normal aria-[current=date]:ring-2 aria-[current=date]:ring-primary aria-[current=date]:ring-offset-1 aria-[current=date]:ring-offset-base-100'
@@ -763,6 +758,7 @@ const reminderField = (h: Html.H<HabitsMessage>, model: HabitsModel) =>
   h.div.class('grid gap-1.5').children(
     pickerTrigger(h, {
       id: 'habit-reminder-time',
+      mode: 'time',
       label: 'زمان یادآوری (اختیاری)',
       placeholder: 'انتخاب ساعت',
       value: pickerDisplayValue('time', model.reminderTime) ?? '',
@@ -802,7 +798,9 @@ const iconField = (h: Html.H<HabitsMessage>, model: HabitsModel) => {
           .root(
             h.div
               .attr('aria-label', 'نشان عادت')
-              .class('flex flex-wrap gap-1.5'),
+              .class(
+                'grid grid-cols-4 justify-items-center gap-1.5 sm:grid-cols-8',
+              ),
           )
           .children(
             choices.map(choice =>
@@ -839,17 +837,29 @@ const colorField = (h: Html.H<HabitsMessage>, model: HabitsModel) =>
       view: group =>
         group
           .root(
-            h.div.attr('aria-label', 'رنگ عادت').class('flex flex-wrap gap-2'),
+            h.div
+              .attr('aria-label', 'رنگ عادت')
+              .class(
+                'grid grid-cols-6 justify-items-center gap-0.5 sm:max-w-xs',
+              ),
           )
           .children(
             HABIT_COLORS.map(entry =>
-              group.radio({
-                element: h.button
-                  .class(SWATCH_CLASS)
-                  .attr('aria-label', `رنگ ${entry.label}`)
-                  .attr('style', `background: ${entry.value}`),
-                value: entry.value,
-              }),
+              group
+                .radio({
+                  element: h.button
+                    .class(SWATCH_CLASS)
+                    .attr('aria-label', `رنگ ${entry.label}`),
+                  value: entry.value,
+                })
+                .children(
+                  h.span
+                    .attr('aria-hidden', 'true')
+                    .attr('style', `background: ${entry.value}`)
+                    .class(
+                      'size-8 rounded-full ring-1 ring-base-content/15 ring-inset',
+                    ),
+                ),
             ),
           ),
     }),
@@ -880,21 +890,19 @@ const habitFormDialog = (h: Html.H<HabitsMessage>, model: HabitsModel) => {
             dialog.popup(h.div.class(DIALOG_POPUP_CLASS)).children(
               dialog
                 .title(h.h2.class('m-0 text-lg font-bold'))
-                .children(isEditing ? `ویرایش «${model.title}»` : 'عادت تازه'),
+                .children(isEditing ? 'ویرایش عادت' : 'عادت تازه'),
               dialog
                 .description(
                   h.p.class('m-0 text-sm leading-7 text-base-content/70'),
                 )
-                .children(
-                  'عنوان، فراوانی و یادآور را انتخاب کنید. هر تغییر اول روی همین دستگاه ذخیره می‌شود.',
-                ),
+                .children('روزهای انجام عادت و زمان یادآوری را مشخص کنید.'),
               Form(h, {
                 key: 'habits-form',
                 onEmit: {
                   Submitted: () => HabitsMessage.SubmittedHabitForm(),
                 },
                 view: form =>
-                  form.root(h.form.class('grid gap-3')).children(
+                  form.root(h.form.class('grid min-w-0 gap-4')).children(
                     textField(h, {
                       key: 'habit-title',
                       id: 'habit-title',
@@ -924,16 +932,22 @@ const habitFormDialog = (h: Html.H<HabitsMessage>, model: HabitsModel) => {
                     reminderField(h, model),
                     iconField(h, model),
                     colorField(h, model),
-                    h.div.class('flex justify-end gap-2').children(
-                      Button(h, {
-                        element: dialog.close(h.button.class('btn btn-ghost')),
-                      }).children('انصراف'),
-                      actionButton(h, {
-                        type: 'submit',
-                        loading: model.isSaving,
-                        disabled: model.title.trim() === '',
-                      }).children(isEditing ? 'ذخیرهٔ عادت' : 'افزودن عادت'),
-                    ),
+                    h.div
+                      .class(
+                        'flex flex-wrap justify-end gap-2 border-t border-base-300 pt-3',
+                      )
+                      .children(
+                        Button(h, {
+                          element: dialog.close(
+                            h.button.class('btn btn-ghost'),
+                          ),
+                        }).children('انصراف'),
+                        actionButton(h, {
+                          type: 'submit',
+                          loading: model.isSaving,
+                          disabled: model.title.trim() === '',
+                        }).children(isEditing ? 'ذخیرهٔ عادت' : 'افزودن عادت'),
+                      ),
                   ),
               }),
             ),
@@ -1310,13 +1324,10 @@ const habitCard = (
                 h.span.children(
                   habitFrequencyLabel(habit.frequency, model.digits),
                 ),
-                h.span
-                  .attr('aria-hidden', 'true')
-                  .class('size-1 rounded-full bg-base-content/35'),
                 habit.reminderTime === null
                   ? undefined
                   : h.span.children(
-                      `یادآور ${localizeDigits(habit.reminderTime, model.digits)}`,
+                      `· یادآور ${localizeDigits(habit.reminderTime, model.digits)}`,
                     ),
                 h.span
                   .class('text-base-content/75')
@@ -1352,7 +1363,12 @@ const habitCard = (
       ),
       h.div.class('flex flex-wrap items-center gap-1.5').children(
         h.span
-          .class(HABIT_STATUS_BADGE_CLASS[statusTone])
+          .class(
+            classNames(
+              HABIT_STATUS_BADGE_CLASS[statusTone],
+              'min-w-16 justify-center',
+            ),
+          )
           .children(habitStatusLabel(status)),
         h.details.class('group min-w-0').children(
           h.summary
@@ -1381,12 +1397,10 @@ const habitCard = (
             ),
           ),
         ),
-        isPending
-          ? h.span
-              .attr('aria-label', 'در انتظار همگام‌سازی')
-              .class('ms-auto text-xs text-base-content/75')
-              .children('در انتظار')
-          : undefined,
+        h.span
+          .attr('role', 'status')
+          .class('ms-auto min-w-16 text-end text-xs text-base-content/75')
+          .children(isPending ? 'در انتظار' : ''),
         habit.hasSyncError
           ? h.span
               .class('badge badge-error badge-sm')
@@ -1455,7 +1469,7 @@ const habitCard = (
           h.details.class('group min-w-0 flex-1').children(
             h.summary
               .class(
-                'flex min-h-11 cursor-pointer items-center justify-end gap-1 px-2 text-sm font-medium text-base-content/75 hover:text-primary',
+                'flex min-h-11 cursor-pointer items-center justify-end gap-1 rounded-xl px-2 text-sm font-medium text-base-content/75 hover:bg-base-200 hover:text-primary group-open:text-primary',
               )
               .children(
                 'مدیریت',
@@ -1466,7 +1480,8 @@ const habitCard = (
               .children(
                 actionButton(h, {
                   variant: 'ghost',
-                  size: 'xs',
+                  size: 'sm',
+                  class: 'min-h-11',
                   ariaLabel: `ویرایش ${habit.title}`,
                   onClick: HabitsMessage.RequestedOpenEdit({
                     habitId: habit.id,
@@ -1475,7 +1490,8 @@ const habitCard = (
                 isOwner
                   ? actionButton(h, {
                       variant: 'ghost',
-                      size: 'xs',
+                      size: 'sm',
+                      class: 'min-h-11',
                       ariaLabel:
                         habit.visibility === 'shared'
                           ? `خصوصی کردن ${habit.title}`
@@ -1487,8 +1503,8 @@ const habitCard = (
                   : undefined,
                 actionButton(h, {
                   variant: 'ghost',
-                  size: 'xs',
-                  class: 'text-error',
+                  size: 'sm',
+                  class: 'min-h-11 text-error',
                   ariaLabel: `حذف ${habit.title}`,
                   onClick: HabitsMessage.ClickedDeleteHabit({
                     habitId: habit.id,
@@ -1575,12 +1591,18 @@ const habitsPageView = (
         onClick: HabitsMessage.RequestedOpenCreate({}),
       }).children(plusIcon(h, 'size-4'), 'عادت تازه'),
     }),
-    snapshot.isOnline && snapshot.pending === 0
-      ? undefined
-      : h.p
-          .attr('role', 'status')
-          .class('m-0 text-xs leading-6 text-warning')
-          .children(sourceText(snapshot, model.digits)),
+    h.p
+      .attr('role', 'status')
+      .class('m-0 min-h-6 text-xs leading-6 text-warning')
+      .children(
+        h.span
+          .key(snapshot.isOnline ? 'online' : 'offline')
+          .children(
+            snapshot.isOnline && snapshot.pending === 0
+              ? ''
+              : sourceText(snapshot, model.digits),
+          ),
+      ),
     InlineAlert(h, Option.getOrUndefined(model.maybePageError)),
     h.section.class('grid min-w-0 grid-cols-1 gap-4').children(
       snapshot.mirror.habits.length === 0
@@ -2031,7 +2053,9 @@ export const HabitsPageNoDeps = HabitsPageDef.make({
             )
         }
 
-        if (value.status !== 'ready') {
+        // The mirror and the clock start independently. A warm mirror can
+        // arrive first and would briefly show the wrong day or month.
+        if (value.status !== 'ready' || model.now === 0) {
           return h.p
             .class(
               'm-0 flex items-center gap-2 text-sm leading-7 text-base-content/70',

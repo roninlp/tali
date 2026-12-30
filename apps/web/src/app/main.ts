@@ -26,11 +26,25 @@ const devTools = import.meta.env.DEV
     )
   : Layer.empty
 
-const Main = BrowserHost.mount(
-  App,
-  appProps,
-  document.getElementById('root')!,
-).pipe(
+const root = document.getElementById('root')!
+
+// The font preloads alongside the module graph. Give the browser a short
+// window to decode it before mounting, then keep the same metrics throughout
+// the session, even when a new font weight is first used on a later route.
+const prepareFont = document.fonts
+  ? Effect.tryPromise(() => document.fonts.load('16px Vazirmatn', 'تالی')).pipe(
+      Effect.tap(faces =>
+        Effect.sync(() => {
+          if (faces.length > 0)
+            document.documentElement.dataset.font = 'vazirmatn'
+        }),
+      ),
+      Effect.timeoutOption(80),
+      Effect.ignore,
+    )
+  : Effect.void
+
+const Main = BrowserHost.mount(App, appProps, root).pipe(
   Layer.provide([
     BrowserRouter.layer({ routes: AppRoute }),
     SessionStore.layer,
@@ -70,4 +84,4 @@ window.addEventListener('vite:preloadError', event => {
   }
 })
 
-Layer.launch(Main).pipe(Effect.runFork)
+prepareFont.pipe(Effect.andThen(Layer.launch(Main)), Effect.runFork)

@@ -38,7 +38,9 @@ const page = Effect.gen(function* () {
 it.effect('shows all four destinations before the first keystroke', () =>
   Effect.gen(function* () {
     const scene = yield* HtmlScene.make(QuickCaptureNoDeps, props)
-    scene.loaded('mirror', snapshot).expectMount(ObserveEntry({}))
+    scene.expect(HtmlLocator.placeholder('چه کاری؟')).toExist()
+    scene.expectMount(ObserveEntry({}))
+    scene.loaded('mirror', snapshot)
 
     for (const name of ['کار', 'خرید', 'هزینه', 'یادداشت']) {
       scene.expect(HtmlLocator.role('button', { name })).toExist()

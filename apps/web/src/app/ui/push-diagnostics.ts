@@ -70,9 +70,7 @@ const statusRow = <M>(
         .children(
           h.span.class('text-sm leading-7').children(label),
           h.span
-            .class(
-              `inline-flex items-center gap-1.5 text-[0.82rem] ${toneClass.text}`,
-            )
+            .class(`inline-flex items-center gap-1.5 text-sm ${toneClass.text}`)
             .children(
               h.span
                 .attr('aria-hidden', 'true')
@@ -83,7 +81,7 @@ const statusRow = <M>(
       maybeHint === undefined
         ? undefined
         : h.span
-            .class('text-[0.72rem] leading-6 text-base-content/70')
+            .class('text-[0.8125rem] leading-6 text-base-content/70')
             .children(maybeHint),
     )
 }
@@ -102,6 +100,8 @@ export const PushDiagnosticsRows = <M>(
   const isConfigured = snapshot.publicKey !== ''
   const isSubscribed = Option.isSome(snapshot.subscription)
 
+  const problem = Option.getOrUndefined(snapshot.maybeError)
+
   const firstStep = !snapshot.environment.isSecure
     ? 'تالی را با اتصال امن باز کنید.'
     : !snapshot.isSupported
@@ -116,10 +116,11 @@ export const PushDiagnosticsRows = <M>(
 
   return h.div.class('grid gap-2').children(
     h.p
+      .attr('role', problem ? 'alert' : undefined)
       .class(
-        'm-0 rounded-xl bg-primary/5 px-4 py-3 text-sm font-medium leading-7',
+        `m-0 min-h-20 rounded-xl px-4 py-3 text-sm font-medium leading-7 ${problem ? 'bg-error/5 text-error' : 'bg-primary/5'}`,
       )
-      .children(firstStep),
+      .children(problem ?? firstStep),
     h.details.class('group').children(
       h.summary
         .class(

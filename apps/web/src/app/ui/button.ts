@@ -7,7 +7,7 @@ import { classNames } from './class-names'
  * The shared button primitive on `effect/ui/kit`'s `Button`.
  *
  * The kit owns the disabled, focusable-when-disabled and form-action rules;
- * this wrapper owns the house variants, sizes and the loading spinner. Colours
+ * this wrapper owns the house variants, sizes and the progress indicator. Colours
  * come from the owned `.btn` rules in `styles.css`.
  */
 
@@ -51,7 +51,7 @@ export type ButtonConfig<Message> = Readonly<{
   square?: boolean
   /** Round icon-only button; pair it with `ariaLabel`. */
   circle?: boolean
-  /** Shows a spinner and keeps the button inert while the action runs. */
+  /** Shows progress and keeps the button inert while the action runs. */
   loading?: boolean
   disabled?: boolean
   type?: 'button' | 'submit' | 'reset'
@@ -109,7 +109,6 @@ export const actionButton = <Message>(
 
   return config.loading === true
     ? button.children(
-        h.span.attr('aria-hidden', 'true').class('spinner spinner-xs'),
         h.span
           .attr('role', 'status')
           .class('sr-only')

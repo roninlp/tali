@@ -256,7 +256,15 @@ it.effect('renders the list and opens the heatmap', () =>
   Effect.gen(function* () {
     const scene = yield* HtmlScene.make(HabitsPageNoDeps, { preferences })
 
-    scene.loaded('mirror', snapshot())
+    scene
+      .loaded('mirror', snapshot())
+      .expect(HtmlLocator.role('heading', { name: 'عادت‌ها' }))
+      .toBeAbsent()
+
+    scene.subscription(
+      'habits-clock',
+      HabitsMessage.TickedClock({ now: TODAY_NOW }),
+    )
     scene.expect(HtmlLocator.role('heading', { name: 'عادت‌ها' }))
     scene.click(HtmlLocator.role('button', { name: /نقشه/ }))
     scene.expect(HtmlLocator.role('grid', { name: /^روزهای / }))
@@ -270,7 +278,12 @@ it.effect(
     Effect.gen(function* () {
       const scene = yield* HtmlScene.make(HabitsPageNoDeps, { preferences })
 
-      scene.loaded('mirror', snapshot())
+      scene
+        .loaded('mirror', snapshot())
+        .subscription(
+          'habits-clock',
+          HabitsMessage.TickedClock({ now: TODAY_NOW }),
+        )
       scene.click(HtmlLocator.role('button', { name: 'عادت تازه' }))
       scene.expect(HtmlLocator.role('textbox', { name: 'عنوان' }))
       scene.expect(HtmlLocator.role('radiogroup', { name: 'فراوانی' }))

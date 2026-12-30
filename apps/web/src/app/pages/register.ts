@@ -12,7 +12,6 @@ import { CredentialDeriver } from '../credentials'
 import { AppRoute } from '../routes'
 import { AuthCard, AuthFooterLink } from '../ui/auth-card'
 import { actionButton } from '../ui/button'
-import { InlineAlert } from '../ui/feedback'
 import { passwordField, textField } from '../ui/field'
 
 /**
@@ -234,6 +233,7 @@ const RegisterForm = Html.component({
 
     return AuthCard(h, {
       title: 'ساخت حساب',
+      error: maybeError,
       subtitle:
         'بعد از ثبت‌نام می‌توانید خانه بسازید یا با کد دعوت به خانه‌ای بپیوندید.',
       children: [
@@ -281,7 +281,7 @@ const RegisterForm = Html.component({
                     value: Redacted.make(value),
                   }),
               }),
-              InlineAlert(h, maybeError),
+
               actionButton(h, {
                 type: 'submit',
                 loading: model.submitting,

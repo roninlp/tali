@@ -18,6 +18,8 @@ import {
 } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import {
+  Autocomplete,
+  Field,
   Fieldset,
   Form,
   fieldValidationProps,
@@ -48,7 +50,6 @@ import { PushQuery, PushService } from '../data/push'
 import { AppRoute } from '../routes'
 import { HOUSE_DARK, HOUSE_LIGHT, ThemeChoice, ThemeMode } from '../theme'
 import { actionButton } from '../ui/button'
-import { InlineAlert } from '../ui/feedback'
 import { textField } from '../ui/field'
 import {
   calendarIcon,
@@ -62,6 +63,7 @@ import {
   sunIcon,
 } from '../ui/icons'
 import { PageHeader } from '../ui/page'
+import { popupPlacement, selectPlacement } from '../ui/popup'
 import { PushDiagnosticsRows } from '../ui/push-diagnostics'
 
 /**
@@ -162,6 +164,7 @@ const SettingsModel = Schema.Struct({
   weekStart: WeekStart,
   digits: Digits,
   source: PreferencesSource,
+  isZoneOpen: Schema.Boolean,
   isWeekStartOpen: Schema.Boolean,
   isDigitsOpen: Schema.Boolean,
   isSaving: Schema.Boolean,
@@ -181,6 +184,7 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   LoadedPreferences: { preferences: Preferences },
   FailedLoadPreferences: { message: Schema.String },
   UpdatedTimeZone: { value: Schema.String },
+  ToggledTimeZoneList: { open: Schema.Boolean },
   PickedWeekStart: { weekStart: WeekStart },
   RequestedOpenWeekStart: {},
   RequestedCloseWeekStart: {},
@@ -410,6 +414,123 @@ const TIME_ZONE_SUGGESTIONS: ReadonlyArray<string> = [
   'UTC',
 ]
 
+// Offer common zones first and search the browser's IANA data offline.
+// Autocomplete keeps free text (including valid aliases) on dismissal.
+const ZONE_ITEMS = [
+  ...new Set([
+    ...TIME_ZONE_SUGGESTIONS,
+    ...(Intl.supportedValuesOf?.('timeZone') ?? []),
+  ]),
+].map(value => ({ value, label: value }))
+
+const timeZoneField = (
+  h: Html.H<SettingsMessage>,
+  model: SettingsModel,
+  validation: Validation.Field<unknown>,
+) => {
+  const value = model.displayForm.values.timeZone
+  const { invalid, error } = fieldProps(validation)
+
+  return Field(h, {
+    key: 'settings-timezone',
+    props: {
+      id: 'settings-timezone',
+      filled: value !== '',
+      invalid,
+      disabled: model.isSaving,
+    },
+    view: field =>
+      Autocomplete(h, {
+        key: 'zone-suggestions',
+        props: {
+          ...popupPlacement,
+          open: model.isZoneOpen,
+          items: ZONE_ITEMS,
+          value,
+          name: 'timeZone',
+          disabled: field.disabled,
+          openOnInputClick: true,
+          filter: ZONE_ITEMS.some(item => item.value === value)
+            ? 'none'
+            : 'contains',
+          limit: 32,
+        },
+        onEmit: {
+          RequestedOpen: () =>
+            SettingsMessage.ToggledTimeZoneList({ open: true }),
+          RequestedClose: () =>
+            SettingsMessage.ToggledTimeZoneList({ open: false }),
+          Updated: ({ value }) => SettingsMessage.UpdatedTimeZone({ value }),
+          Highlighted: () => undefined,
+          Settled: () => undefined,
+        },
+        view: zone =>
+          field.root(h.div.class('form-field grid min-w-0 gap-1.5')).children(
+            field
+              .label(h.label.class('text-sm font-medium text-base-content/70'))
+              .children('منطقه‌ی زمانی (IANA)'),
+            zone
+              .inputGroup(h.div.class('relative'))
+              .children(
+                zone
+                  .input(field.control(h.input))
+                  .attr('dir', 'ltr')
+                  .attr('autocomplete', 'off')
+                  .attr('spellcheck', 'false')
+                  .attr('placeholder', 'Asia/Tehran')
+                  .class('field-input min-h-11 ps-11'),
+                zone
+                  .trigger(
+                    h.button
+                      .attr('aria-label', 'پیشنهادهای منطقه‌ی زمانی')
+                      .class(
+                        'absolute end-0 inset-y-0 grid w-11 cursor-pointer place-items-center rounded-e-xl text-base-content/70 hover:text-primary',
+                      ),
+                  )
+                  .children(
+                    zone.icon(h.span).children(chevronDownIcon(h, 'size-4')),
+                  ),
+              ),
+            zone.positioner(h.div).children(
+              zone.popup(h.div.class('select-panel zone-suggestions')).children(
+                zone
+                  .empty(h.div)
+                  .children(
+                    h.p
+                      .class('listbox-empty')
+                      .children(
+                        'پیشنهادی پیدا نشد. می‌توانید نام کامل منطقه را وارد کنید.',
+                      ),
+                  ),
+                zone.list(h.div).children(
+                  zone.items.map(item =>
+                    zone
+                      .item({
+                        element: h.div.attr('dir', 'ltr'),
+                        value: item.value,
+                      })
+                      .class('menu-option')
+                      .children(
+                        h.span
+                          .attr('dir', 'ltr')
+                          .class('min-w-0 flex-1 text-start wrap-anywhere')
+                          .children(item.label),
+                        item.value === value
+                          ? checkIcon(h, 'size-4 text-primary')
+                          : undefined,
+                      ),
+                  ),
+                ),
+              ),
+            ),
+            field
+              .error(h.span.class('text-xs leading-6 text-error'))
+              ?.children(error),
+          ),
+      }),
+  })
+}
+
 const SOURCE_COPY: Readonly<
   Record<
     PreferencesSource,
@@ -460,6 +581,30 @@ const MODE_ICONS: Readonly<
   system: monitorIcon,
 }
 
+// Keep feedback in the section's help area so a reply never pushes the
+// save button away from the pointer. The minimum grows for wrapped copy.
+const settingsMessage = <M>(
+  h: Html.H<M>,
+  message: {
+    hint: string
+    error: string | undefined
+    success: string | undefined
+  },
+) => {
+  const { hint, error, success } = message
+
+  const tone = error
+    ? 'text-error'
+    : success
+      ? 'text-success'
+      : 'text-base-content/70'
+
+  return h.p
+    .attr('role', error ? 'alert' : 'status')
+    .class(`m-0 min-h-12 text-[0.8125rem] leading-6 ${tone}`)
+    .children(error ?? success ?? hint)
+}
+
 const sourceBadge = <M>(
   h: Html.H<M>,
   source: PreferencesSource,
@@ -474,7 +619,9 @@ const sourceBadge = <M>(
         .attr('id', 'settings-display-title')
         .class('m-0 text-lg font-bold')
         .children(title),
-      h.span.class(`badge badge-sm ${copy.badgeClass}`).children(copy.label),
+      h.span
+        .class(`badge badge-sm min-w-28 justify-center ${copy.badgeClass}`)
+        .children(copy.label),
     )
 }
 
@@ -524,7 +671,7 @@ const SettingsPageDef = Html.component({
           onFailure: () =>
             SettingsMessage.FailedLoadPreferences({
               message:
-                'تنظیمات حساب بارگیری نشد. ظاهر و حالت روشن یا تاریک را همچنان روی این دستگاه می‌توانید تغییر دهید.',
+                'تنظیمات حساب بارگیری نشد. تغییر ظاهر روی این دستگاه ممکن است.',
             }),
           onSuccess: ({ value }) =>
             SettingsMessage.LoadedPreferences({ preferences: value }),
@@ -543,6 +690,7 @@ const SettingsPageDef = Html.component({
     weekStart: DEFAULT_WEEK_START,
     digits: DEFAULT_DIGITS,
     source: 'Default',
+    isZoneOpen: false,
     isWeekStartOpen: false,
     isDigitsOpen: false,
     isSaving: false,
@@ -574,6 +722,8 @@ const SettingsPageDef = Html.component({
 
     FailedLoadPreferences: ($, { message }) =>
       $.evolve({ maybeDisplayError: Option.some(message) }),
+
+    ToggledTimeZoneList: ($, { open }) => $.evolve({ isZoneOpen: open }),
 
     UpdatedTimeZone: ($, { value }) =>
       $.evolve({
@@ -780,20 +930,6 @@ const SettingsPageDef = Html.component({
 
         settingsSections(h),
 
-        AsyncResult.match(h.queries.preferences, {
-          onInitial: () =>
-            h.p
-              .class(
-                'm-0 flex items-center gap-2 text-sm leading-7 text-base-content/70',
-              )
-              .children(
-                h.span.class('spinner spinner-sm'),
-                'در حال خواندن تنظیمات…',
-              ),
-          onFailure: () => undefined,
-          onSuccess: () => undefined,
-        }),
-
         h.section
           .attr('aria-labelledby', 'settings-theme-title')
           .class('panel grid gap-4 p-4 sm:p-6')
@@ -834,7 +970,9 @@ const SettingsPageDef = Html.component({
                   .root(
                     h.div
                       .attr('aria-labelledby', 'settings-theme-title')
-                      .class('grid grid-cols-3 gap-2 sm:gap-4'),
+                      .class(
+                        'grid grid-cols-3 gap-2 @max-[16rem]/page:grid-cols-1 sm:gap-4',
+                      ),
                   )
                   .children(
                     MODE_ITEMS.map(item =>
@@ -888,38 +1026,23 @@ const SettingsPageDef = Html.component({
                               .children(
                                 'تقویم شمسی، شروع هفته و شکل اعداد را اینجا تغییر دهید.',
                               ),
-                            h.p
-                              .class(
-                                'm-0 text-[0.72rem] leading-6 text-base-content/70',
-                              )
-                              .children(source.hint),
-                          ),
-                        h.div.class('grid gap-1.5').children(
-                          textField(h, {
-                            key: 'settings-timezone',
-                            id: 'settings-timezone',
-                            label: 'منطقه‌ی زمانی (IANA)',
-                            hint: 'مثل Asia/Tehran',
-                            name: 'timeZone',
-                            dir: 'ltr',
-                            autoComplete: 'off',
-                            listId: 'settings-timezone-options',
-                            value: model.displayForm.values.timeZone,
-                            ...fieldProps(timeZone),
-                            onUpdate: value =>
-                              SettingsMessage.UpdatedTimeZone({ value }),
-                          }),
-                          h.datalist
-                            .attr('id', 'settings-timezone-options')
-                            .children(
-                              TIME_ZONE_SUGGESTIONS.map(zone =>
-                                h.option.attr('value', zone),
+                            settingsMessage(h, {
+                              hint: AsyncResult.isInitial(h.queries.preferences)
+                                ? 'در حال خواندن تنظیمات…'
+                                : source.hint,
+                              error: Option.getOrUndefined(
+                                model.maybeDisplayError,
                               ),
-                            ),
-                        ),
+                              success: model.hasSaved
+                                ? 'تنظیمات نمایش ذخیره شد.'
+                                : undefined,
+                            }),
+                          ),
+                        timeZoneField(h, model, timeZone),
                         WeekStartSelect(h, {
                           key: 'settings-week-start',
                           props: {
+                            ...selectPlacement,
                             open: model.isWeekStartOpen,
                             id: 'settings-week-start',
                             value: model.weekStart,
@@ -956,9 +1079,7 @@ const SettingsPageDef = Html.component({
                                 .trigger(
                                   h.button
                                     .attr('type', 'button')
-                                    .class(
-                                      'btn btn-outline w-full justify-between',
-                                    ),
+                                    .class('listbox-trigger w-full'),
                                 )
                                 .children(
                                   select.value(h.span),
@@ -969,7 +1090,7 @@ const SettingsPageDef = Html.component({
                               select.positioner(h.div).children(
                                 select
                                   .popup(h.div)
-                                  .class('float-card w-full p-1')
+                                  .class('select-panel')
                                   .children(
                                     WEEK_START_OPTIONS.map(item =>
                                       select
@@ -997,6 +1118,7 @@ const SettingsPageDef = Html.component({
                         DigitsSelect(h, {
                           key: 'settings-digits',
                           props: {
+                            ...selectPlacement,
                             open: model.isDigitsOpen,
                             id: 'settings-digits',
                             value: model.digits,
@@ -1031,9 +1153,7 @@ const SettingsPageDef = Html.component({
                                 .trigger(
                                   h.button
                                     .attr('type', 'button')
-                                    .class(
-                                      'btn btn-outline w-full justify-between',
-                                    ),
+                                    .class('listbox-trigger w-full'),
                                 )
                                 .children(
                                   select.value(h.span),
@@ -1044,7 +1164,7 @@ const SettingsPageDef = Html.component({
                               select.positioner(h.div).children(
                                 select
                                   .popup(h.div)
-                                  .class('float-card w-full p-1')
+                                  .class('select-panel')
                                   .children(
                                     DIGITS_OPTIONS.map(item =>
                                       select
@@ -1069,28 +1189,15 @@ const SettingsPageDef = Html.component({
                               ),
                             ),
                         }),
-                        InlineAlert(
-                          h,
-                          Option.getOrUndefined(model.maybeDisplayError),
-                        ),
-                        model.hasSaved
-                          ? h.div
-                              .attr('role', 'status')
-                              .class(
-                                'notice notice-success items-start gap-2 text-sm leading-7',
-                              )
-                              .children(
-                                h.span.children('تنظیمات نمایش ذخیره شد.'),
-                              )
-                          : undefined,
                         h.div.class('flex flex-wrap gap-2').children(
                           actionButton(h, {
                             type: 'submit',
                             loading: model.isSaving,
-                            class: 'max-sm:flex-1',
+                            class: 'min-h-11 max-sm:flex-1',
                           }).children('ذخیره‌ی تنظیمات نمایش'),
                           actionButton(h, {
                             variant: 'ghost',
+                            class: 'min-h-11',
                             disabled: model.isSaving,
                             onClick:
                               SettingsMessage.ClickedRefreshPreferences(),
@@ -1119,7 +1226,7 @@ const SettingsPageDef = Html.component({
                   props: { disabled: model.isChangingPassword },
                   view: fieldset =>
                     fieldset
-                      .root(h.fieldset.class('grid grid-cols-1 gap-4'))
+                      .root(h.fieldset.class('grid grid-cols-1 gap-2'))
                       .children(
                         fieldset
                           .legend(h.header.class('grid gap-1.5'))
@@ -1128,13 +1235,15 @@ const SettingsPageDef = Html.component({
                               .attr('id', 'settings-password-title')
                               .class('m-0 text-lg font-bold')
                               .children('گذرواژه'),
-                            h.p
-                              .class(
-                                'm-0 text-sm leading-7 text-base-content/70',
-                              )
-                              .children(
-                                'گذرواژه فقط در همین مرورگر به کلید ورود تبدیل می‌شود و به سرور نمی‌رسد.',
+                            settingsMessage(h, {
+                              hint: 'گذرواژه فقط در همین مرورگر به کلید ورود تبدیل می‌شود و به سرور نمی‌رسد.',
+                              error: Option.getOrUndefined(
+                                model.maybePasswordError,
                               ),
+                              success: model.hasChangedPassword
+                                ? 'گذرواژه تغییر کرد.'
+                                : undefined,
+                            }),
                           ),
                         textField(h, {
                           key: 'settings-current',
@@ -1182,16 +1291,6 @@ const SettingsPageDef = Html.component({
                               value: Redacted.make(value),
                             }),
                         }),
-                        InlineAlert(
-                          h,
-                          Option.getOrUndefined(model.maybePasswordError),
-                        ),
-                        model.hasChangedPassword
-                          ? h.div
-                              .attr('role', 'status')
-                              .class('notice notice-success text-sm leading-7')
-                              .children(h.span.children('گذرواژه تغییر کرد.'))
-                          : undefined,
                         actionButton(h, {
                           type: 'submit',
                           loading: model.isChangingPassword,
@@ -1227,7 +1326,7 @@ const SettingsPageDef = Html.component({
               onInitial: () =>
                 h.p
                   .class(
-                    'm-0 flex items-center gap-2 text-sm leading-7 text-base-content/70',
+                    'm-0 flex min-h-[15rem] sm:min-h-[12rem] items-start gap-2 text-sm leading-7 text-base-content/70',
                   )
                   .children(
                     h.span.class('spinner spinner-sm'),
@@ -1235,7 +1334,9 @@ const SettingsPageDef = Html.component({
                   ),
               onFailure: () =>
                 h.p
-                  .class('m-0 text-sm leading-7 text-base-content/70')
+                  .class(
+                    'm-0 min-h-[15rem] sm:min-h-[12rem] text-sm leading-7 text-base-content/70',
+                  )
                   .children('وضعیت اعلان‌ها خوانده نشد.'),
               onSuccess: ({ value }) => {
                 const isSubscribed = Option.isSome(value.subscription)
@@ -1248,31 +1349,38 @@ const SettingsPageDef = Html.component({
                   value.environment.isSecure &&
                   !value.isBusy
 
-                return h.div.class('grid gap-3').children(
-                  PushDiagnosticsRows(h, value),
-                  InlineAlert(h, Option.getOrUndefined(value.maybeError)),
-                  h.div.class('flex flex-wrap gap-2').children(
-                    actionButton(h, {
-                      onClick: SettingsMessage.ClickedEnablePush(),
-                      disabled: !canEnable,
-                      loading: value.isBusy && !isSubscribed,
-                    }).children(
-                      isSubscribed ? 'بررسی و ثبت دوباره' : 'فعال‌سازی اعلان‌ها',
-                    ),
-                    actionButton(h, {
-                      variant: 'ghost',
-                      onClick: SettingsMessage.ClickedRefreshPush(),
-                      disabled: value.isBusy,
-                    }).children('تازه‌سازی وضعیت'),
-                    isSubscribed
-                      ? actionButton(h, {
+                return h.div
+                  .class(
+                    'grid content-start gap-3 min-h-[15rem] sm:min-h-[12rem]',
+                  )
+                  .children(
+                    PushDiagnosticsRows(h, value),
+                    h.div
+                      .class('grid grid-cols-1 gap-2 sm:grid-cols-2')
+                      .children(
+                        actionButton(h, {
+                          onClick: SettingsMessage.ClickedEnablePush(),
+                          disabled: !canEnable,
+                          loading: value.isBusy && !isSubscribed,
+                        }).children(
+                          isSubscribed
+                            ? 'بررسی و ثبت دوباره'
+                            : 'فعال‌سازی اعلان‌ها',
+                        ),
+                        actionButton(h, {
                           variant: 'ghost',
-                          onClick: SettingsMessage.ClickedDisablePush(),
+                          onClick: SettingsMessage.ClickedRefreshPush(),
                           disabled: value.isBusy,
-                        }).children('لغو اشتراک این دستگاه')
-                      : undefined,
-                  ),
-                )
+                        }).children('تازه‌سازی وضعیت'),
+                        isSubscribed
+                          ? actionButton(h, {
+                              variant: 'ghost',
+                              onClick: SettingsMessage.ClickedDisablePush(),
+                              disabled: value.isBusy,
+                            }).children('لغو اشتراک این دستگاه')
+                          : undefined,
+                      ),
+                  )
               },
             }),
           ),

@@ -10,7 +10,18 @@ import type { TagRow } from '../../mirror'
 import { pendingIdsOf } from '../../mirror'
 import { Preferences } from '../../preferences-model'
 import { actionButton } from '../ui/button'
-import { moreIcon, checkIcon, chevronDownIcon, sparklesIcon } from '../ui/icons'
+import {
+  archiveIcon,
+  checkIcon,
+  chevronDownIcon,
+  listsIcon,
+  lockIcon,
+  moreIcon,
+  notesIcon,
+  sparklesIcon,
+  trashIcon,
+} from '../ui/icons'
+import { menuPlacement, selectPlacement } from '../ui/popup'
 
 // VIEW HELPERS
 
@@ -84,13 +95,21 @@ export const tagPicker = <M>(
     readonly onClose: M
     readonly onPick: (tagIds: ReadonlyArray<string>) => M
   },
-) =>
-  Select(h, {
+) => {
+  if (tags.length === 0)
+    return h.p
+      .class('m-0 text-sm leading-7 text-base-content/75')
+      .children('برچسبی ساخته نشده است.')
+
+  const items = tagItems(tags)
+
+  return Select(h, {
     key: config.key,
     props: {
+      ...selectPlacement,
       open: config.open,
       value: config.value,
-      items: tagItems(tags),
+      items,
       multiple: true,
       placeholder: config.placeholder,
       disabled: config.disabled,
@@ -104,47 +123,46 @@ export const tagPicker = <M>(
     view: select =>
       h.div.class('grid min-w-0').children(
         select.label(h.div.class('sr-only')).children(config.label),
-        h.div.children(
+        h.div.class('min-w-0').children(
           select
             .trigger(
               h.button
                 .attr('type', 'button')
-                .class(
-                  'btn btn-outline min-h-11 max-w-full justify-between gap-2 [&>span]:truncate',
-                ),
+                .class('listbox-trigger note-tag-trigger'),
             )
             .children(
-              select.value(h.span),
-              select.icon(h.span).children(chevronDownIcon(h, 'size-4')),
+              select.value(h.span.class('min-w-0 truncate')),
+              select
+                .icon(h.span.class('shrink-0'))
+                .children(chevronDownIcon(h, 'size-4')),
             ),
           select.positioner(h.div).children(
             select
               .popup(h.div)
-              .class(
-                'float-card z-50 max-h-[60dvh] w-56 max-w-[85vw] overflow-y-auto p-1',
-              )
+              .class('select-panel')
               .children(
-                Array.map(tagItems(tags), item =>
+                Array.map(items, item =>
                   select
                     .item({ element: h.div, value: item.value })
                     .class('menu-option')
                     .children(
-                      select.itemText(h.div).children(item.label),
                       select
-                        .itemIndicator({ element: h.span, value: item.value })
+                        .itemText(h.div.class('min-w-0 wrap-anywhere'))
+                        .children(item.label),
+                      select
+                        .itemIndicator({
+                          element: h.span.class('ms-auto shrink-0'),
+                          value: item.value,
+                        })
                         ?.children(checkIcon(h, 'size-4')),
                     ),
                 ),
-                tags.length === 0
-                  ? h.p
-                      .class('m-0 px-2 py-3 text-xs text-base-content/70')
-                      .children('برچسبی ساخته نشده است.')
-                  : undefined,
               ),
           ),
         ),
       ),
   })
+}
 
 export const tagChips = <M>(
   h: Html.H<M>,
@@ -164,6 +182,14 @@ export const tagChips = <M>(
           ),
         )
 
+const actionIcons = {
+  archive: archiveIcon,
+  copy: notesIcon,
+  tags: listsIcon,
+  trash: trashIcon,
+  visibility: lockIcon,
+}
+
 export const noteMenu = <M>(
   h: Html.H<M>,
   config: {
@@ -172,15 +198,24 @@ export const noteMenu = <M>(
     open: boolean
     show: M
     hide: M
-    actions: ReadonlyArray<{ value: string; label: string; message: M }>
+    actions: ReadonlyArray<{
+      value: keyof typeof actionIcons
+      label: string
+      message: M
+      disabled?: boolean
+    }>
   },
 ) =>
   Menu(h, {
     key: config.key,
     props: {
       open: config.open,
-      modal: false,
-      items: config.actions.map(({ value, label }) => ({ value, label })),
+      ...menuPlacement,
+      items: config.actions.map(({ value, label, disabled }) => ({
+        value,
+        label,
+        disabled,
+      })),
     },
     onEmit: {
       RequestedOpen: () => config.show,
@@ -198,26 +233,23 @@ export const noteMenu = <M>(
           .attr('aria-label', config.label)
           .children(moreIcon(h, 'size-5')),
         menu.positioner(h.div).children(
-          menu
-            .popup(
-              h.div.class(
-                'float-card z-50 max-h-[60dvh] w-56 max-w-[85vw] overflow-y-auto p-1',
-              ),
-            )
-            .children(
-              config.actions.map(action =>
-                menu
-                  .item({
-                    element: h.div.class(
-                      action.value === 'trash'
-                        ? 'menu-option min-h-11 text-error'
-                        : 'menu-option min-h-11',
-                    ),
-                    value: action.value,
-                  })
-                  .children(action.label),
-              ),
+          menu.popup(h.div.class('menu-panel')).children(
+            config.actions.map(action =>
+              menu
+                .item({
+                  element: h.div.class(
+                    action.value === 'trash'
+                      ? 'menu-option note-action-danger'
+                      : 'menu-option',
+                  ),
+                  value: action.value,
+                })
+                .children(
+                  actionIcons[action.value](h, 'size-4 shrink-0'),
+                  h.span.children(action.label),
+                ),
             ),
+          ),
         ),
       ),
   })
@@ -270,7 +302,11 @@ export const noteToolbar = <M>(
   h.div
     .attr('role', 'group')
     .attr('aria-label', 'قالب‌بندی نوشته')
-    .class('note-tools')
+    .class(
+      options.onConvert === undefined
+        ? 'note-tools'
+        : 'note-tools note-tools-convert',
+    )
     .children(
       formats.map(({ format, label, path }) =>
         actionButton(h, {

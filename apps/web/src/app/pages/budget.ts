@@ -88,6 +88,11 @@ import {
 } from '../ui/icons'
 import { PageHeader } from '../ui/page'
 import { JalaliPicker, pickerDisplayValue, pickerTrigger } from '../ui/picker'
+import {
+  DIALOG_POPUP_CLASS,
+  DIALOG_VIEWPORT_CLASS,
+  selectPlacement,
+} from '../ui/popup'
 
 /**
  * `/budget` — household budgeting.
@@ -1723,17 +1728,11 @@ export class ReopenMonth extends Command.Service<ReopenMonth>()(
 
 // ── Shared classes and view pieces ────────────────────────────────────────
 
-const DIALOG_POPUP_CLASS =
-  'app-dialog-popup app-dialog-sheet panel grid max-h-[calc(100dvh-1rem)] w-full max-w-lg gap-3 overflow-y-auto rounded-b-none rounded-t-3xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-lift sm:rounded-2xl sm:p-5'
-
-const DIALOG_VIEWPORT_CLASS =
-  'fixed inset-0 z-[80] grid place-items-end p-0 sm:place-items-center sm:p-4'
-
 const SEGMENTED_OPTION_CLASS =
   'segmented-option aria-checked:bg-base-100 aria-checked:font-semibold aria-checked:text-base-content aria-checked:shadow-panel'
 
 const SWATCH_CLASS =
-  'size-9 flex-none cursor-pointer rounded-full border-2 border-transparent p-0 ring-1 ring-base-300 ring-inset transition-shadow aria-checked:border-base-content aria-checked:ring-2 aria-checked:ring-base-100 aria-checked:ring-inset'
+  'grid size-11 cursor-pointer place-items-center rounded-full border border-transparent bg-transparent p-0 hover:border-base-content/30 aria-checked:border-base-content'
 
 const TAB_ITEMS: ReadonlyArray<{
   readonly value: BudgetTab
@@ -1776,6 +1775,7 @@ const budgetSelect = (
   return Select(h, {
     key: config.key,
     props: {
+      ...selectPlacement,
       open: Option.contains(model.openSelectKey, config.key),
       value: config.value,
       items,
@@ -1800,13 +1800,7 @@ const budgetSelect = (
           .class('text-sm font-medium text-base-content/70')
           .children(config.label),
         select
-          .trigger(
-            h.button
-              .attr('type', 'button')
-              .class(
-                'btn btn-outline min-h-11 w-full min-w-0 justify-between px-3 font-normal',
-              ),
-          )
+          .trigger(h.button.attr('type', 'button').class('listbox-trigger'))
           .children(
             select.value(h.span.class('truncate')),
             select.icon(h.span).children(chevronDownIcon(h, 'size-4 shrink-0')),
@@ -1814,14 +1808,16 @@ const budgetSelect = (
         select.positioner(h.div).children(
           select
             .popup(h.div)
-            .class('float-card w-56 max-w-[min(20rem,calc(100vw-2rem))] p-1')
+            .class('select-panel')
             .children(
               items.map(item =>
                 select
                   .item({ element: h.div, value: item.value })
                   .class('menu-option')
                   .children(
-                    select.itemText(h.div).children(item.label),
+                    select
+                      .itemText(h.div.class('min-w-0 wrap-anywhere'))
+                      .children(item.label),
                     select
                       .itemIndicator({ element: h.span, value: item.value })
                       ?.children(checkIcon(h, 'size-4')),
@@ -1864,17 +1860,27 @@ const swatchField = (
           .root(
             h.div
               .attr('aria-label', config.title)
-              .class('flex flex-wrap gap-2'),
+              .class(
+                'grid grid-cols-4 justify-items-center gap-1 sm:grid-cols-8',
+              ),
           )
           .children(
             choices.map(entry =>
-              group.radio({
-                element: h.button
-                  .class(SWATCH_CLASS)
-                  .attr('aria-label', `رنگ ${entry.label}`)
-                  .attr('style', `background: ${entry.value}`),
-                value: entry.value,
-              }),
+              group
+                .radio({
+                  element: h.button
+                    .class(SWATCH_CLASS)
+                    .attr('aria-label', `رنگ ${entry.label}`),
+                  value: entry.value,
+                })
+                .children(
+                  h.span
+                    .attr('aria-hidden', 'true')
+                    .attr('style', `background: ${entry.value}`)
+                    .class(
+                      'size-8 rounded-full ring-1 ring-base-content/15 ring-inset',
+                    ),
+                ),
             ),
           ),
     }),
@@ -2355,7 +2361,8 @@ const groupCard = (
             ? undefined
             : actionButton(h, {
                 variant: 'ghost',
-                size: 'xs',
+                size: 'sm',
+                class: 'min-h-11',
                 ariaLabel: `ویرایش سهمیهٔ ${group.name}`,
                 onClick: BudgetMessage.RequestedOpenAllocation({
                   groupId: group.groupId,
@@ -2495,7 +2502,7 @@ const monthTab = (
           .children(
             h.div
               .class(
-                'flex w-full items-center justify-between gap-1 sm:w-auto sm:gap-3',
+                'flex w-full items-center justify-between gap-1 sm:max-w-64 sm:gap-3',
               )
               .children(
                 actionButton(h, {
@@ -2538,6 +2545,7 @@ const monthTab = (
           .children(
             actionButton(h, {
               variant: 'outline',
+              class: 'min-w-36',
               disabled: isBusy,
               onClick: BudgetMessage.ToggledMonthReview(),
             })
@@ -3040,7 +3048,8 @@ const TransactionsList = (
                               : h.div.class('flex items-center gap-1').children(
                                   actionButton(h, {
                                     variant: 'ghost',
-                                    size: 'xs',
+                                    size: 'sm',
+                                    class: 'min-h-11',
                                     ariaLabel: `ویرایش ${title}`,
                                     onClick:
                                       BudgetMessage.RequestedOpenEditTransaction(
@@ -3051,8 +3060,8 @@ const TransactionsList = (
                                   }).children('ویرایش'),
                                   actionButton(h, {
                                     variant: 'ghost',
-                                    size: 'xs',
-                                    class: 'text-error',
+                                    size: 'sm',
+                                    class: 'min-h-11 text-error',
                                     ariaLabel: `حذف ${title}`,
                                     onClick:
                                       BudgetMessage.ClickedDeleteTransaction({
@@ -3156,14 +3165,16 @@ const setupCategoriesSection = (
                     h.div.class('flex items-center gap-1').children(
                       actionButton(h, {
                         variant: 'ghost',
-                        size: 'xs',
+                        size: 'sm',
+                        class: 'min-h-11',
                         onClick: BudgetMessage.RequestedOpenEditCategory({
                           categoryId: category.id,
                         }),
                       }).children('ویرایش'),
                       actionButton(h, {
                         variant: 'ghost',
-                        size: 'xs',
+                        size: 'sm',
+                        class: 'min-h-11',
                         disabled: Option.isSome(model.maybeBusyKey),
                         onClick: BudgetMessage.ClickedToggleCategoryArchived({
                           categoryId: category.id,
@@ -3245,14 +3256,16 @@ const setupCardsSection = (
                         : undefined,
                       actionButton(h, {
                         variant: 'ghost',
-                        size: 'xs',
+                        size: 'sm',
+                        class: 'min-h-11',
                         onClick: BudgetMessage.RequestedOpenEditCard({
                           cardId: card.id,
                         }),
                       }).children('ویرایش'),
                       actionButton(h, {
                         variant: 'ghost',
-                        size: 'xs',
+                        size: 'sm',
+                        class: 'min-h-11',
                         disabled: Option.isSome(model.maybeBusyKey),
                         onClick: BudgetMessage.ClickedToggleCardArchived({
                           cardId: card.id,
@@ -3361,14 +3374,16 @@ const setupGroupsSection = (
                         h.div.class('flex items-center gap-1').children(
                           actionButton(h, {
                             variant: 'ghost',
-                            size: 'xs',
+                            size: 'sm',
+                            class: 'min-h-11',
                             onClick: BudgetMessage.RequestedOpenEditGroup({
                               groupId: group.id,
                             }),
                           }).children('ویرایش'),
                           actionButton(h, {
                             variant: 'ghost',
-                            size: 'xs',
+                            size: 'sm',
+                            class: 'min-h-11',
                             disabled: Option.isSome(model.maybeBusyKey),
                             onClick: BudgetMessage.ClickedToggleGroupArchived({
                               groupId: group.id,
@@ -3516,7 +3531,8 @@ const savingsTab = (
                           isArchived
                             ? undefined
                             : actionButton(h, {
-                                size: 'xs',
+                                size: 'sm',
+                                class: 'min-h-11',
                                 variant: 'outline',
                                 onClick:
                                   BudgetMessage.RequestedOpenSavingsEntry({
@@ -3525,14 +3541,16 @@ const savingsTab = (
                               }).children('ثبت واریز / برداشت'),
                           actionButton(h, {
                             variant: 'ghost',
-                            size: 'xs',
+                            size: 'sm',
+                            class: 'min-h-11',
                             onClick: BudgetMessage.RequestedOpenEditPot({
                               potId: pot.id,
                             }),
                           }).children('ویرایش'),
                           actionButton(h, {
                             variant: 'ghost',
-                            size: 'xs',
+                            size: 'sm',
+                            class: 'min-h-11',
                             disabled: Option.isSome(model.maybeBusyKey),
                             onClick: BudgetMessage.ClickedTogglePotArchived({
                               potId: pot.id,
@@ -3613,8 +3631,8 @@ const savingsTab = (
                                 entry.sourceMonthKey === null
                                   ? actionButton(h, {
                                       variant: 'ghost',
-                                      size: 'xs',
-                                      class: 'text-error',
+                                      size: 'sm',
+                                      class: 'min-h-11 text-error',
                                       ariaLabel: `حذف ${label}`,
                                       onClick:
                                         BudgetMessage.ClickedDeleteSavingsEntry(
@@ -3734,10 +3752,12 @@ const transactionDialog = (
                             model.isSaving || visibleCategories.length === 0,
                         }),
                         actionButton(h, {
-                          variant: 'outline',
+                          variant: 'soft',
+                          size: 'sm',
+                          class: 'min-h-11 justify-self-start',
                           disabled: model.isSaving,
                           onClick: BudgetMessage.RequestedOpenCreateCategory(),
-                        }).children('ساخت دستهٔ تازه'),
+                        }).children(plusIcon(h, 'size-4'), 'ساخت دستهٔ تازه'),
                         textField(h, {
                           key: 'budget-tx-amount',
                           id: 'budget-tx-amount',
@@ -3751,21 +3771,27 @@ const transactionDialog = (
                           onUpdate: value =>
                             BudgetMessage.UpdatedTxAmount({ value }),
                         }),
-                        budgetSelect(h, model, {
-                          key: 'tx-card',
-                          label: 'کارت (اختیاری)',
-                          value: model.txCardId,
-                          items: cardItems,
-                          disabled: model.isSaving,
-                        }),
-                        pickerTrigger(h, {
-                          id: 'budget-tx-date',
-                          label: 'تاریخ',
-                          placeholder: 'انتخاب تاریخ',
-                          value: pickerDisplayValue('date', model.txDate) ?? '',
-                          disabled: model.isSaving,
-                          onClick: BudgetMessage.RequestedOpenTxDatePicker(),
-                        }),
+                        h.div
+                          .class('grid min-w-0 gap-3 sm:grid-cols-2')
+                          .children(
+                            budgetSelect(h, model, {
+                              key: 'tx-card',
+                              label: 'کارت (اختیاری)',
+                              value: model.txCardId,
+                              items: cardItems,
+                              disabled: model.isSaving,
+                            }),
+                            pickerTrigger(h, {
+                              id: 'budget-tx-date',
+                              label: 'تاریخ',
+                              placeholder: 'انتخاب تاریخ',
+                              value:
+                                pickerDisplayValue('date', model.txDate) ?? '',
+                              disabled: model.isSaving,
+                              onClick:
+                                BudgetMessage.RequestedOpenTxDatePicker(),
+                            }),
+                          ),
                         textAreaField(h, {
                           key: 'budget-tx-note',
                           id: 'budget-tx-note',
@@ -4685,16 +4711,20 @@ const budgetPageView = (
         }).children(plusIcon(h, 'size-4'), 'تراکنش تازه'),
       }),
       tabsView(h, model),
-      snapshot.isOnline && snapshot.pending === 0
-        ? undefined
-        : h.p
-            .attr('role', 'status')
-            .class('m-0 text-xs leading-6 text-warning')
+      h.p
+        .attr('role', 'status')
+        .class('m-0 min-h-6 text-xs leading-6 text-warning')
+        .children(
+          h.span
+            .key(snapshot.isOnline ? 'online' : 'offline')
             .children(
               !snapshot.isOnline
                 ? 'آفلاین — نمایش از حافظهٔ محلی'
-                : `${localizeDigits(snapshot.pending, model.digits)} تغییر در انتظار همگام‌سازی`,
+                : snapshot.pending > 0
+                  ? `${localizeDigits(snapshot.pending, model.digits)} تغییر در انتظار همگام‌سازی`
+                  : '',
             ),
+        ),
       InlineAlert(h, Option.getOrUndefined(model.maybePageError)),
       Match.value(model.activeTab).pipe(
         Match.when('month', () => monthTab(h, model, snapshot, view)),
@@ -6184,7 +6214,9 @@ export const BudgetPageNoDeps = BudgetPageDef.make({
             )
         }
 
-        if (value.status !== 'ready') {
+        // The mirror and the clock start independently. A warm mirror can
+        // arrive first and would briefly show the wrong day or month.
+        if (value.status !== 'ready' || model.now === 0) {
           return h.p
             .class(
               'm-0 flex items-center gap-2 text-sm leading-7 text-base-content/70',

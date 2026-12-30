@@ -107,7 +107,15 @@ it.effect('renders the month view and opens the setup category dialog', () =>
   Effect.gen(function* () {
     const scene = yield* HtmlScene.make(BudgetPageNoDeps, { preferences })
 
-    scene.loaded('mirror', snapshot())
+    scene
+      .loaded('mirror', snapshot())
+      .expect(HtmlLocator.role('heading', { name: 'بودجه' }))
+      .toBeAbsent()
+
+    scene.subscription(
+      'budget-clock',
+      BudgetMessage.TickedClock({ now: TODAY_NOW }),
+    )
     scene.expect(HtmlLocator.role('heading', { name: 'بودجه' }))
     scene
       .expect(
@@ -188,7 +196,12 @@ it.effect('starts with category creation before amount or monthly review', () =>
   Effect.gen(function* () {
     const scene = yield* HtmlScene.make(BudgetPageNoDeps, { preferences })
 
-    scene.loaded('mirror', { ...snapshot(), mirror: emptyMirrorSnapshot() })
+    scene
+      .loaded('mirror', { ...snapshot(), mirror: emptyMirrorSnapshot() })
+      .subscription(
+        'budget-clock',
+        BudgetMessage.TickedClock({ now: TODAY_NOW }),
+      )
     assert.isUndefined(
       scene.query(HtmlLocator.role('button', { name: 'مرور و تسویهٔ ماه' })),
     )

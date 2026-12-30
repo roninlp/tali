@@ -2,6 +2,7 @@ import type { Html } from 'effect/ui/html'
 import { Menu } from 'effect/ui/kit'
 
 import { logoutIcon, settingsIcon } from '../ui/icons'
+import { menuPlacement } from '../ui/popup'
 
 /**
  * The header account menu, on `effect/ui/kit`'s `Menu`.
@@ -39,9 +40,7 @@ export const AccountMenu = <M>(
         ...item,
         disabled: options.isSigningOut,
       })),
-      side: 'bottom',
-      align: 'end',
-      sideOffset: 4,
+      ...menuPlacement,
     },
     onEmit: {
       RequestedOpen: () => options.onOpen,
@@ -60,7 +59,9 @@ export const AccountMenu = <M>(
               .attr('type', 'button')
               .attr('aria-label', 'حساب کاربری')
               .attr('title', 'حساب کاربری')
-              .class('btn btn-ghost btn-circle'),
+              .class(
+                'btn btn-ghost btn-circle min-h-11 w-11 data-popup-open:bg-primary/10',
+              ),
           })
           .children(
             h.span
@@ -72,14 +73,16 @@ export const AccountMenu = <M>(
         menu.positioner(h.div).children(
           menu
             .popup(h.div)
-            .class('float-card w-56 max-w-[90vw] p-1')
+            .class('menu-panel')
             .children(
               menu.group({ element: h.div, group: 'account' }).children(
                 menu
                   .groupLabel({ element: h.div, group: 'account' })
-                  .class('menu-heading')
+                  .class('menu-heading mb-1 border-b border-base-300')
                   .children(
-                    h.span.class('truncate').children(options.displayName),
+                    h.span
+                      .class('block truncate')
+                      .children(options.displayName),
                   ),
                 menu
                   .item({ element: h.div, value: 'settings' })
@@ -87,7 +90,7 @@ export const AccountMenu = <M>(
                   .children(settingsIcon(h, 'size-4'), 'تنظیمات'),
                 menu
                   .item({ element: h.div, value: 'signout' })
-                  .class('menu-option')
+                  .class('menu-option text-error')
                   .children(
                     logoutIcon(h, 'size-4'),
                     options.isSigningOut ? 'در حال خروج…' : 'خروج',

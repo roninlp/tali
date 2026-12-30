@@ -1,7 +1,12 @@
 import { Effect, Layer, Option, Redacted } from 'effect'
 import { Validation } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { Form, FormEvents } from 'effect/ui/kit'
+import {
+  Autocomplete,
+  AutocompleteEvents,
+  Form,
+  FormEvents,
+} from 'effect/ui/kit'
 import { Story } from 'effect/ui/testing'
 
 import { assert, it, layer } from '@effect/vitest'
@@ -175,7 +180,16 @@ it.effect('draws the time zone error on its field', () =>
     scene.loaded('preferences', preferences).loaded('push', pushSnapshot)
 
     scene
-      .type(HtmlLocator.label('منطقه‌ی زمانی (IANA)'), 'Mars/Olympus')
+      .expect(HtmlLocator.label('منطقه‌ی زمانی (IANA)'))
+      .toHaveAttribute('role', 'combobox')
+      .childEmit(
+        Autocomplete,
+        'zone-suggestions',
+        AutocompleteEvents.Updated({
+          value: 'Mars/Olympus',
+          reason: 'input-change',
+        }),
+      )
       .childEmit(
         Form,
         'settings-display',

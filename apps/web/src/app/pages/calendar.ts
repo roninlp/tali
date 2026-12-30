@@ -24,10 +24,8 @@ import {
   EventId,
   LocalDate,
   type Digits,
-  formatJalaliDate,
   isRealLocalDate,
   localizeDigits,
-  toJalaliDate,
   uuidV7,
 } from '@tali/domain'
 
@@ -121,6 +119,7 @@ import { InlineAlert } from '../ui/feedback'
 import { textField } from '../ui/field'
 import {
   calendarIcon,
+  checkIcon,
   chevronDownIcon,
   chevronLeftIcon,
   chevronRightIcon,
@@ -134,6 +133,11 @@ import {
   pickerDisplayValue,
   pickerTrigger,
 } from '../ui/picker'
+import {
+  DIALOG_POPUP_CLASS,
+  DIALOG_VIEWPORT_CLASS,
+  selectPlacement,
+} from '../ui/popup'
 
 /**
  * `/calendar`, ported from the Foldkit week/month Submodel.
@@ -1468,17 +1472,14 @@ const OCCASION_CHIP_MORE_CLASS =
 
 const META_CLASS = 'm-0 text-[0.78rem] leading-6 text-base-content/70'
 const FIELD_CLASS = 'grid min-w-0 gap-1.5'
-const FIELD_LABEL_CLASS = 'text-[0.78rem] text-base-content/70'
+const FIELD_LABEL_CLASS = 'text-sm font-medium text-base-content/70'
 
-const DIALOG_VIEWPORT_CLASS =
-  'fixed inset-0 z-[70] grid place-items-end p-0 sm:place-items-center sm:p-3'
+const DIALOG_TITLE_CLASS = 'm-0 text-lg font-bold outline-none'
+const DIALOG_HINT_CLASS = 'm-0 text-sm leading-7 text-base-content/70'
 
-const DIALOG_POPUP_CLASS =
-  'app-dialog-popup app-dialog-sheet grid max-h-[calc(100dvh-1rem)] w-full max-w-[27.5rem] gap-3 overflow-y-auto rounded-b-none rounded-t-3xl border border-base-300 bg-base-100 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] text-base-content shadow-lift sm:rounded-2xl sm:p-5'
+const DIALOG_ACTIONS_CLASS =
+  'flex flex-wrap items-center justify-end gap-2 border-t border-base-300 pt-3'
 
-const DIALOG_TITLE_CLASS = 'm-0 text-base font-semibold outline-none'
-const DIALOG_HINT_CLASS = 'm-0 text-[0.78rem] leading-6 text-base-content/70'
-const DIALOG_ACTIONS_CLASS = 'flex flex-wrap justify-end gap-2'
 const SCOPE_HINT_CLASS = 'text-[0.7rem] leading-6 text-base-content/70'
 
 const SCOPE_OPTION_CLASS =
@@ -1526,12 +1527,14 @@ const sourceHint = (
   isOnline: boolean,
   fetchState: CalendarFetchState,
 ) =>
-  showsSourceHint(isOnline, fetchState)
-    ? h.p
-        .attr('role', 'status')
-        .class('m-0 text-xs leading-6 text-warning')
-        .children(sourceText(isOnline, fetchState))
-    : undefined
+  h.p
+    .attr('role', 'status')
+    .class('m-0 min-h-6 text-xs leading-6 text-warning')
+    .children(
+      showsSourceHint(isOnline, fetchState)
+        ? sourceText(isOnline, fetchState)
+        : '',
+    )
 
 const calendarNav = (
   h: Html.H<CalendarMessage>,
@@ -1545,7 +1548,7 @@ const calendarNav = (
     .children(
       h.div
         .class(
-          'flex min-w-0 flex-1 basis-36 items-center sm:flex-none sm:gap-2',
+          'flex min-w-0 flex-1 basis-36 items-center sm:w-68 sm:flex-none sm:gap-2',
         )
         .children(
           actionButton(h, {
@@ -1560,7 +1563,7 @@ const calendarNav = (
           h.strong
             .attr('aria-live', 'polite')
             .class(
-              'min-w-0 flex-1 text-center text-sm leading-6 font-bold wrap-anywhere tabular-nums sm:min-w-36 sm:text-base',
+              'grid min-h-12 min-w-0 flex-1 place-content-center text-center text-sm leading-6 font-bold wrap-anywhere tabular-nums sm:text-base',
             )
             .children(
               model.view === 'week'
@@ -1652,12 +1655,14 @@ const pickerField = (
     mode: PickerMode
     value: string
     disabled?: boolean
+    digits?: Digits
   }>,
 ) => {
   const display = pickerDisplayValue(config.mode, config.value)
 
   const trigger = {
     id: config.id,
+    mode: config.mode,
     label: config.label,
     disabled: config.disabled === true,
     onClick: CalendarMessage.OpenedPicker({
@@ -1668,7 +1673,9 @@ const pickerField = (
 
   return pickerTrigger(
     h,
-    display === undefined ? trigger : { ...trigger, value: display },
+    display === undefined
+      ? trigger
+      : { ...trigger, value: localizeDigits(display, config.digits) },
   )
 }
 
@@ -2025,7 +2032,7 @@ const eventQuickAddForm = (
       form
         .root(
           h.form.class(
-            'grid min-w-0 gap-2 rounded-xl border border-base-300 bg-base-200/50 p-2',
+            'grid min-w-0 gap-3 rounded-xl border border-base-300 bg-base-200/50 p-3 xl:p-2',
           ),
         )
         .children(
@@ -2052,7 +2059,7 @@ const eventQuickAddForm = (
             view: checkbox =>
               h.label
                 .class(
-                  'inline-flex items-center gap-1.5 text-[0.72rem] leading-6 text-base-content/70',
+                  'inline-flex min-h-11 w-fit cursor-pointer items-center gap-2 text-sm leading-6 text-base-content',
                 )
                 .children(
                   checkbox
@@ -2065,22 +2072,24 @@ const eventQuickAddForm = (
             ? h.p
                 .class('m-0 text-[0.68rem] leading-6 text-base-content/70')
                 .children('بدون ساعت')
-            : h.div.class('grid min-w-0 gap-1.5').children(
-                pickerField(h, {
-                  id: `quick-event-start-${date}`,
-                  label: 'از',
-                  target: `quick:${date}:startTime`,
-                  mode: 'time',
-                  value: draft.startTime,
-                }),
-                pickerField(h, {
-                  id: `quick-event-end-${date}`,
-                  label: 'تا',
-                  target: `quick:${date}:endTime`,
-                  mode: 'time',
-                  value: draft.endTime,
-                }),
-              ),
+            : h.div
+                .class('grid min-w-0 grid-cols-2 gap-2 xl:grid-cols-1')
+                .children(
+                  pickerField(h, {
+                    id: `quick-event-start-${date}`,
+                    label: 'از',
+                    target: `quick:${date}:startTime`,
+                    mode: 'time',
+                    value: draft.startTime,
+                  }),
+                  pickerField(h, {
+                    id: `quick-event-end-${date}`,
+                    label: 'تا',
+                    target: `quick:${date}:endTime`,
+                    mode: 'time',
+                    value: draft.endTime,
+                  }),
+                ),
           actionButton(h, {
             type: 'submit',
             disabled:
@@ -2119,7 +2128,7 @@ const eventQuickAdd = (
               h.button
                 .attr('aria-label', `رویداد تازه برای ${label}`)
                 .class(
-                  'inline-flex min-h-10 cursor-pointer list-none items-center gap-1 rounded-lg px-1 text-sm leading-6 font-semibold text-secondary transition-colors hover:bg-secondary/5',
+                  'inline-flex min-h-11 cursor-pointer list-none items-center gap-1 rounded-lg px-1 text-sm leading-6 font-semibold text-secondary transition-colors hover:bg-secondary/5',
                 ),
             )
             .children(plusIcon(h, 'size-4'), 'رویداد'),
@@ -2540,6 +2549,10 @@ const monthGrid = (
                   .attr('data-calendar-month-day', 'true')
                   .attr('aria-label', parts.join(' — '))
                   .attr('aria-pressed', isSelected ? 'true' : 'false')
+                  .attr(
+                    'aria-current',
+                    cell.date === view.today ? 'date' : undefined,
+                  )
                   .class(
                     'grid h-full min-h-14 w-full min-w-0 content-start justify-items-center gap-1 bg-base-100 px-1 py-2 text-base-content transition-colors hover:bg-base-200 data-[outside=true]:bg-base-200 data-[outside=true]:text-base-content/70 aria-pressed:bg-base-200 aria-pressed:ring-2 aria-pressed:ring-primary aria-pressed:ring-inset sm:min-h-20',
                   )
@@ -2794,6 +2807,7 @@ const advancePicker = (
   Select(h, {
     key: 'calendar-occasion-advance',
     props: {
+      ...selectPlacement,
       open: model.isAdvanceOpen,
       value: model.occasionAdvance,
       items: ADVANCE_OPTIONS,
@@ -2814,21 +2828,15 @@ const advancePicker = (
           .label(h.div.class(FIELD_LABEL_CLASS))
           .children('یادآوری پیش از موعد'),
         select
-          .trigger(
-            h.button
-              .attr('type', 'button')
-              .class(
-                'btn btn-sm btn-outline min-h-10 w-full justify-between font-normal',
-              ),
-          )
+          .trigger(h.button.attr('type', 'button').class('listbox-trigger'))
           .children(
-            select.value(h.span),
+            select.value(h.span.class('truncate')),
             select.icon(h.span).children(chevronDownIcon(h, 'size-4')),
           ),
         select.positioner(h.div).children(
           select
             .popup(h.div)
-            .class('float-card w-56 p-1')
+            .class('select-panel')
             .children(
               ADVANCE_OPTIONS.map(item =>
                 select
@@ -2838,7 +2846,7 @@ const advancePicker = (
                     select.itemText(h.div).children(item.label),
                     select
                       .itemIndicator({ element: h.span, value: item.value })
-                      ?.children('✓'),
+                      ?.children(checkIcon(h, 'size-4')),
                   ),
               ),
             ),
@@ -2867,14 +2875,6 @@ const occasionForm = (
     onSome: occasion => occasion.visibility,
   })
 
-  const preview =
-    model.occasionOriginDate === ''
-      ? ''
-      : formatJalaliDate(toJalaliDate(model.occasionOriginDate), {
-          digits,
-          style: 'medium',
-        })
-
   return Form(h, {
     key: 'calendar-occasion-form',
     onEmit: {
@@ -2882,7 +2882,11 @@ const occasionForm = (
     },
     view: form =>
       form
-        .root(h.form.class('grid min-w-0 items-end gap-3 sm:grid-cols-2'))
+        .root(
+          h.form.class(
+            'grid min-w-0 gap-4 rounded-xl border border-base-300 p-3 sm:grid-cols-2 sm:p-4',
+          ),
+        )
         .children(
           h.div.class('min-w-0 sm:col-span-2').children(
             textField(h, {
@@ -2895,18 +2899,15 @@ const occasionForm = (
                 CalendarMessage.UpdatedOccasionTitle({ value }),
             }),
           ),
-          h.div.class(FIELD_CLASS).children(
-            pickerField(h, {
-              id: 'occasion-origin',
-              label: 'تاریخ شروع',
-              target: 'occasion:originDate',
-              mode: 'date',
-              value: model.occasionOriginDate,
-            }),
-            preview === ''
-              ? undefined
-              : h.span.class(META_CLASS).children(preview),
-          ),
+          pickerField(h, {
+            id: 'occasion-origin',
+            label: 'تاریخ شروع',
+            target: 'occasion:originDate',
+            mode: 'date',
+            value: model.occasionOriginDate,
+            digits,
+            disabled: busy,
+          }),
           advancePicker(h, model, busy),
           Checkbox(h, {
             key: 'occasion-yearly-check',
@@ -2918,7 +2919,7 @@ const occasionForm = (
             view: checkbox =>
               h.label
                 .class(
-                  'inline-flex items-center gap-2 text-[0.8rem] text-base-content/70 sm:col-span-2',
+                  'inline-flex min-h-11 w-fit cursor-pointer items-center gap-2 text-sm text-base-content sm:col-span-2',
                 )
                 .children(
                   checkbox
@@ -3101,7 +3102,8 @@ const occasionsPanel = (
       h.p
         .attr('role', 'status')
         .attr('aria-live', 'polite')
-        .class(META_CLASS)
+        .attr('title', model.occasionAnnouncement || undefined)
+        .class('m-0 min-h-6 truncate text-xs leading-6 text-base-content/75')
         .children(model.occasionAnnouncement),
     )
 }
@@ -3165,7 +3167,7 @@ const eventEditorDialog = (
                       Submitted: () => CalendarMessage.SubmittedEventEditor(),
                     },
                     view: form =>
-                      form.root(h.form.class('grid min-w-0 gap-2')).children(
+                      form.root(h.form.class('grid min-w-0 gap-3')).children(
                         textField(h, {
                           key: 'calendar-event-editor-title',
                           id: 'calendar-event-editor-title',
@@ -3192,7 +3194,7 @@ const eventEditorDialog = (
                           view: checkbox =>
                             h.label
                               .class(
-                                'inline-flex items-center gap-1.5 text-[0.72rem] leading-6 text-base-content/70',
+                                'inline-flex min-h-11 w-fit cursor-pointer items-center gap-2 text-sm leading-6 text-base-content',
                               )
                               .children(
                                 checkbox
@@ -3246,6 +3248,7 @@ const eventEditorDialog = (
                         h.div.class(DIALOG_ACTIONS_CLASS).children(
                           actionButton(h, {
                             type: 'submit',
+                            class: 'min-h-11',
                             disabled:
                               !canEdit ||
                               model.isEventBusy ||
@@ -3255,6 +3258,7 @@ const eventEditorDialog = (
                           isOwner
                             ? actionButton(h, {
                                 size: 'sm',
+                                class: 'min-h-11',
                                 variant: 'outline',
                                 disabled: !canEdit || model.isEventBusy,
                                 onClick:
@@ -3263,12 +3267,14 @@ const eventEditorDialog = (
                             : undefined,
                           actionButton(h, {
                             size: 'sm',
+                            class: 'min-h-11',
                             variant: 'error',
                             disabled: !canEdit || model.isEventBusy,
                             onClick: CalendarMessage.ClickedDeleteEvent(),
                           }).children('حذف رویداد'),
                           actionButton(h, {
                             size: 'sm',
+                            class: 'min-h-11',
                             variant: 'ghost',
                             onClick: CalendarMessage.ClosedEventEditor(),
                           }).children('بستن'),
@@ -3568,14 +3574,14 @@ const CalendarPageDef = Html.component({
     week: {
       query: CalendarWeekQuery,
       args: ({ model, props }) =>
-        model.view === 'week'
+        model.now !== 0 && model.view === 'week'
           ? { anchor: anchorOf(model, displayFieldsOf(props.preferences)) }
           : undefined,
     },
     month: {
       query: CalendarMonthQuery,
       args: ({ model, props }) =>
-        model.view === 'month'
+        model.now !== 0 && model.view === 'month'
           ? { anchor: anchorOf(model, displayFieldsOf(props.preferences)) }
           : undefined,
     },
@@ -4447,24 +4453,34 @@ export const CalendarPageNoDeps = CalendarPageDef.make({
 
   head: () => [Head.title('تقویم | تالی')],
 
-  view: (h, model) =>
-    AsyncResult.match(h.queries.mirror, {
-      onInitial: () =>
-        h.p
-          .attr('role', 'status')
-          .class(
-            'm-0 flex items-center gap-2 text-sm leading-7 text-base-content/70',
-          )
-          .children(
-            h.span.class('spinner spinner-sm'),
-            'در حال خواندن حافظه‌ی محلی…',
-          ),
-      onFailure: () =>
-        h.p
-          .attr('role', 'alert')
-          .class('notice notice-error text-sm leading-7')
-          .children('حافظه‌ی محلی باز نشد.'),
+  view: (h, model) => {
+    const loading = () =>
+      h.p
+        .attr('role', 'status')
+        .class(
+          'm-0 flex items-center gap-2 text-sm leading-7 text-base-content/70',
+        )
+        .children(
+          h.span.class('spinner spinner-sm'),
+          'در حال خواندن حافظه‌ی محلی…',
+        )
+
+    const failed = () =>
+      h.p
+        .attr('role', 'alert')
+        .class('notice notice-error text-sm leading-7')
+        .children('حافظه‌ی محلی باز نشد.')
+
+    return AsyncResult.match(h.queries.mirror, {
+      onInitial: loading,
+      onFailure: failed,
       onSuccess: ({ value }) => {
+        if (value.status === 'failed') return failed()
+
+        // Avoid painting an empty week or the Unix epoch before both the
+        // local agenda and the household clock are available.
+        if (value.status !== 'ready' || model.now === 0) return loading()
+
         const fetchState = fetchStateOf(
           value.isOnline,
           model.view === 'week' ? h.queries.week : h.queries.month,
@@ -4481,7 +4497,8 @@ export const CalendarPageNoDeps = CalendarPageDef.make({
           h.props,
         )
       },
-    }),
+    })
+  },
 })
 
 export const CalendarPage = CalendarPageNoDeps.pipe(

@@ -124,7 +124,6 @@ export const CaptureMessage = UiSchema.TaggedEnum({
   UpdatedText: { value: Schema.String },
   CachedDraft: { text: Schema.String },
   SubmittedDissect: {},
-  ClickedRetryDissect: {},
   CompletedDissect: { capture: Capture },
   FailedDissect: {
     message: Schema.String,
@@ -415,7 +414,7 @@ const createdSummary = (
 }
 
 const NOTICE_CLASS =
-  'm-0 rounded-2xl border border-base-300 bg-base-200/60 px-4 py-3 text-[0.82rem] leading-6 text-base-content/70'
+  'm-0 rounded-2xl border border-base-300 bg-base-200/60 px-4 py-3 text-sm leading-7 text-base-content/70'
 
 /** Static guidance: no live region, so re-rendering it is silent. */
 const guidanceNotice = <M>(h: Html.H<M>, text: string) =>
@@ -426,7 +425,7 @@ const infoNotice = <M>(h: Html.H<M>, text: string) =>
   h.p.attr('role', 'status').class(NOTICE_CLASS).children(text)
 
 const fieldLabel = <M>(h: Html.H<M>, text: string) =>
-  h.span.class('text-[0.72rem] font-medium text-base-content/70').children(text)
+  h.span.class('text-sm font-medium text-base-content/70').children(text)
 
 const SEGMENTED_OPTION_CLASS =
   'segmented-option aria-checked:bg-base-100 aria-checked:font-semibold aria-checked:text-base-content aria-checked:shadow-panel'
@@ -570,7 +569,7 @@ const weekdayToggles = (
                 element: h.button
                   .attr('aria-label', weekday.label)
                   .class(
-                    'min-h-9 rounded-full border border-base-300 bg-base-100 px-3 text-[0.76rem] text-base-content/70 transition-colors aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:font-semibold aria-pressed:text-primary',
+                    'min-h-11 rounded-xl border border-base-300 bg-base-100 px-3 text-[0.76rem] text-base-content/70 transition-colors aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:font-semibold aria-pressed:text-primary',
                   ),
                 value: String(weekday.day),
               })
@@ -609,6 +608,7 @@ const pickerField = (
 ) =>
   pickerTrigger(h, {
     id: config.id,
+    mode: config.mode,
     label: config.label,
     onClick: config.onOpen,
     value: pickerDisplayValue(config.mode, config.value) ?? '',
@@ -723,7 +723,7 @@ const eventStructural = (
           }),
         ),
     h.p
-      .class('m-0 text-[0.7rem] leading-5 text-base-content/70')
+      .class('m-0 text-[0.8125rem] leading-6 text-base-content/70')
       .children('بدون ساعت، رویداد تمام‌روز است.'),
   )
 }
@@ -1047,11 +1047,11 @@ const needsInputView = (
     .class('grid gap-2 rounded-xl border border-warning/30 bg-warning/8 p-3')
     .children(
       h.p
-        .class('m-0 text-[0.72rem] font-semibold text-warning-content')
+        .class('m-0 text-sm font-semibold text-warning')
         .children('برای ساخت، این‌ها را کامل کن:'),
       card.draft.missing.map(entry => {
         const question = h.p
-          .class('m-0 text-[0.76rem] leading-6 text-base-content/70')
+          .class('m-0 text-[0.8125rem] leading-6 text-base-content/70')
           .children(entry.question)
 
         if (entry.shape === 'frequency' && isHabitCaptureDraft(card.draft)) {
@@ -1202,14 +1202,12 @@ const cardView = (
                     .class('flex min-w-0 items-center gap-2')
                     .children(
                       h.span
-                        .class(
-                          'badge badge-outline badge-sm shrink-0 text-[0.68rem]',
-                        )
+                        .class('badge badge-outline badge-sm shrink-0 text-xs')
                         .children(TYPE_LABELS[card.draft._tag]),
                       cardTitleField(h, card, index),
                     ),
                   h.p
-                    .class('m-0 text-[0.72rem] leading-5 text-base-content/70')
+                    .class('m-0 text-xs leading-6 text-base-content/70')
                     .children(`«${card.draft.sourceQuote}»`),
                 ),
               actionButton(h, {
@@ -1282,48 +1280,63 @@ const composerView = (
   isOnline: boolean,
 ) => {
   const isBusy = model.phase === 'dissecting' || model.phase === 'committing'
+  const error = Option.getOrUndefined(model.maybeError)
+
+  const instructions = isOnline
+    ? 'اطلاعات خصوصی را در این بخش ننویسید. متن برای بررسی ارسال می‌شود.'
+    : OFFLINE_MESSAGE
 
   return h.form
-    .class('panel grid gap-4 p-4 sm:p-6')
+    .class('panel grid min-w-0 gap-4 p-4 sm:p-6')
     .on('submit', CaptureMessage.SubmittedDissect())
     .children(
       composerField(h, model, isBusy),
       h.div.class('flex flex-wrap items-center justify-between gap-2').children(
         h.span
-          .class('text-xs text-base-content/75')
+          .class('min-w-32 text-xs tabular-nums text-base-content/75')
           .children(
-            `${countText(model.text.length, digits)} از ${countText(4000, digits)} کاراکتر`,
+            h.span
+              .class('inline-block min-w-8 text-start')
+              .children(countText(model.text.length, digits)),
+            ` از ${countText(4000, digits)} کاراکتر`,
           ),
-        h.div.class('flex flex-wrap items-center gap-2').children(
-          h.kbd
-            .attr('dir', 'ltr')
-            .class('hidden text-xs text-base-content/65 pointer-fine:sm:inline')
-            .children('Ctrl / ⌘ + Enter'),
-          actionButton(h, {
-            type: 'submit',
-            loading: model.phase === 'dissecting',
-            disabled: !isOnline || isBusy || model.text.trim() === '',
-          }).children(sparklesIcon(h, 'size-4'), 'دریافت پیشنهادها'),
-          Option.match(model.maybeError, {
-            onNone: () => undefined,
-            onSome: () =>
-              actionButton(h, {
-                variant: 'ghost',
-                size: 'sm',
-                disabled: isBusy,
-                onClick: CaptureMessage.ClickedRetryDissect(),
-              }).children('تلاش دوباره'),
-          }),
-          actionButton(h, {
-            variant: 'ghost',
-            size: 'sm',
-            disabled: isBusy,
-            onClick: CaptureMessage.ClickedNewCapture(),
-          }).children('پاک کردن'),
-        ),
+        h.div
+          .class('flex flex-wrap items-center gap-2 [&>button]:min-h-11')
+          .children(
+            h.kbd
+              .attr('dir', 'ltr')
+              .class(
+                'hidden text-xs text-base-content/65 pointer-fine:sm:inline',
+              )
+              .children('Ctrl / ⌘ + Enter'),
+            actionButton(h, {
+              type: 'submit',
+              class: 'min-w-40',
+              loading: model.phase === 'dissecting',
+              disabled: !isOnline || isBusy || model.text.trim() === '',
+            }).children(
+              sparklesIcon(h, 'size-4'),
+              error && isOnline && model.phase === 'idle'
+                ? 'تلاش دوباره'
+                : 'دریافت پیشنهادها',
+            ),
+            actionButton(h, {
+              variant: 'ghost',
+              size: 'sm',
+              disabled: isBusy || model.text === '',
+              onClick: CaptureMessage.ClickedNewCapture(),
+            }).children('پاک کردن'),
+          ),
       ),
-      isOnline ? undefined : guidanceNotice(h, OFFLINE_MESSAGE),
-      InlineAlert(h, Option.getOrUndefined(model.maybeError)),
+      h.div
+        .class('grid min-h-[5.125rem] @max-[24rem]/page:min-h-[6.875rem]')
+        .children(
+          error
+            ? InlineAlert(h, error)
+            : model.phase === 'dissecting'
+              ? infoNotice(h, 'در حال خواندن متن و ساختن پیشنهادها…')
+              : guidanceNotice(h, instructions),
+        ),
     )
 }
 
@@ -1347,7 +1360,7 @@ const reviewView = (
             .class('m-0 text-lg font-bold tracking-tight')
             .children('پیشنهادها'),
           h.p
-            .class('m-0 text-[0.76rem] leading-6 text-base-content/70')
+            .class('m-0 text-[0.8125rem] leading-6 text-base-content/70')
             .children(
               `${countText(cards.length, digits)} کارت؛ هر کدام را که نمی‌خواهید کنار بگذارید.`,
             ),
@@ -1458,11 +1471,11 @@ const historyRow = (
               .children(
                 h.span
                   .class(
-                    'line-clamp-2 min-w-0 flex-1 text-[0.82rem] leading-6 break-words',
+                    'line-clamp-2 min-w-0 flex-1 text-sm leading-7 break-words',
                   )
                   .children(capture.text),
                 h.span
-                  .class('badge badge-ghost badge-sm shrink-0 text-[0.66rem]')
+                  .class('badge badge-ghost badge-sm shrink-0 text-xs')
                   .children(STATUS_LABELS[capture.status]),
               ),
             capture.status === 'failed'
@@ -1511,7 +1524,7 @@ const historyRow = (
                           .key(row.id)
                           .attr('href', ROW_HREF[row.type](row.id))
                           .class(
-                            'badge badge-outline badge-sm min-w-0 max-w-full truncate text-[0.68rem] no-underline',
+                            'badge badge-outline badge-sm min-w-0 max-w-full truncate text-xs no-underline',
                           )
                           .children(row.title),
                       ),
@@ -1532,6 +1545,7 @@ const historyView = (
   h: Html.H<CaptureMessage>,
   model: CaptureModel,
   history: AsyncResult.AsyncResult<ReadonlyArray<Capture>, string>,
+  isOnline: boolean,
 ) =>
   h.section
     .class('grid min-w-0 gap-3 rounded-2xl bg-primary/5 p-4 sm:p-5')
@@ -1551,16 +1565,24 @@ const historyView = (
               'در حال بارگذاری…',
             ),
         onFailure: () =>
-          h.div
-            .class('flex flex-wrap items-center justify-between gap-2')
-            .children(
-              InlineAlert(h, 'خواندن ثبت‌های اخیر ممکن نشد.'),
-              actionButton(h, {
-                size: 'sm',
-                variant: 'outline',
-                onClick: CaptureMessage.RequestedHistoryRefresh(),
-              }).children('تلاش دوباره'),
-            ),
+          h.div.class('grid justify-items-start gap-2').children(
+            h.p
+              .key(isOnline ? 'history-failed' : 'history-offline')
+              .attr('role', isOnline ? 'alert' : 'status')
+              .class(
+                'm-0 min-h-12 text-sm leading-6 text-base-content/75 [&[role=alert]]:text-error',
+              )
+              .children(
+                isOnline
+                  ? 'خواندن ثبت‌های اخیر ممکن نشد.'
+                  : 'پس از اتصال به اینترنت، تاریخچه را تازه کنید.',
+              ),
+            actionButton(h, {
+              size: 'sm',
+              variant: 'outline',
+              onClick: CaptureMessage.RequestedHistoryRefresh(),
+            }).children('تازه‌سازی'),
+          ),
         onSuccess: ({ value }) =>
           value.length === 0
             ? EmptyState(h, 'هنوز متنی ثبت نکرده‌اید.')
@@ -1675,9 +1697,6 @@ const captureView = (
             .class('grid min-w-0 gap-4')
             .children(
               composerView(h, model, digits, isOnline),
-              model.phase === 'dissecting'
-                ? infoNotice(h, 'در حال خواندن متن و ساختن پیشنهادها…')
-                : undefined,
               model.phase === 'review' || model.phase === 'committing'
                 ? reviewView(h, model, digits, timeZone)
                 : undefined,
@@ -1685,19 +1704,7 @@ const captureView = (
                 ? resultView(h, model, digits)
                 : undefined,
             ),
-          !isOnline && AsyncResult.isFailure(history)
-            ? h.section.class('grid gap-2 p-4').children(
-                h.h2.class('m-0 text-lg font-bold').children('ثبت‌های اخیر'),
-                h.p
-                  .class('m-0 text-sm text-base-content/75')
-                  .children('پس از اتصال به اینترنت، تاریخچه را تازه کنید.'),
-                actionButton(h, {
-                  variant: 'outline',
-                  class: 'w-fit',
-                  onClick: CaptureMessage.RequestedHistoryRefresh(),
-                }).children('تازه‌سازی'),
-              )
-            : historyView(h, model, history),
+          historyView(h, model, history, isOnline),
         ),
       pickerDialog(h, model, today),
       deleteConfirm(h, model),
@@ -1744,27 +1751,6 @@ export const CapturePageNoDeps = CapturePageDef.make({
       $.run(CacheCaptureText.make({ userId: $.props.userId, text })),
 
     SubmittedDissect: $ => {
-      if ($.model.phase === 'dissecting' || $.model.phase === 'committing') {
-        return $.model
-      }
-
-      if (!isOnlineOf($.queries.mirror)) {
-        return $.set(withError($.model, OFFLINE_MESSAGE))
-      }
-
-      if ($.model.text.trim() === '') {
-        return $.set(withError($.model, 'ابتدا متن را وارد کنید.'))
-      }
-
-      return $.set({
-        ...$.model,
-        phase: 'dissecting',
-        maybeError: Option.none(),
-        maybeResult: Option.none(),
-      }).run(DissectCapture.make({ text: $.model.text }))
-    },
-
-    ClickedRetryDissect: $ => {
       if ($.model.phase === 'dissecting' || $.model.phase === 'committing') {
         return $.model
       }

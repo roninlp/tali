@@ -254,6 +254,7 @@ describe('NotePage', () => {
             maybeNote: Option.some(loadedDetail()),
           }),
         )
+        .emitted(NotePageEvents.Loaded({ noteId: NOTE_ID }))
 
       return story
     })
@@ -379,6 +380,7 @@ describe('NotePage', () => {
             maybeNote: Option.some(loadedDetail(draft)),
           }),
         )
+        .emitted(NotePageEvents.Loaded({ noteId: NOTE_ID }))
         .expectExact(SaveNote)
       assert.strictEqual(story.model.text, draft.text)
       assert.strictEqual(story.model.title, draft.title)

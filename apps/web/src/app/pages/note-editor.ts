@@ -164,6 +164,7 @@ export const NotePageMessage = UiSchema.TaggedEnum({
 export type NotePageMessage = typeof NotePageMessage.Type
 
 export const NotePageEvents = UiSchema.TaggedEnum({
+  Loaded: { noteId: Schema.String },
   Archived: { noteId: Schema.String },
   CreatedCopy: { noteId: Schema.String },
   Trashed: { noteId: Schema.String },
@@ -794,7 +795,7 @@ export const NotePageNoDeps = NotePageDef.make({
             isOwner: note.isOwner,
             saveState:
               merged.dirty && !conflict && !note.isTrashed ? 'saving' : 'idle',
-          })
+          }).emit(NotePageEvents.Loaded({ noteId }))
 
           return merged.dirty && !conflict && !note.isTrashed
             ? next.run(
@@ -1268,7 +1269,7 @@ export const NotePageNoDeps = NotePageDef.make({
     )
 
     return h.section
-      .class('note-document')
+      .class('note-document note-open')
       .attr('aria-label', 'یادداشت')
       .children(
         h.header.class('note-bar').children(
@@ -1279,7 +1280,7 @@ export const NotePageNoDeps = NotePageDef.make({
           editable && !model.rich
             ? actionButton(h, {
                 variant: 'soft',
-                class: 'ms-auto min-h-11 px-3',
+                class: 'note-mode ms-auto min-h-11 px-3',
                 onClick: NotePageMessage.ClickedMode(),
               }).children(
                 editing ? eyeIcon(h, 'size-4') : undefined,
@@ -1322,7 +1323,7 @@ export const NotePageNoDeps = NotePageDef.make({
                   ...(model.isOwner
                     ? [
                         {
-                          value: 'visibility',
+                          value: 'visibility' as const,
                           label: share.label,
                           message: NotePageMessage.ToggledVisibility({
                             visibility: share.next,
@@ -1338,39 +1339,41 @@ export const NotePageNoDeps = NotePageDef.make({
                       isArchived: !model.isArchived,
                     }),
                   },
-                  ...(conflict ||
-                  model.saveState === 'error' ||
-                  model.saveState === 'saving'
-                    ? []
-                    : [
-                        {
-                          value: 'trash',
-                          label: 'حذف و انتقال به سطل زباله',
-                          message: NotePageMessage.RequestedTrashNote(),
-                        },
-                      ]),
+                  {
+                    value: 'trash',
+                    label: 'حذف و انتقال به سطل زباله',
+                    message: NotePageMessage.RequestedTrashNote(),
+                    disabled: Boolean(
+                      conflict ||
+                      model.saveState === 'error' ||
+                      model.saveState === 'saving',
+                    ),
+                  },
                 ],
               })
             : undefined,
           ready
-            ? h.div.class('note-meta').children(
-                h.span
-                  .class('note-privacy')
-                  .children(
-                    model.visibility === 'private'
-                      ? lockIcon(h, 'size-4')
-                      : undefined,
-                    model.visibility === 'shared' ? 'مشترک با خانه' : 'خصوصی',
-                  ),
+            ? h.div.class('note-meta note-document-meta').children(
+                h.div.class('note-meta-summary').children(
+                  h.span
+                    .class('note-privacy')
+                    .children(
+                      model.visibility === 'private'
+                        ? lockIcon(h, 'size-4')
+                        : undefined,
+                      model.visibility === 'shared' ? 'مشترک با خانه' : 'خصوصی',
+                    ),
+                  h.span
+                    .attr('role', 'status')
+                    .attr('title', status)
+                    .class(
+                      model.saveState === 'error' || maybeSyncError
+                        ? 'note-save-status text-error'
+                        : 'note-save-status',
+                    )
+                    .children(status),
+                ),
                 model.isArchived ? h.span.children('آرشیو') : undefined,
-                h.span
-                  .attr('role', 'status')
-                  .class(
-                    model.saveState === 'error' || maybeSyncError
-                      ? 'text-error'
-                      : '',
-                  )
-                  .children(status),
                 tagChips(h, tags, model.tagIds),
               )
             : undefined,

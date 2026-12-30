@@ -12,7 +12,6 @@ import { AppRoute } from '../routes'
 import { SessionStore } from '../session'
 import { AuthCard, AuthFooterLink } from '../ui/auth-card'
 import { actionButton } from '../ui/button'
-import { InlineAlert } from '../ui/feedback'
 import { passwordField, textField } from '../ui/field'
 
 /**
@@ -196,6 +195,7 @@ const LoginForm = Html.component({
 
     return AuthCard(h, {
       title: 'ورود به تالی',
+      error: maybeError,
       subtitle: 'برنامه‌ریز مشترک خانه‌ی شما.',
       children: [
         Form(h, {
@@ -228,7 +228,7 @@ const LoginForm = Html.component({
                 onUpdate: value =>
                   LoginMessage.UpdatedPassword({ value: Redacted.make(value) }),
               }),
-              InlineAlert(h, maybeError),
+
               actionButton(h, {
                 type: 'submit',
                 loading: model.submitting,

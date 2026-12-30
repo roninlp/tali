@@ -34,17 +34,17 @@ export const noteReader = <M>(
       if (line.kind === 'heading')
         return h.h2
           .attr('dir', 'auto')
-          .class('mt-3 mb-1 text-2xl leading-10 font-bold')
+          .class('note-prose-heading text-2xl font-bold')
           .children(inline(h, line.text))
 
       if (line.kind === 'subheading')
         return h.h3
           .attr('dir', 'auto')
-          .class('mt-2 text-xl leading-9 font-bold')
+          .class('note-prose-heading text-xl font-bold')
           .children(inline(h, line.text))
 
       if (line.kind === 'check') {
-        return h.div.class('flex min-w-0 items-start gap-2').children(
+        return h.div.class('note-check-row').children(
           Checkbox(h, {
             key: `check-${i}`,
             props: { checked: line.checked, disabled },
@@ -54,9 +54,7 @@ export const noteReader = <M>(
                 .root(
                   h.button
                     .attr('aria-label', line.text || 'انجام شد')
-                    .class(
-                      'grid size-11 shrink-0 place-items-center rounded-xl hover:bg-base-200',
-                    ),
+                    .class('btn btn-ghost size-11 shrink-0 p-0'),
                 )
                 .children(
                   checkbox
@@ -70,8 +68,8 @@ export const noteReader = <M>(
             .attr('dir', 'auto')
             .class(
               line.checked
-                ? 'min-w-0 pt-1 text-base-content/65 line-through'
-                : 'min-w-0 pt-1',
+                ? 'note-check-text text-base-content/70 line-through'
+                : 'note-check-text',
             )
             .children(inline(h, line.text)),
         )
@@ -99,10 +97,10 @@ export const noteReader = <M>(
           : h.ul.class('mx-6 list-disc').children(items)
       }
 
-      return h.p
-        .attr('dir', 'auto')
-        .class('m-0 min-h-5')
-        .children(inline(h, line.text))
+      if (line.text === '')
+        return h.div.class('note-paragraph-break').attr('aria-hidden', 'true')
+
+      return h.p.attr('dir', 'auto').class('m-0').children(inline(h, line.text))
     }),
   )
 }

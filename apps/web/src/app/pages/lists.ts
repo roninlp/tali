@@ -65,6 +65,11 @@ import {
   trashIcon,
 } from '../ui/icons'
 import { PageHeader } from '../ui/page'
+import {
+  DIALOG_POPUP_CLASS,
+  DIALOG_VIEWPORT_CLASS,
+  menuPlacement,
+} from '../ui/popup'
 import { focusEntry, quickEntry } from '../ui/quick-entry'
 
 /**
@@ -624,23 +629,17 @@ const ITEM_ACTIONS = [
   { value: 'delete', label: 'حذف' },
 ]
 
-const DIALOG_POPUP_CLASS =
-  'app-dialog-popup app-dialog-sheet panel grid max-h-[calc(100dvh-1rem)] w-full max-w-lg gap-3 overflow-y-auto rounded-b-none rounded-t-3xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-lift sm:rounded-2xl sm:p-5'
-
-const DIALOG_VIEWPORT_CLASS =
-  'fixed inset-0 z-[80] grid place-items-end p-0 sm:place-items-center sm:p-4'
-
 const SWATCH_CLASS =
-  'grid size-10 flex-none cursor-pointer place-items-center rounded-full p-0 text-white ring-1 ring-base-300 ring-inset transition-shadow aria-checked:ring-2 aria-checked:ring-base-content aria-checked:ring-offset-2 aria-checked:ring-offset-base-100'
+  'grid size-11 flex-none cursor-pointer place-items-center rounded-full p-0 text-white ring-1 ring-base-300 ring-inset transition-shadow aria-checked:ring-2 aria-checked:ring-base-content aria-checked:ring-offset-2 aria-checked:ring-offset-base-100'
 
 const ICON_CHOICE_CLASS =
-  'inline-flex size-10 flex-none items-center justify-center rounded-full border border-base-300 bg-base-100 p-0 text-[1.05rem] text-base-content/70 transition-colors hover:border-base-content/25 aria-checked:border-primary aria-checked:bg-primary/10 aria-checked:text-primary'
+  'inline-flex size-11 flex-none items-center justify-center rounded-full border border-base-300 bg-base-100 p-0 text-[1.05rem] text-base-content/70 transition-colors hover:border-base-content/25 aria-checked:border-primary aria-checked:bg-primary/10 aria-checked:text-primary'
 
 const SEGMENTED_OPTION_CLASS =
-  'segmented-option aria-checked:bg-base-100 aria-checked:font-semibold aria-checked:text-base-content aria-checked:shadow-panel'
+  'segmented-option min-h-11 px-2.5 text-sm aria-checked:bg-base-100 aria-checked:font-semibold aria-checked:text-base-content aria-checked:shadow-panel'
 
 const DRAG_HANDLE_CLASS =
-  'btn btn-ghost btn-square h-11 w-9 cursor-grab text-lg text-base-content/60 hover:text-base-content active:cursor-grabbing'
+  'btn btn-ghost btn-square size-11 cursor-grab text-lg text-base-content/60 hover:text-base-content active:cursor-grabbing'
 
 const deleteQuestion = (title: string, includesItems: boolean): string =>
   includesItems
@@ -853,7 +852,7 @@ const listCard = (
   return h.article
     .key(list.id)
     .class(
-      'panel relative grid min-w-0 grid-cols-1 grid-rows-[auto_1fr_auto] gap-3 p-4 transition-shadow hover:shadow-lift sm:p-5',
+      'panel relative grid min-w-0 grid-cols-1 grid-rows-[auto_1fr_auto] gap-3 p-4 hover:border-primary/35 sm:p-5',
     )
     .children(
       h.div.class('flex min-w-0 items-center gap-3').children(
@@ -1095,16 +1094,6 @@ const listsIndexView = (
         .class('btn btn-primary min-h-11 gap-1.5')
         .children(plusIcon(h, 'size-4'), 'فهرست تازه'),
     }),
-    snapshot.isOnline && snapshot.pending === 0
-      ? undefined
-      : h.p
-          .attr('role', 'status')
-          .class('soft-note m-0')
-          .children(
-            snapshot.isOnline
-              ? `${localizeDigits(snapshot.pending)} تغییر در صف همگام‌سازی است.`
-              : 'آفلاین هستید. همگام‌سازی پس از اتصال.',
-          ),
     model.isCreateOpen
       ? undefined
       : InlineAlert(h, Option.getOrUndefined(model.maybeError)),
@@ -1365,7 +1354,7 @@ const itemMenu = (
     props: {
       open: Option.contains(model.maybeItemMenu, item.id),
       items: ITEM_ACTIONS,
-      modal: false,
+      ...menuPlacement,
     },
     onEmit: {
       RequestedOpen: () =>
@@ -1387,11 +1376,15 @@ const itemMenu = (
           .attr('aria-label', `دستورهای ${item.name}`)
           .children(moreIcon(h, 'size-5')),
         menu.positioner(h.div).children(
-          menu.popup(h.div.class('float-card w-44 p-1')).children(
+          menu.popup(h.div.class('menu-panel')).children(
             ITEM_ACTIONS.map(action =>
               menu
                 .item({
-                  element: h.div.class('menu-option'),
+                  element: h.div.class(
+                    action.value === 'delete'
+                      ? 'menu-option text-error'
+                      : 'menu-option',
+                  ),
                   value: action.value,
                 })
                 .children(action.label),
@@ -1480,7 +1473,7 @@ const itemRow = (
               ? 'min-h-11 min-w-0 cursor-pointer text-start text-base leading-7 wrap-anywhere hover:text-primary text-base-content/70 line-through'
               : 'min-h-11 min-w-0 cursor-pointer text-start text-base leading-7 wrap-anywhere hover:text-primary',
           )
-          .children(item.name),
+          .children(h.bdi.children(item.name)),
         h.div
           .class(
             'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[0.8125rem] text-base-content/75 empty:hidden',
@@ -1530,11 +1523,7 @@ const progressBar = <M>(
               h.div.class('h-1.5 overflow-hidden rounded-full bg-base-300'),
             )
             .children(
-              progress.indicator(
-                h.div.class(
-                  'h-full rounded-full bg-primary motion-safe:transition-[width] motion-safe:duration-200',
-                ),
-              ),
+              progress.indicator(h.div.class('h-full rounded-full bg-primary')),
             ),
         ),
   })
@@ -1589,7 +1578,10 @@ const detailBody = (
       },
     )
 
-  return h.div.class('grid min-w-0 grid-cols-1 gap-4').children(
+  const detailLayout =
+    'grid min-w-0 grid-cols-1 gap-4 @max-[20rem]/list-detail:[&>header]:grid'
+
+  return h.div.class(detailLayout).children(
     PageHeader(h, {
       title: list.title,
       subtitle: `${list.visibility === 'private' ? 'خصوصی' : 'مشترک با خانه'} · ${localizeDigits(itemsView.total - itemsView.doneCount)} مورد باقی‌مانده`,
@@ -1601,10 +1593,7 @@ const detailBody = (
             )
             .children(
               'بیشتر',
-              chevronDownIcon(
-                h,
-                'size-4 transition-transform group-open:rotate-180',
-              ),
+              chevronDownIcon(h, 'size-4 group-open:rotate-180'),
             ),
           h.div.class('mt-2 flex flex-wrap gap-2').children(
             DialogTrigger(h, {
@@ -1635,26 +1624,6 @@ const detailBody = (
         ),
       ),
     }),
-    itemsView.total > 0
-      ? progressBar(h, list.id, itemsView.total, itemsView.doneCount)
-      : undefined,
-    h.div
-      .class(
-        'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[0.8125rem] text-base-content/75 empty:hidden',
-      )
-      .attr('aria-live', 'polite')
-      .children(
-        isPending
-          ? h.span.class('text-warning').children('در انتظار ارسال')
-          : undefined,
-        hasSyncError
-          ? h.span.class('text-error').children('خطا در همگام‌سازی')
-          : undefined,
-        writtenByOther(list.lastWriterId, maybeUserId, list.version)
-          ? h.span.children(UPDATED_BY_OTHER_LABEL)
-          : undefined,
-      ),
-    InlineAlert(h, Option.getOrUndefined(model.maybeDetailError)),
     h.section
       .class(
         'composer panel sticky top-16 z-10 grid grid-cols-1 gap-2 p-3 lg:top-3',
@@ -1687,6 +1656,26 @@ const detailBody = (
             ),
         }),
       ),
+    itemsView.total > 0
+      ? progressBar(h, list.id, itemsView.total, itemsView.doneCount)
+      : undefined,
+    h.div
+      .class(
+        'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[0.8125rem] text-base-content/75 empty:hidden',
+      )
+      .attr('aria-live', 'polite')
+      .children(
+        isPending
+          ? h.span.class('text-warning').children('در انتظار ارسال')
+          : undefined,
+        hasSyncError
+          ? h.span.class('text-error').children('خطا در همگام‌سازی')
+          : undefined,
+        writtenByOther(list.lastWriterId, maybeUserId, list.version)
+          ? h.span.children(UPDATED_BY_OTHER_LABEL)
+          : undefined,
+      ),
+    InlineAlert(h, Option.getOrUndefined(model.maybeDetailError)),
     itemsView.visible.length === 0
       ? itemsView.total === 0
         ? EmptyState(h, {
@@ -1812,21 +1801,23 @@ const listDetailView = (
 ) => {
   const maybeList = findListRow(snapshot.mirror.lists, listId)
 
-  return h.div.class('page-wrap grid max-w-4xl grid-cols-1 gap-3').children(
-    h.div.class('flex flex-wrap gap-1.5').children(backLink(h)),
-    Option.match(maybeList, {
-      onNone: () =>
-        snapshot.hasSyncedOnce
-          ? EmptyState(h, {
-              title: 'فهرست پیدا نشد',
-              description:
-                'ممکن است حذف شده باشد یا دیگر به آن دسترسی نداشته باشید.',
-              icon: folderIcon(h, 'size-6'),
-            })
-          : loadingState(h, 'در حال آماده‌سازی فهرست…'),
-      onSome: list => detailBody(h, model, snapshot, list),
-    }),
-  )
+  return h.div
+    .class('page-wrap @container/list-detail grid max-w-4xl grid-cols-1 gap-3')
+    .children(
+      h.div.class('flex flex-wrap gap-1.5').children(backLink(h)),
+      Option.match(maybeList, {
+        onNone: () =>
+          snapshot.hasSyncedOnce
+            ? EmptyState(h, {
+                title: 'فهرست پیدا نشد',
+                description:
+                  'ممکن است حذف شده باشد یا دیگر به آن دسترسی نداشته باشید.',
+                icon: folderIcon(h, 'size-6'),
+              })
+            : loadingState(h, 'در حال آماده‌سازی فهرست…'),
+        onSome: list => detailBody(h, model, snapshot, list),
+      }),
+    )
 }
 
 // ── Boards ────────────────────────────────────────────────────────────────

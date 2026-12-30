@@ -131,11 +131,8 @@ const weekPayload = (anchor: string): CalendarWeekPayload => ({
   occasions: [],
 })
 
-/**
- * A Scene runs no clock subscription, so the Model keeps `now: 0` and the page
- * anchors its first frame to the epoch's Jalali day.
- */
-const seededAnchor = () => todayIn('Asia/Tehran', new Date(0))
+const now = Date.parse('2026-12-05T09:30:00Z')
+const seededAnchor = () => todayIn('Asia/Tehran', new Date(now))
 
 it.effect('switches to the month read and paints its grid', () =>
   Effect.gen(function* () {
@@ -145,6 +142,11 @@ it.effect('switches to the month read and paints its grid', () =>
 
     scene
       .loaded('mirror', readySnapshot(emptyMirrorSnapshot()))
+      .expect(HtmlLocator.role('heading', { name: 'تقویم' }))
+      .toBeAbsent()
+
+    scene
+      .subscription('calendarClock', CalendarMessage.TickedCalendar({ now }))
       .loaded('week', weekPayload(anchor))
       .expect(HtmlLocator.role('button', { name: dayLabel(anchor, 'persian') }))
       .toExist()
@@ -173,6 +175,7 @@ it.effect('creates an event through the quick-add draft', () =>
     const story = yield* Story.make(CalendarPageNoDeps, { preferences })
     story
       .loaded('mirror', readySnapshot(emptyMirrorSnapshot()))
+      .subscription('calendarClock', CalendarMessage.TickedCalendar({ now }))
       .loaded('week', weekPayload(seededAnchor()))
 
     const date = '2026-12-05'
@@ -229,7 +232,9 @@ it.effect('confirms a one-off event delete and issues the scoped commit', () =>
         events: [eventRow()],
       }),
     )
-    story.loaded('week', weekPayload(seededAnchor()))
+    story
+      .subscription('calendarClock', CalendarMessage.TickedCalendar({ now }))
+      .loaded('week', weekPayload(seededAnchor()))
 
     story
       .send(CalendarMessage.OpenedEventEditor({ occurrence: occurrence() }))
@@ -286,7 +291,9 @@ it.effect('asks for a scope before deleting a recurring occurrence', () =>
         events: [recurring],
       }),
     )
-    story.loaded('week', weekPayload(seededAnchor()))
+    story
+      .subscription('calendarClock', CalendarMessage.TickedCalendar({ now }))
+      .loaded('week', weekPayload(seededAnchor()))
 
     story
       .send(
@@ -330,6 +337,7 @@ it.effect('saves an occasion and deletes one through the confirm dialog', () =>
     const story = yield* Story.make(CalendarPageNoDeps, { preferences })
     story
       .loaded('mirror', readySnapshot(emptyMirrorSnapshot()))
+      .subscription('calendarClock', CalendarMessage.TickedCalendar({ now }))
       .loaded('week', weekPayload(seededAnchor()))
 
     assert.strictEqual(story.model.occasionFormOpen, false)
@@ -416,6 +424,7 @@ it.effect('renders the grid in the live preference digits', () =>
 
     scene
       .loaded('mirror', readySnapshot(emptyMirrorSnapshot()))
+      .subscription('calendarClock', CalendarMessage.TickedCalendar({ now }))
       .loaded('week', weekPayload(anchor))
       .expect(HtmlLocator.role('button', { name: dayLabel(anchor, 'latin') }))
       .toExist()

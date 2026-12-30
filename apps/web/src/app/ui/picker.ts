@@ -25,7 +25,9 @@ import {
   chevronLeftIcon,
   chevronRightIcon,
   closeIcon,
+  clockIcon,
 } from './icons'
+import { DIALOG_VIEWPORT_CLASS } from './popup'
 import {
   TimePicker,
   TimePart,
@@ -669,44 +671,34 @@ export const JalaliPicker = JalaliPickerDef.make({
         h.div.class('contents').children(
           dialog.portal(h.div)?.children(
             dialog.backdrop(h.div.class('app-dialog-backdrop')),
-            dialog
-              .viewport(
-                h.div.class(
-                  'fixed inset-0 z-[70] grid place-items-end p-0 sm:place-items-center sm:p-4',
+            dialog.viewport(h.div.class(DIALOG_VIEWPORT_CLASS)).children(
+              dialog.popup(h.div.class(PANEL_CLASS)).children(
+                h.div
+                  .attr('aria-hidden', 'true')
+                  .class(
+                    'mx-auto h-1.5 w-10 rounded-full bg-base-content/15 sm:hidden',
+                  ),
+                h.div.class('flex items-center justify-between gap-2').children(
+                  dialog
+                    .title(h.h2.class('m-0 text-lg font-bold'))
+                    .children(h.props.title),
+                  dialog
+                    .close(
+                      actionButton(h, {
+                        variant: 'ghost',
+                        size: 'sm',
+                        square: true,
+                        ariaLabel: 'بستن',
+                      }),
+                    )
+                    .children(closeIcon(h, 'size-4')),
                 ),
-              )
-              .children(
-                dialog.popup(h.div.class(PANEL_CLASS)).children(
-                  h.div
-                    .attr('aria-hidden', 'true')
-                    .class(
-                      'mx-auto h-1.5 w-10 rounded-full bg-base-content/15 sm:hidden',
-                    ),
-                  h.div
-                    .class('flex items-center justify-between gap-2')
-                    .children(
-                      dialog
-                        .title(h.h2.class('m-0 text-[0.95rem] font-bold'))
-                        .children(h.props.title),
-                      dialog
-                        .close(
-                          actionButton(h, {
-                            variant: 'ghost',
-                            size: 'sm',
-                            square: true,
-                            ariaLabel: 'بستن',
-                          }),
-                        )
-                        .children(closeIcon(h, 'size-4')),
-                    ),
-                  isTimeMode ? undefined : monthNavView(h, model),
-                  isTimeMode
-                    ? undefined
-                    : monthGridView(h, model, h.props.today),
-                  isDateMode ? undefined : timeView(h, model, isTimeMode),
-                  footer(h, h.props.mode, valueOf(model, h.props.mode) !== ''),
-                ),
+                isTimeMode ? undefined : monthNavView(h, model),
+                isTimeMode ? undefined : monthGridView(h, model, h.props.today),
+                isDateMode ? undefined : timeView(h, model, isTimeMode),
+                footer(h, h.props.mode, valueOf(model, h.props.mode) !== ''),
               ),
+            ),
           ),
         ),
     })
@@ -718,7 +710,8 @@ export const JalaliPicker = JalaliPickerDef.make({
 export type PickerTriggerConfig<Message> = Readonly<{
   label: string
   onClick: Message
-  /** The icon builder to show at the end; the calendar icon by default. */
+  mode?: PickerMode
+  /** Optional override for the date or time icon. */
   icon?: (h: Html.H<Message>, className: string) => View.Content<Message>
   /** The formatted current value, from `pickerDisplayValue`. */
   value?: string
@@ -744,7 +737,8 @@ export const pickerTrigger = <Message>(
     ? (config.value ?? '')
     : (config.placeholder ?? 'انتخاب کنید')
 
-  const icon = config.icon ?? calendarIcon
+  const icon =
+    config.icon ?? (config.mode === 'time' ? clockIcon : calendarIcon)
 
   let trigger = actionButton(h, {
     variant: 'outline',
@@ -762,15 +756,15 @@ export const pickerTrigger = <Message>(
   }
 
   return h.div
-    .class('grid min-w-0 gap-1')
+    .class('grid min-w-0 gap-1.5')
     .children(
       config.id === undefined
         ? h.span
-            .class('text-[0.76rem] leading-6 text-base-content/70')
+            .class('text-sm font-medium leading-6 text-base-content/70')
             .children(config.label)
         : h.label
             .attr('for', config.id)
-            .class('text-[0.76rem] leading-6 text-base-content/70')
+            .class('text-sm font-medium leading-6 text-base-content/70')
             .children(config.label),
       trigger
         .attr('aria-haspopup', 'dialog')
@@ -778,7 +772,7 @@ export const pickerTrigger = <Message>(
           h.span
             .class(
               classNames(
-                'truncate text-[0.84rem]',
+                'truncate text-[0.9375rem] tabular-nums',
                 hasValue ? 'text-base-content' : 'text-base-content/70',
               ),
             )

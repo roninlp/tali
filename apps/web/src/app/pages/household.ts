@@ -10,7 +10,6 @@ import { authApi } from '../../lib/auth-api'
 import { authErrorMessage } from '../../lib/auth-copy'
 import { AuthCard } from '../ui/auth-card'
 import { actionButton } from '../ui/button'
-import { InlineAlert } from '../ui/feedback'
 import { textField } from '../ui/field'
 
 /**
@@ -299,7 +298,7 @@ const HouseholdForm = Html.component({
               }).children(model.copied ? 'کپی شد' : 'کپی کد دعوت'),
               h.p
                 .attr('role', 'status')
-                .class('m-0 text-xs leading-6 text-base-content/70')
+                .class('m-0 min-h-6 text-xs leading-6 text-base-content/70')
                 .children(model.copied ? 'کد دعوت کپی شد.' : ''),
               actionButton(h, {
                 onClick: HouseholdMessage.ClickedContinue(),
@@ -311,6 +310,7 @@ const HouseholdForm = Html.component({
       onNone: () =>
         AuthCard(h, {
           title: 'خانه‌ی خود را بسازید',
+          error: maybeError,
           subtitle:
             'نام خانهٔ جدیدتان را بنویسید یا با کد دعوت به خانه‌ای بپیوندید.',
           children: [
@@ -366,7 +366,6 @@ const HouseholdForm = Html.component({
                   }).children('پیوستن به خانه'),
                 ),
             }),
-            InlineAlert(h, maybeError),
           ],
         }),
     })

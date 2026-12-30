@@ -66,6 +66,6 @@ export const InlineAlert = <M>(
   h: Html.H<M>,
   maybeMessage: string | undefined,
 ) =>
-  maybeMessage === undefined
+  !maybeMessage?.trim()
     ? undefined
     : h.p.attr('role', 'alert').class(INLINE_ALERT_CLASS).children(maybeMessage)
